@@ -296,6 +296,16 @@ export interface Options {
 }
 
 /**
+ * Pin is one catalogue row the library grid keeps in front. Kind is
+ * "album" or "playlist" and ID is the row's stable key inside its library.
+ */
+export interface Pin {
+    "libraryId": string;
+    "kind": string;
+    "id": string;
+}
+
+/**
  * PlaybackSettings is the Playback tab. Crossfade is the track overlap; Repeat
  * is the engine's repeat mode as the "off"/"all"/"one" strings, the same
  * spelling the snapshot publishes. PlayPauseStyle chooses the dock's primary
@@ -384,6 +394,7 @@ export interface SessionState {
     "version": number;
     "volume": number;
     "sidebarWidth": number;
+    "pins": Pin[] | null;
 }
 
 /**

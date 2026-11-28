@@ -750,6 +750,14 @@ export function SetPaused(paused: boolean): $CancellablePromise<void> {
 }
 
 /**
+ * SetPins replaces the pinned catalogue rows. The frontend sends the whole
+ * ordered list, which is written on the existing debounce.
+ */
+export function SetPins(pins: $models.Pin[] | null): $CancellablePromise<void> {
+    return $Call.ByID(3109501583, pins);
+}
+
+/**
  * SetPlaylistWatched toggles automatic watching for a folder-backed or
  * remote-backed playlist inside a local library.
  */

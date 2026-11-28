@@ -29,6 +29,7 @@ export type {
     LyricsSettings,
     NavidromeConfigInfo,
     Options,
+    Pin,
     PlaybackSettings,
     PresetImportResult,
     PreviewConfig,

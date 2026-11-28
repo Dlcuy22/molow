@@ -19,6 +19,8 @@
   import PlaylistCard from "../lib/ui/PlaylistCard.svelte";
   import PlaylistView from "../lib/ui/PlaylistView.svelte";
   import TrackTile from "../lib/ui/TrackTile.svelte";
+  import { sessionState } from "../lib/store";
+  import { orderPinned, type Pin } from "../lib/pins";
 
   let {
     library = null,
@@ -170,6 +172,15 @@
   const playlists = $derived(shelves.find((s) => s.kind === "playlists")?.playlists ?? []);
   const tracks = $derived(shelves.flatMap((s) => s.items));
 
+  const pins = $derived(($sessionState.pins ?? []) as Pin[]);
+
+  const pinnedAlbums = $derived(
+    orderPinned(albums, pins, library?.id ?? "", (a) => ({ kind: "album", id: a.id })),
+  );
+  const pinnedPlaylists = $derived(
+    orderPinned(playlists, pins, library?.id ?? "", (l) => ({ kind: "playlist", id: l.id })),
+  );
+
   const sorts = ["Recently added", "Title A–Z", "Artist A–Z"];
   let sortBy = $state("Recently added");
   let sortOpen = $state(false);
@@ -212,18 +223,27 @@
     }
   });
 
-  const sortedAlbums = $derived(
-    [...albums].sort((a, b) => {
+  const sortedAlbums = $derived.by(() => {
+    if (sortBy === "Recently added") {
+      return pinnedAlbums;
+    }
+    const libId = library?.id ?? "";
+    const pinnedSet = new Set(
+      pins.filter((p) => p.libraryId === libId && p.kind === "album").map((p) => p.id),
+    );
+    const kept: Album[] = [];
+    const rest: Album[] = [];
+    for (const a of pinnedAlbums) {
+      (pinnedSet.has(a.id) ? kept : rest).push(a);
+    }
+    const sorted = [...rest].sort((a, b) => {
       if (sortBy === "Title A–Z") {
         return a.name.localeCompare(b.name);
       }
-      if (sortBy === "Artist A–Z") {
-        return a.artist.localeCompare(b.artist) || a.name.localeCompare(b.name);
-      }
-
-      return 0;
-    }),
-  );
+      return a.artist.localeCompare(b.artist) || a.name.localeCompare(b.name);
+    });
+    return [...kept, ...sorted];
+  });
 
   type AllGridItem =
     | { key: string; kind: "playlist"; list: Playlist }
@@ -231,10 +251,23 @@
     | { key: string; kind: "track"; track: Track };
 
   const allGridItems = $derived<AllGridItem[]>([
-    ...playlists.map((list) => ({ key: `pl:${list.id}`, kind: "playlist" as const, list })),
-    ...sortedAlbums.map((album) => ({ key: `al:${album.id}`, kind: "album" as const, album })),
+    ...pinnedPlaylists.map((list) => ({ key: `pl:${list.id}`, kind: "playlist" as const, list })),
+    ...pinnedAlbums.map((album) => ({ key: `al:${album.id}`, kind: "album" as const, album })),
     ...tracks.slice(0, 5).map((track) => ({ key: `tr:${track.ref}`, kind: "track" as const, track })),
   ]);
+
+  const orderedAllGridItems = $derived(
+    orderPinned(
+      allGridItems,
+      pins,
+      library?.id ?? "",
+      (row) => {
+        if (row.kind === "track") return null;
+        if (row.kind === "album") return { kind: "album" as const, id: row.album.id };
+        return { kind: "playlist" as const, id: row.list.id };
+      },
+    ),
+  );
 
   const prefersReducedMotion =
     typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
@@ -469,7 +502,7 @@
               <p class="text-[12px] text-muted">No playlists yet.</p>
             {:else}
               <div class="relative flex flex-wrap gap-x-4 gap-y-5">
-                {#each playlists as list (list.id)}
+                {#each pinnedPlaylists as list (list.id)}
                   <div
                     animate:cardFlip
                     out:cardExit
@@ -502,7 +535,7 @@
               </div>
             {:else}
               <div class="relative flex flex-wrap gap-x-4 gap-y-5">
-                {#each allGridItems as item (item.key)}
+                {#each orderedAllGridItems as item (item.key)}
                   <div
                     animate:cardFlip
                     out:cardExit

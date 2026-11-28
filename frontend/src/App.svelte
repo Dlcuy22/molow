@@ -68,6 +68,7 @@
   import { muted, toggleMute, volume, volumeBy, VOLUME_STEP } from "./lib/volume";
   import { nextShuffleTarget } from "./lib/shuffle";
   import { nextRepeatTarget, type RepeatMode } from "./lib/repeat";
+  import { isPinned as isPinnedRow, togglePin as togglePinRows, type Pin } from "./lib/pins";
   import Sidebar from "./lib/ui/Sidebar.svelte";
   import Dock from "./lib/ui/Dock.svelte";
   import SearchOverlay from "./lib/ui/SearchOverlay.svelte";
@@ -637,6 +638,15 @@
     void playRefs(refs);
   }
 
+  function handleTogglePin(libraryId: string, kind: "album" | "playlist", id: string) {
+    sessionState.update((s) => {
+      const curr = (s.pins ?? []) as Pin[];
+      const pins = togglePinRows(curr, { libraryId, kind, id } as Pin) as never[];
+      commands.setPins(pins as never[]);
+      return { ...s, pins };
+    });
+  }
+
   const menuDeps = $derived<MenuDeps>({
     playlists: $libraryPlaylists,
     next: (refs) => void queueNext(refs),
@@ -689,6 +699,8 @@
       }
     },
     togglePlaylistWatch: (list, watched) => void setPlaylistWatched(list.libraryId, list.id, watched),
+    isPinned: (lid, kind, id) => isPinnedRow(($sessionState.pins ?? []) as Pin[], lid, kind, id),
+    togglePin: (lid, kind, id) => handleTogglePin(lid, kind, id),
     removeLibrary: (id) => {
       const name = $libraries.find((l) => l.id === id)?.name ?? "this library";
       confirming = {

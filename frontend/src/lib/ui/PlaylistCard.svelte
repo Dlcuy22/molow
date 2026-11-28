@@ -1,9 +1,13 @@
 <script lang="ts">
   import MusicNotes from "phosphor-svelte/lib/MusicNotes";
+  import PushPin from "phosphor-svelte/lib/PushPin";
   import type { Playlist } from "../types";
   import CardPlayButton from "./CardPlayButton.svelte";
   import Cover from "./Cover.svelte";
   import { openContextMenu } from "./context-menu.svelte";
+  import { sessionState } from "../store";
+  import { isPinned } from "../pins";
+  import type { Pin } from "../pins";
 
   let {
     list,
@@ -20,6 +24,8 @@
       ? ""
       : list.coverId || list.coverIds?.[0] || "",
   );
+
+  const pinned = $derived(isPinned(($sessionState.pins ?? []) as Pin[], list.libraryId, "playlist", list.id));
 
   function menu(e: MouseEvent) {
     openContextMenu(e, {
@@ -52,11 +58,14 @@
   <span class="mt-1.5 block truncate font-display text-[15px] font-bold">
     {list.name}
   </span>
-  <span class="block text-[11px] text-muted">
+  <span class="flex items-center gap-1 text-[11px] text-muted">
+    {#if pinned}
+      <PushPin size={12} weight="fill" class="shrink-0 -rotate-[23deg]" aria-hidden="true" />
+    {/if}
     {#if list.remoteId && list.trackCount === 0}
-      Playlist
+      <span>Playlist</span>
     {:else}
-      Playlist · {list.trackCount} {list.trackCount === 1 ? "song" : "songs"}
+      <span>Playlist · {list.trackCount} {list.trackCount === 1 ? "song" : "songs"}</span>
     {/if}
   </span>
 </button>

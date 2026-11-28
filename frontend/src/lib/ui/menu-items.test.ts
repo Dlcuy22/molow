@@ -146,36 +146,54 @@ describe("menuItemsFor track", () => {
 });
 
 describe("menuItemsFor playlist", () => {
-  it("offers open, rename and delete", () => {
+  it("offers open, rename, pin and delete", () => {
     const list = playlist();
     const items = menuItemsFor(
       { kind: "playlist", id: list.id, label: list.name, libraryId: list.libraryId, playlist: list },
       deps(),
     );
 
-    expect(labels(items)).toEqual(["Open", "Rename", "Delete"]);
+    expect(labels(items)).toEqual(["Open", "Rename", "Pin", "Delete"]);
     expect(items.find((i) => i.label === "Delete")?.danger).toBe(true);
   });
 
-  it("makes foreign playlists read-only with Remove from library", () => {
+  it("makes foreign playlists read-only with pin row", () => {
     const list = playlist({ remoteId: "PLforeign", owned: false });
     const items = menuItemsFor(
       { kind: "playlist", id: list.id, label: list.name, libraryId: list.libraryId, playlist: list },
       deps(),
     );
 
-    expect(labels(items)).toEqual(["Open", "Remove from library"]);
+    expect(labels(items)).toEqual(["Open", "Pin", "Remove from library"]);
     expect(items.find((i) => i.label === "Remove from library")?.danger).toBe(true);
   });
 
-  it("only offers Open on Liked Music", () => {
+  it("only offers Open and Pin on Liked Music", () => {
     const list = playlist({ remoteId: "LM", owned: false });
     const items = menuItemsFor(
       { kind: "playlist", id: list.id, label: list.name, libraryId: list.libraryId, playlist: list },
       deps(),
     );
 
-    expect(labels(items)).toEqual(["Open"]);
+    expect(labels(items)).toEqual(["Open", "Pin"]);
+  });
+
+  it("offers pin row on playlists", () => {
+    const list = playlist();
+    const items = menuItemsFor(
+      { kind: "playlist", id: list.id, label: list.name, libraryId: list.libraryId, playlist: list },
+      deps(),
+    );
+    expect(labels(items)).toContain("Pin");
+  });
+
+  it("flips pin label when already pinned", () => {
+    const list = playlist();
+    const items = menuItemsFor(
+      { kind: "playlist", id: list.id, label: list.name, libraryId: list.libraryId, playlist: list },
+      deps({ isPinned: () => true }),
+    );
+    expect(labels(items)).toContain("Unpin");
   });
 
   it("offers Watch folder toggle on folder-backed playlists in local libraries", () => {
@@ -212,25 +230,33 @@ describe("menuItemsFor playlist", () => {
       { kind: "playlist", id: plain.id, label: plain.name, libraryId: plain.libraryId, playlist: plain },
       deps({ libraryKindFor: () => "local" }),
     );
-    expect(labels(plainItems)).toEqual(["Open", "Rename", "Delete"]);
+    expect(labels(plainItems)).toEqual(["Open", "Rename", "Pin", "Delete"]);
 
     const ytmList = playlist({ libraryId: "ytm:UC1", remoteId: "PLytm", watched: false });
     const ytmItems = menuItemsFor(
       { kind: "playlist", id: ytmList.id, label: ytmList.name, libraryId: ytmList.libraryId, playlist: ytmList },
       deps({ libraryKindFor: () => "ytm" }),
     );
-    expect(labels(ytmItems)).toEqual(["Open", "Rename", "Delete"]);
+    expect(labels(ytmItems)).toEqual(["Open", "Rename", "Pin", "Delete"]);
   });
 });
 
 describe("menuItemsFor catalogue", () => {
-  it("offers open, play and the two queue rows for an album", () => {
+  it("offers open, play, queue rows and pin for an album", () => {
     const items = menuItemsFor(
       { kind: "catalogue", id: album.id, label: album.name, libraryId: album.libraryId, album },
       deps(),
     );
 
-    expect(labels(items)).toEqual(["Open", "Play", "Add to next", "Add to queue"]);
+    expect(labels(items)).toEqual(["Open", "Play", "Add to next", "Add to queue", "Pin"]);
+  });
+
+  it("flips pin label when album is already pinned", () => {
+    const items = menuItemsFor(
+      { kind: "catalogue", id: album.id, label: album.name, libraryId: album.libraryId, album },
+      deps({ isPinned: () => true }),
+    );
+    expect(labels(items)).toContain("Unpin");
   });
 });
 

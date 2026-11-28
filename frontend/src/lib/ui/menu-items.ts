@@ -29,6 +29,8 @@ export interface MenuDeps {
   reSignInLibrary?: (libraryID: string) => void;
   signOutLibrary?: (libraryID: string) => void;
   togglePlaylistWatch?: (playlist: Playlist, watched: boolean) => void;
+  isPinned?: (libraryId: string, kind: "album" | "playlist", id: string) => boolean;
+  togglePin?: (libraryId: string, kind: "album" | "playlist", id: string) => void;
 }
 
 function isBuiltInLiked(list: Playlist): boolean {
@@ -90,6 +92,8 @@ function catalogueItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
     return [];
   }
 
+  const pinnedAlbum = deps.isPinned?.(album.libraryId, "album", album.id) ?? false;
+
   return [
     { kind: "item", label: "Open", run: () => deps.openAlbum(album) },
     { kind: "item", label: "Play", run: () => void deps.albumRefs(album).then(deps.play) },
@@ -104,6 +108,13 @@ function catalogueItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
       label: "Add to queue",
       run: () => void deps.albumRefs(album).then(deps.last),
     },
+    { kind: "separator" },
+    {
+      kind: "item",
+      label: pinnedAlbum ? "Unpin" : "Pin",
+      checked: pinnedAlbum,
+      run: () => deps.togglePin?.(album.libraryId, "album", album.id),
+    },
   ];
 }
 
@@ -111,9 +122,6 @@ function playlistItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
   const list = target.playlist;
   if (list === undefined) {
     return [{ kind: "item", label: "Open", run: () => deps.openPlaylist(target.id) }];
-  }
-  if (isBuiltInLiked(list)) {
-    return [{ kind: "item", label: "Open", run: () => deps.openPlaylist(list.id) }];
   }
 
   const isLocal = deps.libraryKindFor?.(list.libraryId) === "local";
@@ -129,10 +137,26 @@ function playlistItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
       ]
     : [];
 
+  const pinned = deps.isPinned?.(list.libraryId, "playlist", list.id) ?? false;
+  const pinRow: MenuItem = {
+    kind: "item",
+    label: pinned ? "Unpin" : "Pin",
+    checked: pinned,
+    run: () => deps.togglePin?.(list.libraryId, "playlist", list.id),
+  };
+
+  if (isBuiltInLiked(list)) {
+    return [
+      { kind: "item", label: "Open", run: () => deps.openPlaylist(list.id) },
+      pinRow,
+    ];
+  }
+
   if (list.owned === false) {
     return [
       { kind: "item", label: "Open", run: () => deps.openPlaylist(list.id) },
       ...watchRow,
+      pinRow,
       { kind: "separator" },
       { kind: "item", label: "Remove from library", danger: true, run: () => deps.deletePlaylist(list) },
     ];
@@ -142,6 +166,7 @@ function playlistItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
     { kind: "item", label: "Open", run: () => deps.openPlaylist(list.id) },
     ...watchRow,
     { kind: "item", label: "Rename", run: () => deps.renamePlaylist(list) },
+    pinRow,
     { kind: "separator" },
     { kind: "item", label: "Delete", danger: true, run: () => deps.deletePlaylist(list) },
   ];

@@ -1517,6 +1517,18 @@ func (s *PlayerService) SessionState() SessionState {
 	return normalizeSessionState(s.state)
 }
 
+// SetPins replaces the pinned catalogue rows. The frontend sends the whole
+// ordered list, which is written on the existing debounce.
+func (s *PlayerService) SetPins(pins []Pin) error {
+	clean := normalizePins(pins)
+	s.stateMu.Lock()
+	s.state.Pins = clean
+	s.stateMu.Unlock()
+	s.scheduleStateSave()
+
+	return nil
+}
+
 // SetSidebarWidth persists the navigation rail's width. The value is session
 // state, not a panel preference, so it lives in the state document.
 func (s *PlayerService) SetSidebarWidth(px int) error {

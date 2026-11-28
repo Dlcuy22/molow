@@ -1,8 +1,12 @@
 <script lang="ts">
+  import PushPin from "phosphor-svelte/lib/PushPin";
   import CardPlayButton from "./CardPlayButton.svelte";
   import Cover from "./Cover.svelte";
   import type { Album } from "../types";
   import { openContextMenu } from "./context-menu.svelte";
+  import { sessionState } from "../store";
+  import { isPinned } from "../pins";
+  import type { Pin } from "../pins";
 
   let {
     album,
@@ -33,6 +37,8 @@
 
     return album.artist || "Album";
   });
+
+  const pinned = $derived(isPinned(($sessionState.pins ?? []) as Pin[], album.libraryId, "album", album.id));
 
   function menu(e: MouseEvent) {
     openContextMenu(e, {
@@ -74,12 +80,11 @@
       {album.name}
     </button>
     {#if meta}
-      <p
-        class="truncate text-muted"
-        class:text-[12px]={home}
-        class:text-[11px]={!home}
-      >
-        {meta}
+      <p class="flex items-center gap-1 truncate text-muted" class:text-[12px]={home} class:text-[11px]={!home}>
+        {#if pinned && !home}
+          <PushPin size={12} weight="fill" class="shrink-0 -rotate-[23deg]" aria-hidden="true" />
+        {/if}
+        <span class="min-w-0 truncate">{meta}</span>
       </p>
     {/if}
   </div>

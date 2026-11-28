@@ -12,6 +12,14 @@ import (
 // settings.json's version tag plays.
 const stateVersion = 1
 
+// Pin is one catalogue row the library grid keeps in front. Kind is
+// "album" or "playlist" and ID is the row's stable key inside its library.
+type Pin struct {
+	LibraryID string `json:"libraryId"`
+	Kind      string `json:"kind"`
+	ID        string `json:"id"`
+}
+
 // SessionState is the state document: values the machine writes while the user
 // works, unlike the settings document, which only changes when the user edits
 // a preference. Volume is the master gain the engine last held, stored as the
@@ -22,6 +30,7 @@ type SessionState struct {
 	Version      int     `json:"version"`
 	Volume       float64 `json:"volume"`
 	SidebarWidth int     `json:"sidebarWidth"`
+	Pins         []Pin   `json:"pins"`
 }
 
 // statePath resolves where the state document lives: beside the settings
@@ -71,6 +80,28 @@ func loadSessionState(log *slog.Logger) SessionState {
 	return normalizeSessionState(s)
 }
 
+// normalizePins drops malformed rows and duplicates, keeping the first
+// occurrence so pin order is stable.
+func normalizePins(pins []Pin) []Pin {
+	seen := make(map[string]struct{}, len(pins))
+	out := make([]Pin, 0, len(pins))
+	for _, p := range pins {
+		if p.LibraryID == "" || p.ID == "" {
+			continue
+		}
+		if p.Kind != "album" && p.Kind != "playlist" {
+			continue
+		}
+		key := p.LibraryID + "\x00" + p.Kind + "\x00" + p.ID
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, p)
+	}
+	return out
+}
+
 // normalizeSessionState bounds both values to what the controls can produce,
 // so a hand-edit or a corrupted write cannot wedge the UI. A volume outside
 // [0, 1] clamps to the nearest bound; one that is not a number at all lands at
@@ -84,6 +115,7 @@ func normalizeSessionState(s SessionState) SessionState {
 		s.Volume = clamp01(s.Volume)
 	}
 	s.SidebarWidth = clampSidebarWidth(s.SidebarWidth)
+	s.Pins = normalizePins(s.Pins)
 
 	return s
 }

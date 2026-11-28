@@ -6,4 +6,28 @@
 // @ts-ignore: Unused imports
 import { Create as $Create } from "@wailsio/runtime";
 
-Object.freeze($Create.Events);
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as backend$0 from "../../../../dlcuy22/molow/backend/models.js";
+
+function configure() {
+    Object.freeze(Object.assign($Create.Events, {
+        "molo:activity": $$createType0,
+        "molo:effect-meters": $$createType2,
+        "molo:library": $$createType3,
+        "molo:settings": $$createType4,
+        "molo:snapshot": $$createType5,
+        "molo:spectrum": $$createType6,
+    }));
+}
+
+// Private type creation functions
+const $$createType0 = backend$0.ActivityEvent.createFrom;
+const $$createType1 = backend$0.EffectMetersInfo.createFrom;
+const $$createType2 = $Create.Array($$createType1);
+const $$createType3 = backend$0.LibraryProgress.createFrom;
+const $$createType4 = backend$0.AppSettings.createFrom;
+const $$createType5 = backend$0.Snapshot.createFrom;
+const $$createType6 = $Create.Array($Create.Any);
+
+configure();

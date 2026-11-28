@@ -178,12 +178,24 @@ function toInfo(l: GenLibrary): LibraryInfo {
     const rows = (await PlayerService.Libraries()) ?? [];
     const mapped = rows.map(toInfo);
     libraries.set(mapped);
-    const current = get(libraryId);
-    if (current === "" || !mapped.some((l) => l.id === current)) {
-      setActiveLibraryId(mapped[0]?.id ?? "");
-    } else {
-      setActiveLibraryId(current);
+    const curr = get(libraryId);
+    if (curr !== "" && mapped.some((l) => l.id === curr)) {
+      setActiveLibraryId(curr);
+      return;
     }
+    // First launch or after removing the library the UI was on: honour the
+    // persisted default (when it still exists), otherwise the first entry.
+    let nextId = "";
+    try {
+      const st = await PlayerService.SessionState();
+      nextId = (st as { defaultLibraryId?: string } | null)?.defaultLibraryId ?? "";
+    } catch {
+      // Best effort; the session document is a convenience.
+    }
+    if (nextId === "" || !mapped.some((l) => l.id === nextId)) {
+      nextId = mapped[0]?.id ?? "";
+    }
+    setActiveLibraryId(nextId);
   } catch {
     libraries.set([]);
   }

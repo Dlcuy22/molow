@@ -701,6 +701,9 @@
     togglePlaylistWatch: (list, watched) => void setPlaylistWatched(list.libraryId, list.id, watched),
     isPinned: (lid, kind, id) => isPinnedRow(($sessionState.pins ?? []) as Pin[], lid, kind, id),
     togglePin: (lid, kind, id) => handleTogglePin(lid, kind, id),
+    isDefaultLibrary: (id) =>
+      Boolean($sessionState.defaultLibraryId && $sessionState.defaultLibraryId === id),
+    setDefaultLibrary: (id) => commands.setDefaultLibraryId(id),
     removeLibrary: (id) => {
       const name = $libraries.find((l) => l.id === id)?.name ?? "this library";
       confirming = {

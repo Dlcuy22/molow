@@ -1529,6 +1529,21 @@ func (s *PlayerService) SetPins(pins []Pin) error {
 	return nil
 }
 
+// SetDefaultLibraryId remembers the library that should open first.
+func (s *PlayerService) SetDefaultLibraryId(id string) error {
+	s.stateMu.Lock()
+	changed := s.state.DefaultLibrary != id
+	if changed {
+		s.state.DefaultLibrary = id
+	}
+	s.stateMu.Unlock()
+	if changed {
+		s.scheduleStateSave()
+	}
+
+	return nil
+}
+
 // SetSidebarWidth persists the navigation rail's width. The value is session
 // state, not a panel preference, so it lives in the state document.
 func (s *PlayerService) SetSidebarWidth(px int) error {

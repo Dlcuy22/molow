@@ -261,13 +261,13 @@ describe("menuItemsFor catalogue", () => {
 });
 
 describe("menuItemsFor library", () => {
-  it("offers open, edit, rescan and remove", () => {
+  it("offers open, edit, rescan, make default and remove", () => {
     const items = menuItemsFor(
       { kind: "library", id: "local:test", label: "Test", libraryId: "local:test" },
       deps(),
     );
 
-    expect(labels(items)).toEqual(["Open", "Edit", "Rescan files", "Remove from Molow"]);
+    expect(labels(items)).toEqual(["Open", "Edit", "Rescan files", "Make default", "Remove from Molow"]);
   });
 
   it("uses Refresh library for ytm libraries", () => {
@@ -276,7 +276,16 @@ describe("menuItemsFor library", () => {
       deps({ libraryKindFor: () => "ytm" }),
     );
 
-    expect(labels(items)).toEqual(["Open", "Edit", "Refresh library", "Remove from Molow"]);
+    expect(labels(items)).toEqual(["Open", "Edit", "Refresh library", "Make default", "Remove from Molow"]);
+  });
+
+  it("marks default library with checked row", () => {
+    const items = menuItemsFor(
+      { kind: "library", id: "local:test", label: "Test", libraryId: "local:test" },
+      deps({ isDefaultLibrary: (id) => id === "local:test" }),
+    );
+    expect(labels(items)).toContain("Default library");
+    expect(items.find((i) => i.label === "Default library")?.checked).toBe(true);
   });
 
   it("offers Sign out on signed-in remote libraries without Re-sign in", () => {
@@ -297,7 +306,7 @@ describe("menuItemsFor library", () => {
       }),
     );
 
-    expect(labels(items)).toEqual(["Open", "Edit", "Refresh library", "Sign out", "Remove from Molow"]);
+    expect(labels(items)).toEqual(["Open", "Edit", "Refresh library", "Make default", "Sign out", "Remove from Molow"]);
     items.find((i) => i.label === "Sign out")?.run?.();
     expect(signedOut).toEqual(["ytm_1"]);
   });
@@ -324,6 +333,7 @@ describe("menuItemsFor library", () => {
       "Open",
       "Edit",
       "Refresh library",
+      "Make default",
       "Re-sign in",
       "Sign out",
       "Remove from Molow",
@@ -349,6 +359,6 @@ describe("menuItemsFor library", () => {
       }),
     );
 
-    expect(labels(items)).toEqual(["Open", "Edit", "Refresh library", "Sign in", "Remove from Molow"]);
+    expect(labels(items)).toEqual(["Open", "Edit", "Refresh library", "Make default", "Sign in", "Remove from Molow"]);
   });
 });

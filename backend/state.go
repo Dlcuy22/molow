@@ -27,10 +27,11 @@ type Pin struct {
 // than silence. SidebarWidth is the navigation rail's width in pixels. Both
 // change often, so the document is written on a debounce, not on every step.
 type SessionState struct {
-	Version      int     `json:"version"`
-	Volume       float64 `json:"volume"`
-	SidebarWidth int     `json:"sidebarWidth"`
-	Pins         []Pin   `json:"pins"`
+	Version         int     `json:"version"`
+	Volume          float64 `json:"volume"`
+	SidebarWidth    int     `json:"sidebarWidth"`
+	Pins            []Pin   `json:"pins"`
+	DefaultLibrary  string  `json:"defaultLibraryId"`
 }
 
 // statePath resolves where the state document lives: beside the settings

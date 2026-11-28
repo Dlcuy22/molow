@@ -138,6 +138,7 @@ export const sessionState = writable<SessionState>({
   volume: 1,
   sidebarWidth: 200,
   pins: [],
+  defaultLibraryId: "",
 });
 
 // The effect window is the same bundle as the main window, so it is told apart
@@ -479,6 +480,10 @@ export const commands = {
   },
   setPins: (pins: { libraryId: string; kind: string; id: string }[]) => {
     PlayerService.SetPins(pins as never).catch(() => {});
+  },
+  setDefaultLibraryId: (id: string) => {
+    sessionState.update((s) => ({ ...s, defaultLibraryId: id }));
+    PlayerService.SetDefaultLibraryId(id).catch(() => {});
   },
   playIndex: (i: number) => {
     clearOptimisticPlay();

@@ -31,6 +31,8 @@ export interface MenuDeps {
   togglePlaylistWatch?: (playlist: Playlist, watched: boolean) => void;
   isPinned?: (libraryId: string, kind: "album" | "playlist", id: string) => boolean;
   togglePin?: (libraryId: string, kind: "album" | "playlist", id: string) => void;
+  isDefaultLibrary?: (libraryId: string) => boolean;
+  setDefaultLibrary?: (libraryId: string) => void;
 }
 
 function isBuiltInLiked(list: Playlist): boolean {
@@ -186,6 +188,12 @@ function libraryItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
     { kind: "item", label: "Open", run: () => deps.openLibrary(id) },
     { kind: "item", label: "Edit", run: () => deps.editLibrary(id) },
     { kind: "item", label: refreshLabel, run: () => deps.rescanLibrary(id) },
+    {
+      kind: "item",
+      label: deps.isDefaultLibrary?.(id) ? "Default library" : "Make default",
+      checked: deps.isDefaultLibrary?.(id) ?? false,
+      run: () => deps.setDefaultLibrary?.(id),
+    },
   ];
 
   if (isYTM && auth) {

@@ -12,7 +12,7 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Create } from "@wailsio/runtime";
+import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -44,12 +44,10 @@ export function AddEffect(kind: string, impl: string): $CancellablePromise<strin
  * CredentialStore, registers the library row, and starts an initial sync.
  */
 export function AddNavidromeLibrary(name: string, description: string, serverURL: string, username: string, password: string): $CancellablePromise<library$0.Library> {
-    return $Call.ByID(2194448368, name, description, serverURL, username, password).then(($result: any) => {
-        return $$createType0($result);
-    });
+    return $Call.ByID(2194448368, name, description, serverURL, username, password);
 }
 
-export function AddToPlaylist(libraryID: string, playlistID: string, refs: string[]): $CancellablePromise<void> {
+export function AddToPlaylist(libraryID: string, playlistID: string, refs: string[] | null): $CancellablePromise<void> {
     return $Call.ByID(3005025319, libraryID, playlistID, refs);
 }
 
@@ -76,9 +74,7 @@ export function AddYTMPlaylist(input: string): $CancellablePromise<void> {
  * read: the panel calls it once on open and mirrors edits locally.
  */
 export function AppSettings(): $CancellablePromise<$models.AppSettings> {
-    return $Call.ByID(1615522709).then(($result: any) => {
-        return $$createType1($result);
-    });
+    return $Call.ByID(1615522709);
 }
 
 /**
@@ -129,9 +125,7 @@ export function CheckKeyring(): $CancellablePromise<void> {
  * empty.
  */
 export function ClearLogFile(): $CancellablePromise<$models.LogFileClear> {
-    return $Call.ByID(296024562).then(($result: any) => {
-        return $$createType2($result);
-    });
+    return $Call.ByID(296024562);
 }
 
 /**
@@ -141,9 +135,7 @@ export function ClearLogFile(): $CancellablePromise<$models.LogFileClear> {
  * there was not written by the cache.
  */
 export function ClearLyricsCache(): $CancellablePromise<$models.LyricsCacheClear> {
-    return $Call.ByID(3833223240).then(($result: any) => {
-        return $$createType3($result);
-    });
+    return $Call.ByID(3833223240);
 }
 
 /**
@@ -151,9 +143,7 @@ export function ClearLyricsCache(): $CancellablePromise<$models.LyricsCacheClear
  * open for playback.
  */
 export function ClearTrackCache(): $CancellablePromise<$models.TrackCacheClear> {
-    return $Call.ByID(1357266109).then(($result: any) => {
-        return $$createType4($result);
-    });
+    return $Call.ByID(1357266109);
 }
 
 /**
@@ -170,10 +160,8 @@ export function ConfigureSpectrum(cfg: $models.SpectrumConfig): $CancellableProm
  * ConnectedLibraries returns status summaries for every configured remote
  * library in creation order.
  */
-export function ConnectedLibraries(): $CancellablePromise<$models.LibraryAuthStatus[]> {
-    return $Call.ByID(310281271).then(($result: any) => {
-        return $$createType6($result);
-    });
+export function ConnectedLibraries(): $CancellablePromise<$models.LibraryAuthStatus[] | null> {
+    return $Call.ByID(310281271);
 }
 
 /**
@@ -191,10 +179,8 @@ export function Cover(id: string): $CancellablePromise<string> {
  * CoverAccents returns the ranked accent palette for coverID, backed by the
  * shared artwork store so tracks sharing album art reuse the extracted palette.
  */
-export function CoverAccents(coverID: string): $CancellablePromise<color$0.Colour[]> {
-    return $Call.ByID(3762243019, coverID).then(($result: any) => {
-        return $$createType8($result);
-    });
+export function CoverAccents(coverID: string): $CancellablePromise<color$0.Colour[] | null> {
+    return $Call.ByID(3762243019, coverID);
 }
 
 /**
@@ -202,15 +188,11 @@ export function CoverAccents(coverID: string): $CancellablePromise<color$0.Colou
  * description. Content is added afterwards through ImportFolder or ImportYTM.
  */
 export function CreateLibrary(name: string, description: string): $CancellablePromise<library$0.Library> {
-    return $Call.ByID(4251562356, name, description).then(($result: any) => {
-        return $$createType0($result);
-    });
+    return $Call.ByID(4251562356, name, description);
 }
 
 export function CreatePlaylist(libraryID: string, name: string): $CancellablePromise<library$0.Playlist> {
-    return $Call.ByID(1975157543, libraryID, name).then(($result: any) => {
-        return $$createType9($result);
-    });
+    return $Call.ByID(1975157543, libraryID, name);
 }
 
 /**
@@ -219,9 +201,7 @@ export function CreatePlaylist(libraryID: string, name: string): $CancellablePro
  * credentials, and registers the new YouTube Music library.
  */
 export function CreateYTMLibraryWithBrowser(name: string, description: string): $CancellablePromise<library$0.Library> {
-    return $Call.ByID(495720454, name, description).then(($result: any) => {
-        return $$createType0($result);
-    });
+    return $Call.ByID(495720454, name, description);
 }
 
 /**
@@ -230,9 +210,7 @@ export function CreateYTMLibraryWithBrowser(name: string, description: string): 
  * Music library.
  */
 export function CreateYTMLibraryWithCookie(name: string, description: string, cookieHeader: string): $CancellablePromise<library$0.Library> {
-    return $Call.ByID(1572726288, name, description, cookieHeader).then(($result: any) => {
-        return $$createType0($result);
-    });
+    return $Call.ByID(1572726288, name, description, cookieHeader);
 }
 
 /**
@@ -254,9 +232,7 @@ export function DeletePlaylist(libraryID: string, playlistID: string): $Cancella
  * DiscordStatus reports the integration's state for the settings UI.
  */
 export function DiscordStatus(): $CancellablePromise<$models.DiscordStatus> {
-    return $Call.ByID(1204598453).then(($result: any) => {
-        return $$createType10($result);
-    });
+    return $Call.ByID(1204598453);
 }
 
 /**
@@ -265,19 +241,15 @@ export function DiscordStatus(): $CancellablePromise<$models.DiscordStatus> {
  * update without a second subscription.
  */
 export function EffectChain(): $CancellablePromise<$models.EffectChainInfo> {
-    return $Call.ByID(726279033).then(($result: any) => {
-        return $$createType11($result);
-    });
+    return $Call.ByID(726279033);
 }
 
 /**
  * EffectKinds lists every registered effect implementation, so the registry tab
  * can offer each (kind, impl) pair with its label and script flag.
  */
-export function EffectKinds(): $CancellablePromise<$models.EffectKindInfo[]> {
-    return $Call.ByID(4045357171).then(($result: any) => {
-        return $$createType13($result);
-    });
+export function EffectKinds(): $CancellablePromise<$models.EffectKindInfo[] | null> {
+    return $Call.ByID(4045357171);
 }
 
 /**
@@ -285,10 +257,8 @@ export function EffectKinds(): $CancellablePromise<$models.EffectKindInfo[]> {
  * the fast tick's read: no schema, no values, so a moving gain-reduction needle
  * can update at ~30 Hz without the cost of the full chain snapshot.
  */
-export function EffectMeters(): $CancellablePromise<$models.EffectMetersInfo[]> {
-    return $Call.ByID(2669408054).then(($result: any) => {
-        return $$createType15($result);
-    });
+export function EffectMeters(): $CancellablePromise<$models.EffectMetersInfo[] | null> {
+    return $Call.ByID(2669408054);
 }
 
 /**
@@ -296,10 +266,8 @@ export function EffectMeters(): $CancellablePromise<$models.EffectMetersInfo[]> 
  * with no preset support returns an empty list rather than an error, so a
  * caller can render the menu either way.
  */
-export function EffectPresets(impl: string): $CancellablePromise<$models.EffectPresetInfo[]> {
-    return $Call.ByID(3722639492, impl).then(($result: any) => {
-        return $$createType17($result);
-    });
+export function EffectPresets(impl: string): $CancellablePromise<$models.EffectPresetInfo[] | null> {
+    return $Call.ByID(3722639492, impl);
 }
 
 /**
@@ -315,9 +283,7 @@ export function EffectWindowOpen(): $CancellablePromise<boolean> {
  * existing Navidrome library so the edit dialog can prefill them.
  */
 export function GetNavidromeConfig(id: string): $CancellablePromise<$models.NavidromeConfigInfo> {
-    return $Call.ByID(4099109502, id).then(($result: any) => {
-        return $$createType18($result);
-    });
+    return $Call.ByID(4099109502, id);
 }
 
 /**
@@ -328,9 +294,7 @@ export function GetNavidromeConfig(id: string): $CancellablePromise<$models.Navi
  * leaves the chain untouched.
  */
 export function ImportEasyEffectsPreset(): $CancellablePromise<$models.PresetImportResult> {
-    return $Call.ByID(1012408983).then(($result: any) => {
-        return $$createType19($result);
-    });
+    return $Call.ByID(1012408983);
 }
 
 /**
@@ -339,9 +303,7 @@ export function ImportEasyEffectsPreset(): $CancellablePromise<$models.PresetImp
  * no dialog and no file access.
  */
 export function ImportEasyEffectsPresetData(data: string): $CancellablePromise<$models.PresetImportResult> {
-    return $Call.ByID(2503129151, data).then(($result: any) => {
-        return $$createType19($result);
-    });
+    return $Call.ByID(2503129151, data);
 }
 
 /**
@@ -352,9 +314,7 @@ export function ImportEasyEffectsPresetData(data: string): $CancellablePromise<$
  * library's roots is refused so files are not indexed twice within one library.
  */
 export function ImportFolder(libraryID: string, path: string): $CancellablePromise<library$0.Library> {
-    return $Call.ByID(2407316580, libraryID, path).then(($result: any) => {
-        return $$createType0($result);
-    });
+    return $Call.ByID(2407316580, libraryID, path);
 }
 
 /**
@@ -364,9 +324,7 @@ export function ImportFolder(libraryID: string, path: string): $CancellablePromi
  * songs so the UI can ask where the song should go.
  */
 export function ImportYTM(libraryID: string, hit: $models.YTMResult): $CancellablePromise<$models.YTMImport> {
-    return $Call.ByID(2718073968, libraryID, hit).then(($result: any) => {
-        return $$createType20($result);
-    });
+    return $Call.ByID(2718073968, libraryID, hit);
 }
 
 /**
@@ -375,9 +333,7 @@ export function ImportYTM(libraryID: string, hit: $models.YTMResult): $Cancellab
  * duplicate checking, or creating a new private playlist holding it.
  */
 export function ImportYTMSong(libraryID: string, hit: $models.YTMResult, to: $models.YTMSongTarget): $CancellablePromise<$models.YTMImport> {
-    return $Call.ByID(2068565145, libraryID, hit, to).then(($result: any) => {
-        return $$createType20($result);
-    });
+    return $Call.ByID(2068565145, libraryID, hit, to);
 }
 
 /**
@@ -393,46 +349,36 @@ export function InsertNextYTM(videoID: string): $CancellablePromise<void> {
 /**
  * Libraries lists every registered library.
  */
-export function Libraries(): $CancellablePromise<library$0.Library[]> {
-    return $Call.ByID(3286409104).then(($result: any) => {
-        return $$createType21($result);
-    });
+export function Libraries(): $CancellablePromise<library$0.Library[] | null> {
+    return $Call.ByID(3286409104);
 }
 
 /**
  * LibraryAlbumTracks reads one album's tracks in order.
  */
-export function LibraryAlbumTracks(id: string, album: string, artist: string): $CancellablePromise<library$0.Track[]> {
-    return $Call.ByID(727485811, id, album, artist).then(($result: any) => {
-        return $$createType23($result);
-    });
+export function LibraryAlbumTracks(id: string, album: string, artist: string): $CancellablePromise<library$0.Track[] | null> {
+    return $Call.ByID(727485811, id, album, artist);
 }
 
 /**
  * LibraryArtistTracks reads one artist's tracks in order.
  */
-export function LibraryArtistTracks(id: string, artist: string): $CancellablePromise<library$0.Track[]> {
-    return $Call.ByID(1191055087, id, artist).then(($result: any) => {
-        return $$createType23($result);
-    });
+export function LibraryArtistTracks(id: string, artist: string): $CancellablePromise<library$0.Track[] | null> {
+    return $Call.ByID(1191055087, id, artist);
 }
 
 /**
  * LibraryFeed answers one tab of a library.
  */
 export function LibraryFeed(id: string, tab: string, cursor: string, limit: number): $CancellablePromise<library$0.Page> {
-    return $Call.ByID(985230800, id, tab, cursor, limit).then(($result: any) => {
-        return $$createType24($result);
-    });
+    return $Call.ByID(985230800, id, tab, cursor, limit);
 }
 
 /**
  * LibrarySearch runs a library's own search capability.
  */
 export function LibrarySearch(id: string, query: string, limit: number): $CancellablePromise<library$0.Page> {
-    return $Call.ByID(3834651128, id, query, limit).then(($result: any) => {
-        return $$createType24($result);
-    });
+    return $Call.ByID(3834651128, id, query, limit);
 }
 
 /**
@@ -450,7 +396,7 @@ export function Liked(path: string): $CancellablePromise<boolean> {
  * the track that is playing. A folder is expanded to its playable files,
  * recursively and sorted, the same way the TUI reads a folder argument.
  */
-export function LoadPaths(paths: string[]): $CancellablePromise<void> {
+export function LoadPaths(paths: string[] | null): $CancellablePromise<void> {
     return $Call.ByID(3039016431, paths);
 }
 
@@ -461,9 +407,7 @@ export function LoadPaths(paths: string[]): $CancellablePromise<void> {
  * same event as any fetched one. No lyrics is a nil document, not an error.
  */
 export function Lyrics(path: string): $CancellablePromise<lyrics$0.Document | null> {
-    return $Call.ByID(3576124737, path).then(($result: any) => {
-        return $$createType26($result);
-    });
+    return $Call.ByID(3576124737, path);
 }
 
 /**
@@ -523,9 +467,7 @@ export function OpenFolder(): $CancellablePromise<void> {
  * changes at runtime.
  */
 export function Options(): $CancellablePromise<$models.Options> {
-    return $Call.ByID(2007326113).then(($result: any) => {
-        return $$createType27($result);
-    });
+    return $Call.ByID(2007326113);
 }
 
 /**
@@ -564,14 +506,12 @@ export function PlayIndex(index: number): $CancellablePromise<void> {
  * PlayRefs replaces the queue with refs and starts the first. It is the library
  * "play this album" action; playing one row passes a single ref.
  */
-export function PlayRefs(refs: string[]): $CancellablePromise<void> {
+export function PlayRefs(refs: string[] | null): $CancellablePromise<void> {
     return $Call.ByID(2761232937, refs);
 }
 
-export function Playlists(libraryID: string): $CancellablePromise<library$0.Playlist[]> {
-    return $Call.ByID(1904090572, libraryID).then(($result: any) => {
-        return $$createType28($result);
-    });
+export function Playlists(libraryID: string): $CancellablePromise<library$0.Playlist[] | null> {
+    return $Call.ByID(1904090572, libraryID);
 }
 
 export function Prev(): $CancellablePromise<void> {
@@ -582,9 +522,7 @@ export function Prev(): $CancellablePromise<void> {
  * PreviewConfig reads the preview window settings in force.
  */
 export function PreviewConfig(): $CancellablePromise<$models.PreviewConfig> {
-    return $Call.ByID(1103011729).then(($result: any) => {
-        return $$createType29($result);
-    });
+    return $Call.ByID(1103011729);
 }
 
 /**
@@ -624,14 +562,14 @@ export function QueueCover(path: string): $CancellablePromise<string> {
 /**
  * QueueRefsLast appends refs to the end of the queue without interrupting playback.
  */
-export function QueueRefsLast(refs: string[]): $CancellablePromise<void> {
+export function QueueRefsLast(refs: string[] | null): $CancellablePromise<void> {
     return $Call.ByID(2281190466, refs);
 }
 
 /**
  * QueueRefsNext inserts refs after the active track, or starts playback if idle.
  */
-export function QueueRefsNext(refs: string[]): $CancellablePromise<void> {
+export function QueueRefsNext(refs: string[] | null): $CancellablePromise<void> {
     return $Call.ByID(4259517539, refs);
 }
 
@@ -656,9 +594,7 @@ export function ReSignInLibraryWithCookie(libraryID: string, cookieHeader: strin
  * Music, updates its expired state, and returns the updated LibraryAuthStatus.
  */
 export function RefreshLibraryAuth(libraryID: string): $CancellablePromise<$models.LibraryAuthStatus> {
-    return $Call.ByID(1118943101, libraryID).then(($result: any) => {
-        return $$createType5($result);
-    });
+    return $Call.ByID(1118943101, libraryID);
 }
 
 /**
@@ -668,7 +604,7 @@ export function RemoveEffect(id: string): $CancellablePromise<void> {
     return $Call.ByID(903599168, id);
 }
 
-export function RemoveFromPlaylist(libraryID: string, playlistID: string, refs: string[]): $CancellablePromise<void> {
+export function RemoveFromPlaylist(libraryID: string, playlistID: string, refs: string[] | null): $CancellablePromise<void> {
     return $Call.ByID(2243002079, libraryID, playlistID, refs);
 }
 
@@ -697,9 +633,7 @@ export function RescanLibrary(id: string): $CancellablePromise<void> {
  * gets here.
  */
 export function SaveEffectPreset(stageID: string, name: string): $CancellablePromise<$models.EffectPresetInfo> {
-    return $Call.ByID(638863182, stageID, name).then(($result: any) => {
-        return $$createType16($result);
-    });
+    return $Call.ByID(638863182, stageID, name);
 }
 
 /**
@@ -708,10 +642,8 @@ export function SaveEffectPreset(stageID: string, name: string): $CancellablePro
  * involved; this is catalogue work, and it is the one call here that reaches
  * the network.
  */
-export function SearchYTMSongs(query: string): $CancellablePromise<$models.YTMResult[]> {
-    return $Call.ByID(179787167, query).then(($result: any) => {
-        return $$createType31($result);
-    });
+export function SearchYTMSongs(query: string): $CancellablePromise<$models.YTMResult[] | null> {
+    return $Call.ByID(179787167, query);
 }
 
 /**
@@ -732,9 +664,7 @@ export function SeekTo(ms: number): $CancellablePromise<void> {
  * than zeros.
  */
 export function SessionState(): $CancellablePromise<$models.SessionState> {
-    return $Call.ByID(2746967836).then(($result: any) => {
-        return $$createType32($result);
-    });
+    return $Call.ByID(2746967836);
 }
 
 /**
@@ -763,9 +693,7 @@ export function SetAlbumPlayerOpen(open: boolean): $CancellablePromise<void> {
  * only costs persistence across a restart, never the setting in this session.
  */
 export function SetAppSettings(next: $models.AppSettings): $CancellablePromise<$models.AppSettings> {
-    return $Call.ByID(3117611519, next).then(($result: any) => {
-        return $$createType1($result);
-    });
+    return $Call.ByID(3117611519, next);
 }
 
 /**
@@ -832,7 +760,7 @@ export function SetPaused(paused: boolean): $CancellablePromise<void> {
  * SetPins replaces the pinned catalogue rows. The frontend sends the whole
  * ordered list, which is written on the existing debounce.
  */
-export function SetPins(pins: $models.Pin[]): $CancellablePromise<void> {
+export function SetPins(pins: $models.Pin[] | null): $CancellablePromise<void> {
     return $Call.ByID(3109501583, pins);
 }
 
@@ -841,9 +769,7 @@ export function SetPins(pins: $models.Pin[]): $CancellablePromise<void> {
  * remote-backed playlist inside a local library.
  */
 export function SetPlaylistWatched(libraryID: string, playlistID: string, watched: boolean): $CancellablePromise<library$0.Playlist> {
-    return $Call.ByID(2513326085, libraryID, playlistID, watched).then(($result: any) => {
-        return $$createType9($result);
-    });
+    return $Call.ByID(2513326085, libraryID, playlistID, watched);
 }
 
 /**
@@ -900,15 +826,11 @@ export function SignOutLibrary(libraryID: string, deleteLibrary: boolean): $Canc
  * push-updated. It is cheap by the facade's contract, so a stray poll is fine.
  */
 export function Snapshot(): $CancellablePromise<$models.Snapshot> {
-    return $Call.ByID(2232421609).then(($result: any) => {
-        return $$createType33($result);
-    });
+    return $Call.ByID(2232421609);
 }
 
 export function SpectrumConfig(): $CancellablePromise<$models.SpectrumConfig> {
-    return $Call.ByID(1439531624).then(($result: any) => {
-        return $$createType34($result);
-    });
+    return $Call.ByID(1439531624);
 }
 
 /**
@@ -916,10 +838,8 @@ export function SpectrumConfig(): $CancellablePromise<$models.SpectrumConfig> {
  * values in force. The transform is display-only, so these never touch the
  * engine.
  */
-export function SpectrumSchema(): $CancellablePromise<spectrum$0.Param[]> {
-    return $Call.ByID(2972298009).then(($result: any) => {
-        return $$createType36($result);
-    });
+export function SpectrumSchema(): $CancellablePromise<spectrum$0.Param[] | null> {
+    return $Call.ByID(2972298009);
 }
 
 /**
@@ -956,9 +876,7 @@ export function TogglePause(): $CancellablePromise<void> {
  * UpdateLibrary changes a library's name and optional description.
  */
 export function UpdateLibrary(id: string, name: string, description: string): $CancellablePromise<library$0.Library> {
-    return $Call.ByID(2641423699, id, name, description).then(($result: any) => {
-        return $$createType0($result);
-    });
+    return $Call.ByID(2641423699, id, name, description);
 }
 
 /**
@@ -966,27 +884,21 @@ export function UpdateLibrary(id: string, name: string, description: string): $C
  * existing Navidrome library. An empty password preserves the stored password.
  */
 export function UpdateNavidromeLibrary(id: string, name: string, description: string, serverURL: string, username: string, password: string): $CancellablePromise<library$0.Library> {
-    return $Call.ByID(468020184, id, name, description, serverURL, username, password).then(($result: any) => {
-        return $$createType0($result);
-    });
+    return $Call.ByID(468020184, id, name, description, serverURL, username, password);
 }
 
 /**
  * YTMAddTargets lists the owned playlists that can receive videoID in libraryID.
  */
-export function YTMAddTargets(libraryID: string, videoID: string): $CancellablePromise<$models.YTMAddTarget[]> {
-    return $Call.ByID(30479916, libraryID, videoID).then(($result: any) => {
-        return $$createType38($result);
-    });
+export function YTMAddTargets(libraryID: string, videoID: string): $CancellablePromise<$models.YTMAddTarget[] | null> {
+    return $Call.ByID(30479916, libraryID, videoID);
 }
 
 /**
  * YTMArtist loads a YouTube Music artist page by its browse/channel ID.
  */
 export function YTMArtist(artistID: string): $CancellablePromise<$models.YTMArtistViewData> {
-    return $Call.ByID(3174191564, artistID).then(($result: any) => {
-        return $$createType39($result);
-    });
+    return $Call.ByID(3174191564, artistID);
 }
 
 /**
@@ -994,61 +906,13 @@ export function YTMArtist(artistID: string): $CancellablePromise<$models.YTMArti
  * and loads that artist's page.
  */
 export function YTMArtistForTrack(ref: string, artistName: string): $CancellablePromise<$models.YTMArtistViewData> {
-    return $Call.ByID(1503673954, ref, artistName).then(($result: any) => {
-        return $$createType39($result);
-    });
+    return $Call.ByID(1503673954, ref, artistName);
 }
 
 /**
  * YTMPlaylistTracks loads the tracks of a YouTube Music album or playlist so
  * YtmArtistView album/single cards can open in PlaylistView or play directly.
  */
-export function YTMPlaylistTracks(playlistID: string): $CancellablePromise<$models.YTMArtistTrack[]> {
-    return $Call.ByID(746755357, playlistID).then(($result: any) => {
-        return $$createType41($result);
-    });
+export function YTMPlaylistTracks(playlistID: string): $CancellablePromise<$models.YTMArtistTrack[] | null> {
+    return $Call.ByID(746755357, playlistID);
 }
-
-// Private type creation functions
-const $$createType0 = library$0.Library.createFrom;
-const $$createType1 = $models.AppSettings.createFrom;
-const $$createType2 = $models.LogFileClear.createFrom;
-const $$createType3 = $models.LyricsCacheClear.createFrom;
-const $$createType4 = $models.TrackCacheClear.createFrom;
-const $$createType5 = $models.LibraryAuthStatus.createFrom;
-const $$createType6 = $Create.Array($$createType5);
-const $$createType7 = color$0.Colour.createFrom;
-const $$createType8 = $Create.Array($$createType7);
-const $$createType9 = library$0.Playlist.createFrom;
-const $$createType10 = $models.DiscordStatus.createFrom;
-const $$createType11 = $models.EffectChainInfo.createFrom;
-const $$createType12 = $models.EffectKindInfo.createFrom;
-const $$createType13 = $Create.Array($$createType12);
-const $$createType14 = $models.EffectMetersInfo.createFrom;
-const $$createType15 = $Create.Array($$createType14);
-const $$createType16 = $models.EffectPresetInfo.createFrom;
-const $$createType17 = $Create.Array($$createType16);
-const $$createType18 = $models.NavidromeConfigInfo.createFrom;
-const $$createType19 = $models.PresetImportResult.createFrom;
-const $$createType20 = $models.YTMImport.createFrom;
-const $$createType21 = $Create.Array($$createType0);
-const $$createType22 = library$0.Track.createFrom;
-const $$createType23 = $Create.Array($$createType22);
-const $$createType24 = library$0.Page.createFrom;
-const $$createType25 = lyrics$0.Document.createFrom;
-const $$createType26 = $Create.Nullable($$createType25);
-const $$createType27 = $models.Options.createFrom;
-const $$createType28 = $Create.Array($$createType9);
-const $$createType29 = $models.PreviewConfig.createFrom;
-const $$createType30 = $models.YTMResult.createFrom;
-const $$createType31 = $Create.Array($$createType30);
-const $$createType32 = $models.SessionState.createFrom;
-const $$createType33 = $models.Snapshot.createFrom;
-const $$createType34 = $models.SpectrumConfig.createFrom;
-const $$createType35 = spectrum$0.Param.createFrom;
-const $$createType36 = $Create.Array($$createType35);
-const $$createType37 = $models.YTMAddTarget.createFrom;
-const $$createType38 = $Create.Array($$createType37);
-const $$createType39 = $models.YTMArtistViewData.createFrom;
-const $$createType40 = $models.YTMArtistTrack.createFrom;
-const $$createType41 = $Create.Array($$createType40);

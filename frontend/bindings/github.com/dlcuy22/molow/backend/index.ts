@@ -6,7 +6,7 @@ export {
     PlayerService
 };
 
-export {
+export type {
     ActivityEvent,
     AppSettings,
     CodecOption,

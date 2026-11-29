@@ -13,12 +13,12 @@ declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
             "molo:activity": backend$0.ActivityEvent;
-            "molo:effect-meters": backend$0.EffectMetersInfo[];
+            "molo:effect-meters": backend$0.EffectMetersInfo[] | null;
             "molo:library": backend$0.LibraryProgress;
             "molo:lyrics": string;
             "molo:settings": backend$0.AppSettings;
             "molo:snapshot": backend$0.Snapshot;
-            "molo:spectrum": number[];
+            "molo:spectrum": number[] | null;
         }
     }
 }

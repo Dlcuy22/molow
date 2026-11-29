@@ -3,16 +3,12 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import { Create as $Create } from "@wailsio/runtime";
-
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore: Unused imports
 import * as library$0 from "../internal/library/models.js";
 
 /**
  * ActivityEvent describes a single background or user-initiated library task.
  */
-export class ActivityEvent {
+export interface ActivityEvent {
     "id": string;
     "libraryId": string;
     "kind": string;
@@ -21,35 +17,6 @@ export class ActivityEvent {
     "done"?: number;
     "total"?: number;
     "state": string;
-
-    /** Creates a new ActivityEvent instance. */
-    constructor($$source: Partial<ActivityEvent> = {}) {
-        if (!("id" in $$source)) {
-            this["id"] = "";
-        }
-        if (!("libraryId" in $$source)) {
-            this["libraryId"] = "";
-        }
-        if (!("kind" in $$source)) {
-            this["kind"] = "";
-        }
-        if (!("title" in $$source)) {
-            this["title"] = "";
-        }
-        if (!("state" in $$source)) {
-            this["state"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new ActivityEvent instance from a string or object.
-     */
-    static createFrom($$source: any = {}): ActivityEvent {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new ActivityEvent($$parsedSource as Partial<ActivityEvent>);
-    }
 }
 
 /**
@@ -58,86 +25,21 @@ export class ActivityEvent {
  * toggle alongside them. Only Playback has content today; the other groups are
  * reserved so a later tab adds a field without changing the file's shape.
  */
-export class AppSettings {
+export interface AppSettings {
     "version": number;
     "playback": PlaybackSettings;
     "stream": StreamSettings;
     "general": GeneralSettings;
     "discord": DiscordSettings;
-
-    /** Creates a new AppSettings instance. */
-    constructor($$source: Partial<AppSettings> = {}) {
-        if (!("version" in $$source)) {
-            this["version"] = 0;
-        }
-        if (!("playback" in $$source)) {
-            this["playback"] = (new PlaybackSettings());
-        }
-        if (!("stream" in $$source)) {
-            this["stream"] = (new StreamSettings());
-        }
-        if (!("general" in $$source)) {
-            this["general"] = (new GeneralSettings());
-        }
-        if (!("discord" in $$source)) {
-            this["discord"] = (new DiscordSettings());
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new AppSettings instance from a string or object.
-     */
-    static createFrom($$source: any = {}): AppSettings {
-        const $$createField1_0 = $$createType0;
-        const $$createField2_0 = $$createType1;
-        const $$createField3_0 = $$createType2;
-        const $$createField4_0 = $$createType3;
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("playback" in $$parsedSource) {
-            $$parsedSource["playback"] = $$createField1_0($$parsedSource["playback"]);
-        }
-        if ("stream" in $$parsedSource) {
-            $$parsedSource["stream"] = $$createField2_0($$parsedSource["stream"]);
-        }
-        if ("general" in $$parsedSource) {
-            $$parsedSource["general"] = $$createField3_0($$parsedSource["general"]);
-        }
-        if ("discord" in $$parsedSource) {
-            $$parsedSource["discord"] = $$createField4_0($$parsedSource["discord"]);
-        }
-        return new AppSettings($$parsedSource as Partial<AppSettings>);
-    }
 }
 
 /**
  * CodecOption is one decoder choice. Auto is offered as its own row rather than
  * hidden, because an empty preference is a real choice the engine understands.
  */
-export class CodecOption {
+export interface CodecOption {
     "name": string;
     "label": string;
-
-    /** Creates a new CodecOption instance. */
-    constructor($$source: Partial<CodecOption> = {}) {
-        if (!("name" in $$source)) {
-            this["name"] = "";
-        }
-        if (!("label" in $$source)) {
-            this["label"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new CodecOption instance from a string or object.
-     */
-    static createFrom($$source: any = {}): CodecOption {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new CodecOption($$parsedSource as Partial<CodecOption>);
-    }
 }
 
 /**
@@ -146,33 +48,10 @@ export class CodecOption {
  * are the panel's contract and a change to the engine's Go field names cannot
  * silently re-shape the file.
  */
-export class CrossfadeSettings {
+export interface CrossfadeSettings {
     "enabled": boolean;
     "durationMs": number;
     "skipSameAlbum": boolean;
-
-    /** Creates a new CrossfadeSettings instance. */
-    constructor($$source: Partial<CrossfadeSettings> = {}) {
-        if (!("enabled" in $$source)) {
-            this["enabled"] = false;
-        }
-        if (!("durationMs" in $$source)) {
-            this["durationMs"] = 0;
-        }
-        if (!("skipSameAlbum" in $$source)) {
-            this["skipSameAlbum"] = false;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new CrossfadeSettings instance from a string or object.
-     */
-    static createFrom($$source: any = {}): CrossfadeSettings {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new CrossfadeSettings($$parsedSource as Partial<CrossfadeSettings>);
-    }
 }
 
 /**
@@ -180,122 +59,35 @@ export class CrossfadeSettings {
  * persisted choice; whether the IPC socket is open is runtime state and is
  * reported through DiscordStatus instead.
  */
-export class DiscordSettings {
+export interface DiscordSettings {
     "enabled": boolean;
-
-    /** Creates a new DiscordSettings instance. */
-    constructor($$source: Partial<DiscordSettings> = {}) {
-        if (!("enabled" in $$source)) {
-            this["enabled"] = false;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new DiscordSettings instance from a string or object.
-     */
-    static createFrom($$source: any = {}): DiscordSettings {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new DiscordSettings($$parsedSource as Partial<DiscordSettings>);
-    }
 }
 
 /**
  * DiscordStatus is the settings UI's read of the integration: whether the user
  * turned it on and whether the IPC socket is currently open.
  */
-export class DiscordStatus {
+export interface DiscordStatus {
     "enabled": boolean;
     "connected": boolean;
-
-    /** Creates a new DiscordStatus instance. */
-    constructor($$source: Partial<DiscordStatus> = {}) {
-        if (!("enabled" in $$source)) {
-            this["enabled"] = false;
-        }
-        if (!("connected" in $$source)) {
-            this["connected"] = false;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new DiscordStatus instance from a string or object.
-     */
-    static createFrom($$source: any = {}): DiscordStatus {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new DiscordStatus($$parsedSource as Partial<DiscordStatus>);
-    }
 }
 
 /**
  * EffectChainInfo is the whole chain in processing order.
  */
-export class EffectChainInfo {
-    "stages": EffectStageInfo[];
-
-    /** Creates a new EffectChainInfo instance. */
-    constructor($$source: Partial<EffectChainInfo> = {}) {
-        if (!("stages" in $$source)) {
-            this["stages"] = [];
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new EffectChainInfo instance from a string or object.
-     */
-    static createFrom($$source: any = {}): EffectChainInfo {
-        const $$createField0_0 = $$createType5;
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("stages" in $$parsedSource) {
-            $$parsedSource["stages"] = $$createField0_0($$parsedSource["stages"]);
-        }
-        return new EffectChainInfo($$parsedSource as Partial<EffectChainInfo>);
-    }
+export interface EffectChainInfo {
+    "stages": EffectStageInfo[] | null;
 }
 
 /**
  * EffectKindInfo is one effect a chooser can offer.
  */
-export class EffectKindInfo {
+export interface EffectKindInfo {
     "kind": string;
     "impl": string;
     "label": string;
     "weight": number;
     "scripted": boolean;
-
-    /** Creates a new EffectKindInfo instance. */
-    constructor($$source: Partial<EffectKindInfo> = {}) {
-        if (!("kind" in $$source)) {
-            this["kind"] = "";
-        }
-        if (!("impl" in $$source)) {
-            this["impl"] = "";
-        }
-        if (!("label" in $$source)) {
-            this["label"] = "";
-        }
-        if (!("weight" in $$source)) {
-            this["weight"] = 0;
-        }
-        if (!("scripted" in $$source)) {
-            this["scripted"] = false;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new EffectKindInfo instance from a string or object.
-     */
-    static createFrom($$source: any = {}): EffectKindInfo {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new EffectKindInfo($$parsedSource as Partial<EffectKindInfo>);
-    }
 }
 
 /**
@@ -303,101 +95,26 @@ export class EffectKindInfo {
  * the payload of the fast meter tick, kept lean so a ~30 Hz read never re-walks
  * the parameters the 4 Hz snapshot already carries.
  */
-export class EffectMetersInfo {
+export interface EffectMetersInfo {
     "id": string;
-    "meters": { [_ in string]?: number };
-
-    /** Creates a new EffectMetersInfo instance. */
-    constructor($$source: Partial<EffectMetersInfo> = {}) {
-        if (!("id" in $$source)) {
-            this["id"] = "";
-        }
-        if (!("meters" in $$source)) {
-            this["meters"] = {};
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new EffectMetersInfo instance from a string or object.
-     */
-    static createFrom($$source: any = {}): EffectMetersInfo {
-        const $$createField1_0 = $$createType6;
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("meters" in $$parsedSource) {
-            $$parsedSource["meters"] = $$createField1_0($$parsedSource["meters"]);
-        }
-        return new EffectMetersInfo($$parsedSource as Partial<EffectMetersInfo>);
-    }
+    "meters": { [_ in string]?: number } | null;
 }
 
 /**
  * EffectParamInfo is one parameter description for a control to render.
  */
-export class EffectParamInfo {
+export interface EffectParamInfo {
     "key": string;
     "kind": number;
     "min": number;
     "max": number;
     "step": number;
     "unit": string;
-    "options": string[];
+    "options": string[] | null;
     "default": any;
     "label": string;
     "group": string;
     "widget": string;
-
-    /** Creates a new EffectParamInfo instance. */
-    constructor($$source: Partial<EffectParamInfo> = {}) {
-        if (!("key" in $$source)) {
-            this["key"] = "";
-        }
-        if (!("kind" in $$source)) {
-            this["kind"] = 0;
-        }
-        if (!("min" in $$source)) {
-            this["min"] = 0;
-        }
-        if (!("max" in $$source)) {
-            this["max"] = 0;
-        }
-        if (!("step" in $$source)) {
-            this["step"] = 0;
-        }
-        if (!("unit" in $$source)) {
-            this["unit"] = "";
-        }
-        if (!("options" in $$source)) {
-            this["options"] = [];
-        }
-        if (!("default" in $$source)) {
-            this["default"] = null;
-        }
-        if (!("label" in $$source)) {
-            this["label"] = "";
-        }
-        if (!("group" in $$source)) {
-            this["group"] = "";
-        }
-        if (!("widget" in $$source)) {
-            this["widget"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new EffectParamInfo instance from a string or object.
-     */
-    static createFrom($$source: any = {}): EffectParamInfo {
-        const $$createField6_0 = $$createType7;
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("options" in $$parsedSource) {
-            $$parsedSource["options"] = $$createField6_0($$parsedSource["options"]);
-        }
-        return new EffectParamInfo($$parsedSource as Partial<EffectParamInfo>);
-    }
 }
 
 /**
@@ -405,219 +122,53 @@ export class EffectParamInfo {
  * the effect's own parameter names, so the frontend can compare it with the
  * live stage without knowing how the file is shaped.
  */
-export class EffectPresetInfo {
+export interface EffectPresetInfo {
     "name": string;
     "source": string;
-    "values": { [_ in string]?: any };
-
-    /** Creates a new EffectPresetInfo instance. */
-    constructor($$source: Partial<EffectPresetInfo> = {}) {
-        if (!("name" in $$source)) {
-            this["name"] = "";
-        }
-        if (!("source" in $$source)) {
-            this["source"] = "";
-        }
-        if (!("values" in $$source)) {
-            this["values"] = {};
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new EffectPresetInfo instance from a string or object.
-     */
-    static createFrom($$source: any = {}): EffectPresetInfo {
-        const $$createField2_0 = $$createType8;
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("values" in $$parsedSource) {
-            $$parsedSource["values"] = $$createField2_0($$parsedSource["values"]);
-        }
-        return new EffectPresetInfo($$parsedSource as Partial<EffectPresetInfo>);
-    }
+    "values": { [_ in string]?: any } | null;
 }
 
 /**
  * EffectReadingInfo describes one key that Meters reports, so a reading can be
  * drawn without the frontend knowing which effect produced it.
  */
-export class EffectReadingInfo {
+export interface EffectReadingInfo {
     "key": string;
     "label": string;
     "unit": string;
     "min": number;
     "max": number;
     "kind": string;
-
-    /** Creates a new EffectReadingInfo instance. */
-    constructor($$source: Partial<EffectReadingInfo> = {}) {
-        if (!("key" in $$source)) {
-            this["key"] = "";
-        }
-        if (!("label" in $$source)) {
-            this["label"] = "";
-        }
-        if (!("unit" in $$source)) {
-            this["unit"] = "";
-        }
-        if (!("min" in $$source)) {
-            this["min"] = 0;
-        }
-        if (!("max" in $$source)) {
-            this["max"] = 0;
-        }
-        if (!("kind" in $$source)) {
-            this["kind"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new EffectReadingInfo instance from a string or object.
-     */
-    static createFrom($$source: any = {}): EffectReadingInfo {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new EffectReadingInfo($$parsedSource as Partial<EffectReadingInfo>);
-    }
 }
 
 /**
  * EffectStageInfo is one stage in the chain.
  */
-export class EffectStageInfo {
+export interface EffectStageInfo {
     "id": string;
     "kind": string;
     "impl": string;
     "label": string;
     "bypassed": boolean;
-    "schema": EffectParamInfo[];
-    "values": { [_ in string]?: any };
-    "meters": { [_ in string]?: number };
-    "readings": EffectReadingInfo[];
-    "visuals": EffectVisualInfo[];
-
-    /** Creates a new EffectStageInfo instance. */
-    constructor($$source: Partial<EffectStageInfo> = {}) {
-        if (!("id" in $$source)) {
-            this["id"] = "";
-        }
-        if (!("kind" in $$source)) {
-            this["kind"] = "";
-        }
-        if (!("impl" in $$source)) {
-            this["impl"] = "";
-        }
-        if (!("label" in $$source)) {
-            this["label"] = "";
-        }
-        if (!("bypassed" in $$source)) {
-            this["bypassed"] = false;
-        }
-        if (!("schema" in $$source)) {
-            this["schema"] = [];
-        }
-        if (!("values" in $$source)) {
-            this["values"] = {};
-        }
-        if (!("meters" in $$source)) {
-            this["meters"] = {};
-        }
-        if (!("readings" in $$source)) {
-            this["readings"] = [];
-        }
-        if (!("visuals" in $$source)) {
-            this["visuals"] = [];
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new EffectStageInfo instance from a string or object.
-     */
-    static createFrom($$source: any = {}): EffectStageInfo {
-        const $$createField5_0 = $$createType10;
-        const $$createField6_0 = $$createType8;
-        const $$createField7_0 = $$createType6;
-        const $$createField8_0 = $$createType12;
-        const $$createField9_0 = $$createType14;
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("schema" in $$parsedSource) {
-            $$parsedSource["schema"] = $$createField5_0($$parsedSource["schema"]);
-        }
-        if ("values" in $$parsedSource) {
-            $$parsedSource["values"] = $$createField6_0($$parsedSource["values"]);
-        }
-        if ("meters" in $$parsedSource) {
-            $$parsedSource["meters"] = $$createField7_0($$parsedSource["meters"]);
-        }
-        if ("readings" in $$parsedSource) {
-            $$parsedSource["readings"] = $$createField8_0($$parsedSource["readings"]);
-        }
-        if ("visuals" in $$parsedSource) {
-            $$parsedSource["visuals"] = $$createField9_0($$parsedSource["visuals"]);
-        }
-        return new EffectStageInfo($$parsedSource as Partial<EffectStageInfo>);
-    }
+    "schema": EffectParamInfo[] | null;
+    "values": { [_ in string]?: any } | null;
+    "meters": { [_ in string]?: number } | null;
+    "readings": EffectReadingInfo[] | null;
+    "visuals": EffectVisualInfo[] | null;
 }
 
 /**
  * EffectVisualInfo declares a plot. Params are schema keys the curve is derived
  * from; Overlays are reading keys drawn live on top.
  */
-export class EffectVisualInfo {
+export interface EffectVisualInfo {
     "kind": string;
-    "params": string[];
-    "overlays": string[];
+    "params": string[] | null;
+    "overlays": string[] | null;
     "xMin": number;
     "xMax": number;
     "yMin": number;
     "yMax": number;
-
-    /** Creates a new EffectVisualInfo instance. */
-    constructor($$source: Partial<EffectVisualInfo> = {}) {
-        if (!("kind" in $$source)) {
-            this["kind"] = "";
-        }
-        if (!("params" in $$source)) {
-            this["params"] = [];
-        }
-        if (!("overlays" in $$source)) {
-            this["overlays"] = [];
-        }
-        if (!("xMin" in $$source)) {
-            this["xMin"] = 0;
-        }
-        if (!("xMax" in $$source)) {
-            this["xMax"] = 0;
-        }
-        if (!("yMin" in $$source)) {
-            this["yMin"] = 0;
-        }
-        if (!("yMax" in $$source)) {
-            this["yMax"] = 0;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new EffectVisualInfo instance from a string or object.
-     */
-    static createFrom($$source: any = {}): EffectVisualInfo {
-        const $$createField1_0 = $$createType7;
-        const $$createField2_0 = $$createType7;
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("params" in $$parsedSource) {
-            $$parsedSource["params"] = $$createField1_0($$parsedSource["params"]);
-        }
-        if ("overlays" in $$parsedSource) {
-            $$parsedSource["overlays"] = $$createField2_0($$parsedSource["overlays"]);
-        }
-        return new EffectVisualInfo($$parsedSource as Partial<EffectVisualInfo>);
-    }
 }
 
 /**
@@ -633,7 +184,7 @@ export class EffectVisualInfo {
  * app's log to a file, and LogFile is where it lives; an empty value keeps the
  * default molow.log in the config folder.
  */
-export class GeneralSettings {
+export interface GeneralSettings {
     "bgGenerator": string;
     "bgShader": boolean;
     "visualizerEnabled": boolean;
@@ -642,51 +193,13 @@ export class GeneralSettings {
     "logLevel": string;
     "logFileEnabled": boolean;
     "logFile": string;
-
-    /** Creates a new GeneralSettings instance. */
-    constructor($$source: Partial<GeneralSettings> = {}) {
-        if (!("bgGenerator" in $$source)) {
-            this["bgGenerator"] = "";
-        }
-        if (!("bgShader" in $$source)) {
-            this["bgShader"] = false;
-        }
-        if (!("visualizerEnabled" in $$source)) {
-            this["visualizerEnabled"] = false;
-        }
-        if (!("visualizerStyle" in $$source)) {
-            this["visualizerStyle"] = "";
-        }
-        if (!("visualizerDelayMs" in $$source)) {
-            this["visualizerDelayMs"] = 0;
-        }
-        if (!("logLevel" in $$source)) {
-            this["logLevel"] = "";
-        }
-        if (!("logFileEnabled" in $$source)) {
-            this["logFileEnabled"] = false;
-        }
-        if (!("logFile" in $$source)) {
-            this["logFile"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new GeneralSettings instance from a string or object.
-     */
-    static createFrom($$source: any = {}): GeneralSettings {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new GeneralSettings($$parsedSource as Partial<GeneralSettings>);
-    }
 }
 
 /**
  * LibraryAuthStatus summarizes authentication and health state for one remote
  * library row shown in Settings -> Integration and context menus.
  */
-export class LibraryAuthStatus {
+export interface LibraryAuthStatus {
     "libraryId": string;
     "libraryName": string;
     "kind": library$0.Kind;
@@ -695,126 +208,34 @@ export class LibraryAuthStatus {
     "accountName"?: string;
     "accountSubtext"?: string;
     "error"?: string;
-
-    /** Creates a new LibraryAuthStatus instance. */
-    constructor($$source: Partial<LibraryAuthStatus> = {}) {
-        if (!("libraryId" in $$source)) {
-            this["libraryId"] = "";
-        }
-        if (!("libraryName" in $$source)) {
-            this["libraryName"] = "";
-        }
-        if (!("kind" in $$source)) {
-            this["kind"] = library$0.Kind.$zero;
-        }
-        if (!("signedIn" in $$source)) {
-            this["signedIn"] = false;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new LibraryAuthStatus instance from a string or object.
-     */
-    static createFrom($$source: any = {}): LibraryAuthStatus {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new LibraryAuthStatus($$parsedSource as Partial<LibraryAuthStatus>);
-    }
 }
 
 /**
  * LibraryProgress is the scan event payload.
  */
-export class LibraryProgress {
+export interface LibraryProgress {
     "libraryId": string;
     "done": number;
     "total": number;
     "state": string;
-
-    /** Creates a new LibraryProgress instance. */
-    constructor($$source: Partial<LibraryProgress> = {}) {
-        if (!("libraryId" in $$source)) {
-            this["libraryId"] = "";
-        }
-        if (!("done" in $$source)) {
-            this["done"] = 0;
-        }
-        if (!("total" in $$source)) {
-            this["total"] = 0;
-        }
-        if (!("state" in $$source)) {
-            this["state"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new LibraryProgress instance from a string or object.
-     */
-    static createFrom($$source: any = {}): LibraryProgress {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new LibraryProgress($$parsedSource as Partial<LibraryProgress>);
-    }
 }
 
 /**
  * LogFileClear reports what ClearLogFile freed: the log file's size when one
  * existed.
  */
-export class LogFileClear {
+export interface LogFileClear {
     "files": number;
     "bytes": number;
-
-    /** Creates a new LogFileClear instance. */
-    constructor($$source: Partial<LogFileClear> = {}) {
-        if (!("files" in $$source)) {
-            this["files"] = 0;
-        }
-        if (!("bytes" in $$source)) {
-            this["bytes"] = 0;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new LogFileClear instance from a string or object.
-     */
-    static createFrom($$source: any = {}): LogFileClear {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new LogFileClear($$parsedSource as Partial<LogFileClear>);
-    }
 }
 
 /**
  * LyricsCacheClear reports what ClearLyricsCache removed: the sidecar count
  * and their total size in bytes.
  */
-export class LyricsCacheClear {
+export interface LyricsCacheClear {
     "files": number;
     "bytes": number;
-
-    /** Creates a new LyricsCacheClear instance. */
-    constructor($$source: Partial<LyricsCacheClear> = {}) {
-        if (!("files" in $$source)) {
-            this["files"] = 0;
-        }
-        if (!("bytes" in $$source)) {
-            this["bytes"] = 0;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new LyricsCacheClear instance from a string or object.
-     */
-    static createFrom($$source: any = {}): LyricsCacheClear {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new LyricsCacheClear($$parsedSource as Partial<LyricsCacheClear>);
-    }
 }
 
 /**
@@ -843,8 +264,8 @@ export class LyricsCacheClear {
  * fades word opacity on the compositor, while "quality" sweeps a left-to-right
  * gradient across the word and animates instrumental note progress.
  */
-export class LyricsSettings {
-    "providers": { [_ in string]?: boolean };
+export interface LyricsSettings {
+    "providers": { [_ in string]?: boolean } | null;
     "petitLyricsDelayMs": number;
     "saveLocation": string;
     "folder": string;
@@ -853,164 +274,35 @@ export class LyricsSettings {
     "autoSpacing": boolean;
     "wordSweep": string;
     "karaokeStyle": string;
-
-    /** Creates a new LyricsSettings instance. */
-    constructor($$source: Partial<LyricsSettings> = {}) {
-        if (!("providers" in $$source)) {
-            this["providers"] = {};
-        }
-        if (!("petitLyricsDelayMs" in $$source)) {
-            this["petitLyricsDelayMs"] = 0;
-        }
-        if (!("saveLocation" in $$source)) {
-            this["saveLocation"] = "";
-        }
-        if (!("folder" in $$source)) {
-            this["folder"] = "";
-        }
-        if (!("autoRomanization" in $$source)) {
-            this["autoRomanization"] = false;
-        }
-        if (!("romanizationLanguage" in $$source)) {
-            this["romanizationLanguage"] = "";
-        }
-        if (!("autoSpacing" in $$source)) {
-            this["autoSpacing"] = false;
-        }
-        if (!("wordSweep" in $$source)) {
-            this["wordSweep"] = "";
-        }
-        if (!("karaokeStyle" in $$source)) {
-            this["karaokeStyle"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new LyricsSettings instance from a string or object.
-     */
-    static createFrom($$source: any = {}): LyricsSettings {
-        const $$createField0_0 = $$createType15;
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("providers" in $$parsedSource) {
-            $$parsedSource["providers"] = $$createField0_0($$parsedSource["providers"]);
-        }
-        return new LyricsSettings($$parsedSource as Partial<LyricsSettings>);
-    }
 }
 
 /**
  * NavidromeConfigInfo is the non-secret server view exposed to the Edit dialog.
  */
-export class NavidromeConfigInfo {
+export interface NavidromeConfigInfo {
     "libraryId": string;
     "serverUrl": string;
     "username": string;
     "hasPassword": boolean;
-
-    /** Creates a new NavidromeConfigInfo instance. */
-    constructor($$source: Partial<NavidromeConfigInfo> = {}) {
-        if (!("libraryId" in $$source)) {
-            this["libraryId"] = "";
-        }
-        if (!("serverUrl" in $$source)) {
-            this["serverUrl"] = "";
-        }
-        if (!("username" in $$source)) {
-            this["username"] = "";
-        }
-        if (!("hasPassword" in $$source)) {
-            this["hasPassword"] = false;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new NavidromeConfigInfo instance from a string or object.
-     */
-    static createFrom($$source: any = {}): NavidromeConfigInfo {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new NavidromeConfigInfo($$parsedSource as Partial<NavidromeConfigInfo>);
-    }
 }
 
 /**
  * Options is the static chooser data.
  */
-export class Options {
-    "codecs": CodecOption[];
-    "backends": string[];
-    "effects": string[];
-
-    /** Creates a new Options instance. */
-    constructor($$source: Partial<Options> = {}) {
-        if (!("codecs" in $$source)) {
-            this["codecs"] = [];
-        }
-        if (!("backends" in $$source)) {
-            this["backends"] = [];
-        }
-        if (!("effects" in $$source)) {
-            this["effects"] = [];
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new Options instance from a string or object.
-     */
-    static createFrom($$source: any = {}): Options {
-        const $$createField0_0 = $$createType17;
-        const $$createField1_0 = $$createType7;
-        const $$createField2_0 = $$createType7;
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("codecs" in $$parsedSource) {
-            $$parsedSource["codecs"] = $$createField0_0($$parsedSource["codecs"]);
-        }
-        if ("backends" in $$parsedSource) {
-            $$parsedSource["backends"] = $$createField1_0($$parsedSource["backends"]);
-        }
-        if ("effects" in $$parsedSource) {
-            $$parsedSource["effects"] = $$createField2_0($$parsedSource["effects"]);
-        }
-        return new Options($$parsedSource as Partial<Options>);
-    }
+export interface Options {
+    "codecs": CodecOption[] | null;
+    "backends": string[] | null;
+    "effects": string[] | null;
 }
 
 /**
  * Pin is one catalogue row the library grid keeps in front. Kind is
  * "album" or "playlist" and ID is the row's stable key inside its library.
  */
-export class Pin {
+export interface Pin {
     "libraryId": string;
     "kind": string;
     "id": string;
-
-    /** Creates a new Pin instance. */
-    constructor($$source: Partial<Pin> = {}) {
-        if (!("libraryId" in $$source)) {
-            this["libraryId"] = "";
-        }
-        if (!("kind" in $$source)) {
-            this["kind"] = "";
-        }
-        if (!("id" in $$source)) {
-            this["id"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new Pin instance from a string or object.
-     */
-    static createFrom($$source: any = {}): Pin {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new Pin($$parsedSource as Partial<Pin>);
-    }
 }
 
 /**
@@ -1024,53 +316,13 @@ export class Pin {
  * line-synced across the board, so there is no order to move), where a fetched
  * sheet is written, and the folder the YouTube Music sidecar files live in.
  */
-export class PlaybackSettings {
+export interface PlaybackSettings {
     "crossfade": CrossfadeSettings;
     "repeat": string;
     "playPauseStyle": string;
     "noLyricsBehaviour": string;
     "disableEffectsLevelMeter": boolean;
     "lyrics": LyricsSettings;
-
-    /** Creates a new PlaybackSettings instance. */
-    constructor($$source: Partial<PlaybackSettings> = {}) {
-        if (!("crossfade" in $$source)) {
-            this["crossfade"] = (new CrossfadeSettings());
-        }
-        if (!("repeat" in $$source)) {
-            this["repeat"] = "";
-        }
-        if (!("playPauseStyle" in $$source)) {
-            this["playPauseStyle"] = "";
-        }
-        if (!("noLyricsBehaviour" in $$source)) {
-            this["noLyricsBehaviour"] = "";
-        }
-        if (!("disableEffectsLevelMeter" in $$source)) {
-            this["disableEffectsLevelMeter"] = false;
-        }
-        if (!("lyrics" in $$source)) {
-            this["lyrics"] = (new LyricsSettings());
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new PlaybackSettings instance from a string or object.
-     */
-    static createFrom($$source: any = {}): PlaybackSettings {
-        const $$createField0_0 = $$createType18;
-        const $$createField5_0 = $$createType19;
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("crossfade" in $$parsedSource) {
-            $$parsedSource["crossfade"] = $$createField0_0($$parsedSource["crossfade"]);
-        }
-        if ("lyrics" in $$parsedSource) {
-            $$parsedSource["lyrics"] = $$createField5_0($$parsedSource["lyrics"]);
-        }
-        return new PlaybackSettings($$parsedSource as Partial<PlaybackSettings>);
-    }
 }
 
 /**
@@ -1079,33 +331,9 @@ export class PlaybackSettings {
  * setting the importer skipped, so a user is not left guessing why a preset
  * does not sound as authored.
  */
-export class PresetImportResult {
+export interface PresetImportResult {
     "stages": number;
-    "warnings": string[];
-
-    /** Creates a new PresetImportResult instance. */
-    constructor($$source: Partial<PresetImportResult> = {}) {
-        if (!("stages" in $$source)) {
-            this["stages"] = 0;
-        }
-        if (!("warnings" in $$source)) {
-            this["warnings"] = [];
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new PresetImportResult instance from a string or object.
-     */
-    static createFrom($$source: any = {}): PresetImportResult {
-        const $$createField1_0 = $$createType7;
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("warnings" in $$parsedSource) {
-            $$parsedSource["warnings"] = $$createField1_0($$parsedSource["warnings"]);
-        }
-        return new PresetImportResult($$parsedSource as Partial<PresetImportResult>);
-    }
+    "warnings": string[] | null;
 }
 
 /**
@@ -1114,41 +342,12 @@ export class PresetImportResult {
  * the ramp at each edge, Loop repeats the window until the selection changes,
  * and Volume is the preview's own level in [0, 1].
  */
-export class PreviewConfig {
+export interface PreviewConfig {
     "startMs": number;
     "lengthMs": number;
     "fadeMs": number;
     "loop": boolean;
     "volume": number;
-
-    /** Creates a new PreviewConfig instance. */
-    constructor($$source: Partial<PreviewConfig> = {}) {
-        if (!("startMs" in $$source)) {
-            this["startMs"] = 0;
-        }
-        if (!("lengthMs" in $$source)) {
-            this["lengthMs"] = 0;
-        }
-        if (!("fadeMs" in $$source)) {
-            this["fadeMs"] = 0;
-        }
-        if (!("loop" in $$source)) {
-            this["loop"] = false;
-        }
-        if (!("volume" in $$source)) {
-            this["volume"] = 0;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new PreviewConfig instance from a string or object.
-     */
-    static createFrom($$source: any = {}): PreviewConfig {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new PreviewConfig($$parsedSource as Partial<PreviewConfig>);
-    }
 }
 
 /**
@@ -1156,41 +355,12 @@ export class PreviewConfig {
  * sounding, how far into the window, and whether it loops. Active is false
  * when no preview is running, which is the signal to draw nothing.
  */
-export class PreviewState {
+export interface PreviewState {
     "active": boolean;
     "path": string;
     "position": number;
     "duration": number;
     "loop": boolean;
-
-    /** Creates a new PreviewState instance. */
-    constructor($$source: Partial<PreviewState> = {}) {
-        if (!("active" in $$source)) {
-            this["active"] = false;
-        }
-        if (!("path" in $$source)) {
-            this["path"] = "";
-        }
-        if (!("position" in $$source)) {
-            this["position"] = 0;
-        }
-        if (!("duration" in $$source)) {
-            this["duration"] = 0;
-        }
-        if (!("loop" in $$source)) {
-            this["loop"] = false;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new PreviewState instance from a string or object.
-     */
-    static createFrom($$source: any = {}): PreviewState {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new PreviewState($$parsedSource as Partial<PreviewState>);
-    }
 }
 
 /**
@@ -1201,7 +371,7 @@ export class PreviewState {
  * CoverID identifies the track's embedded art; the palette fetches the bytes
  * through QueueCover only for the rows on screen.
  */
-export class QueueRow {
+export interface QueueRow {
     "index": number;
     "path": string;
     "name": string;
@@ -1210,44 +380,6 @@ export class QueueRow {
     "album": string;
     "coverId": string;
     "active": boolean;
-
-    /** Creates a new QueueRow instance. */
-    constructor($$source: Partial<QueueRow> = {}) {
-        if (!("index" in $$source)) {
-            this["index"] = 0;
-        }
-        if (!("path" in $$source)) {
-            this["path"] = "";
-        }
-        if (!("name" in $$source)) {
-            this["name"] = "";
-        }
-        if (!("title" in $$source)) {
-            this["title"] = "";
-        }
-        if (!("artist" in $$source)) {
-            this["artist"] = "";
-        }
-        if (!("album" in $$source)) {
-            this["album"] = "";
-        }
-        if (!("coverId" in $$source)) {
-            this["coverId"] = "";
-        }
-        if (!("active" in $$source)) {
-            this["active"] = false;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new QueueRow instance from a string or object.
-     */
-    static createFrom($$source: any = {}): QueueRow {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new QueueRow($$parsedSource as Partial<QueueRow>);
-    }
 }
 
 /**
@@ -1258,52 +390,19 @@ export class QueueRow {
  * than silence. SidebarWidth is the navigation rail's width in pixels. Both
  * change often, so the document is written on a debounce, not on every step.
  */
-export class SessionState {
+export interface SessionState {
     "version": number;
     "volume": number;
     "sidebarWidth": number;
-    "pins": Pin[];
+    "pins": Pin[] | null;
     "defaultLibraryId": string;
-
-    /** Creates a new SessionState instance. */
-    constructor($$source: Partial<SessionState> = {}) {
-        if (!("version" in $$source)) {
-            this["version"] = 0;
-        }
-        if (!("volume" in $$source)) {
-            this["volume"] = 0;
-        }
-        if (!("sidebarWidth" in $$source)) {
-            this["sidebarWidth"] = 0;
-        }
-        if (!("pins" in $$source)) {
-            this["pins"] = [];
-        }
-        if (!("defaultLibraryId" in $$source)) {
-            this["defaultLibraryId"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new SessionState instance from a string or object.
-     */
-    static createFrom($$source: any = {}): SessionState {
-        const $$createField3_0 = $$createType21;
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("pins" in $$parsedSource) {
-            $$parsedSource["pins"] = $$createField3_0($$parsedSource["pins"]);
-        }
-        return new SessionState($$parsedSource as Partial<SessionState>);
-    }
 }
 
 /**
  * Snapshot is the whole visible player state in one value, so the frontend has
  * a single subscription and a single source of truth.
  */
-export class Snapshot {
+export interface Snapshot {
     "state": string;
     "path": string;
     "title": string;
@@ -1343,7 +442,7 @@ export class Snapshot {
      */
     "duration": number;
     "volume": number;
-    "queue": QueueRow[];
+    "queue": QueueRow[] | null;
     "queueIdx": number;
 
     /**
@@ -1377,100 +476,6 @@ export class Snapshot {
      * previewing row and its progress from the same payload as everything else.
      */
     "preview": PreviewState;
-
-    /** Creates a new Snapshot instance. */
-    constructor($$source: Partial<Snapshot> = {}) {
-        if (!("state" in $$source)) {
-            this["state"] = "";
-        }
-        if (!("path" in $$source)) {
-            this["path"] = "";
-        }
-        if (!("title" in $$source)) {
-            this["title"] = "";
-        }
-        if (!("artist" in $$source)) {
-            this["artist"] = "";
-        }
-        if (!("album" in $$source)) {
-            this["album"] = "";
-        }
-        if (!("artistId" in $$source)) {
-            this["artistId"] = "";
-        }
-        if (!("coverId" in $$source)) {
-            this["coverId"] = "";
-        }
-        if (!("coverMime" in $$source)) {
-            this["coverMime"] = "";
-        }
-        if (!("codec" in $$source)) {
-            this["codec"] = "";
-        }
-        if (!("container" in $$source)) {
-            this["container"] = "";
-        }
-        if (!("position" in $$source)) {
-            this["position"] = 0;
-        }
-        if (!("duration" in $$source)) {
-            this["duration"] = 0;
-        }
-        if (!("volume" in $$source)) {
-            this["volume"] = 0;
-        }
-        if (!("queue" in $$source)) {
-            this["queue"] = [];
-        }
-        if (!("queueIdx" in $$source)) {
-            this["queueIdx"] = 0;
-        }
-        if (!("shuffled" in $$source)) {
-            this["shuffled"] = false;
-        }
-        if (!("repeat" in $$source)) {
-            this["repeat"] = "";
-        }
-        if (!("decoder" in $$source)) {
-            this["decoder"] = "";
-        }
-        if (!("decoderPref" in $$source)) {
-            this["decoderPref"] = "";
-        }
-        if (!("backend" in $$source)) {
-            this["backend"] = "";
-        }
-        if (!("sampleRate" in $$source)) {
-            this["sampleRate"] = 0;
-        }
-        if (!("channels" in $$source)) {
-            this["channels"] = 0;
-        }
-        if (!("error" in $$source)) {
-            this["error"] = "";
-        }
-        if (!("preview" in $$source)) {
-            this["preview"] = (new PreviewState());
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new Snapshot instance from a string or object.
-     */
-    static createFrom($$source: any = {}): Snapshot {
-        const $$createField13_0 = $$createType23;
-        const $$createField23_0 = $$createType24;
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("queue" in $$parsedSource) {
-            $$parsedSource["queue"] = $$createField13_0($$parsedSource["queue"]);
-        }
-        if ("preview" in $$parsedSource) {
-            $$parsedSource["preview"] = $$createField23_0($$parsedSource["preview"]);
-        }
-        return new Snapshot($$parsedSource as Partial<Snapshot>);
-    }
 }
 
 /**
@@ -1478,7 +483,7 @@ export class Snapshot {
  * write payload: the frontend always echoes every field back, so a zero value
  * is a real value (Enabled false disables the pump) rather than "unset".
  */
-export class SpectrumConfig {
+export interface SpectrumConfig {
     "bars": number;
     "minHz": number;
     "maxHz": number;
@@ -1508,214 +513,64 @@ export class SpectrumConfig {
      * starts enabled.
      */
     "enabled": boolean;
-
-    /** Creates a new SpectrumConfig instance. */
-    constructor($$source: Partial<SpectrumConfig> = {}) {
-        if (!("bars" in $$source)) {
-            this["bars"] = 0;
-        }
-        if (!("minHz" in $$source)) {
-            this["minHz"] = 0;
-        }
-        if (!("maxHz" in $$source)) {
-            this["maxHz"] = 0;
-        }
-        if (!("fft" in $$source)) {
-            this["fft"] = 0;
-        }
-        if (!("scale" in $$source)) {
-            this["scale"] = "";
-        }
-        if (!("rate" in $$source)) {
-            this["rate"] = 0;
-        }
-        if (!("enabled" in $$source)) {
-            this["enabled"] = false;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new SpectrumConfig instance from a string or object.
-     */
-    static createFrom($$source: any = {}): SpectrumConfig {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new SpectrumConfig($$parsedSource as Partial<SpectrumConfig>);
-    }
 }
 
 /**
  * StreamSettings is the Stream tab. TrackCacheMaxMB sets the on-disk budget in
  * megabytes for cached online audio streams; 0 disables disk caching.
  */
-export class StreamSettings {
+export interface StreamSettings {
     "trackCacheMaxMb": number;
-
-    /** Creates a new StreamSettings instance. */
-    constructor($$source: Partial<StreamSettings> = {}) {
-        if (!("trackCacheMaxMb" in $$source)) {
-            this["trackCacheMaxMb"] = 0;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new StreamSettings instance from a string or object.
-     */
-    static createFrom($$source: any = {}): StreamSettings {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new StreamSettings($$parsedSource as Partial<StreamSettings>);
-    }
 }
 
 /**
  * TrackCacheClear reports what ClearTrackCache removed: the cached track count
  * and the bytes freed.
  */
-export class TrackCacheClear {
+export interface TrackCacheClear {
     "files": number;
     "bytes": number;
-
-    /** Creates a new TrackCacheClear instance. */
-    constructor($$source: Partial<TrackCacheClear> = {}) {
-        if (!("files" in $$source)) {
-            this["files"] = 0;
-        }
-        if (!("bytes" in $$source)) {
-            this["bytes"] = 0;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new TrackCacheClear instance from a string or object.
-     */
-    static createFrom($$source: any = {}): TrackCacheClear {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new TrackCacheClear($$parsedSource as Partial<TrackCacheClear>);
-    }
 }
 
 /**
  * YTMAddTarget describes a destination playlist for importing a single song
  * into a YouTube Music account library.
  */
-export class YTMAddTarget {
+export interface YTMAddTarget {
     "playlistId": string;
     "remoteId": string;
     "title": string;
     "subtitle"?: string;
     "thumbnail"?: string;
     "hasVideo"?: boolean;
-
-    /** Creates a new YTMAddTarget instance. */
-    constructor($$source: Partial<YTMAddTarget> = {}) {
-        if (!("playlistId" in $$source)) {
-            this["playlistId"] = "";
-        }
-        if (!("remoteId" in $$source)) {
-            this["remoteId"] = "";
-        }
-        if (!("title" in $$source)) {
-            this["title"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new YTMAddTarget instance from a string or object.
-     */
-    static createFrom($$source: any = {}): YTMAddTarget {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new YTMAddTarget($$parsedSource as Partial<YTMAddTarget>);
-    }
 }
 
 /**
  * YTMArtistAlbum is one album or single card on a YouTube Music artist page.
  */
-export class YTMArtistAlbum {
+export interface YTMArtistAlbum {
     "id": string;
     "name": string;
     "artist": string;
     "imageUrl": string;
     "year": number;
-
-    /** Creates a new YTMArtistAlbum instance. */
-    constructor($$source: Partial<YTMArtistAlbum> = {}) {
-        if (!("id" in $$source)) {
-            this["id"] = "";
-        }
-        if (!("name" in $$source)) {
-            this["name"] = "";
-        }
-        if (!("artist" in $$source)) {
-            this["artist"] = "";
-        }
-        if (!("imageUrl" in $$source)) {
-            this["imageUrl"] = "";
-        }
-        if (!("year" in $$source)) {
-            this["year"] = 0;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new YTMArtistAlbum instance from a string or object.
-     */
-    static createFrom($$source: any = {}): YTMArtistAlbum {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new YTMArtistAlbum($$parsedSource as Partial<YTMArtistAlbum>);
-    }
 }
 
 /**
  * YTMArtistRef is one related artist entry on a YouTube Music artist page.
  */
-export class YTMArtistRef {
+export interface YTMArtistRef {
     "id": string;
     "name": string;
     "imageUrl": string;
     "subtitle": string;
-
-    /** Creates a new YTMArtistRef instance. */
-    constructor($$source: Partial<YTMArtistRef> = {}) {
-        if (!("id" in $$source)) {
-            this["id"] = "";
-        }
-        if (!("name" in $$source)) {
-            this["name"] = "";
-        }
-        if (!("imageUrl" in $$source)) {
-            this["imageUrl"] = "";
-        }
-        if (!("subtitle" in $$source)) {
-            this["subtitle"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new YTMArtistRef instance from a string or object.
-     */
-    static createFrom($$source: any = {}): YTMArtistRef {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new YTMArtistRef($$parsedSource as Partial<YTMArtistRef>);
-    }
 }
 
 /**
  * YTMArtistTrack is one playable YouTube Music song returned on an artist page
  * or album/playlist listing.
  */
-export class YTMArtistTrack {
+export interface YTMArtistTrack {
     "ref": string;
     "nativeId": string;
     "title": string;
@@ -1723,201 +578,47 @@ export class YTMArtistTrack {
     "album": string;
     "durationMs": number;
     "imageUrl": string;
-
-    /** Creates a new YTMArtistTrack instance. */
-    constructor($$source: Partial<YTMArtistTrack> = {}) {
-        if (!("ref" in $$source)) {
-            this["ref"] = "";
-        }
-        if (!("nativeId" in $$source)) {
-            this["nativeId"] = "";
-        }
-        if (!("title" in $$source)) {
-            this["title"] = "";
-        }
-        if (!("artist" in $$source)) {
-            this["artist"] = "";
-        }
-        if (!("album" in $$source)) {
-            this["album"] = "";
-        }
-        if (!("durationMs" in $$source)) {
-            this["durationMs"] = 0;
-        }
-        if (!("imageUrl" in $$source)) {
-            this["imageUrl"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new YTMArtistTrack instance from a string or object.
-     */
-    static createFrom($$source: any = {}): YTMArtistTrack {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new YTMArtistTrack($$parsedSource as Partial<YTMArtistTrack>);
-    }
 }
 
 /**
  * YTMArtistVideo is one video card on a YouTube Music artist page.
  */
-export class YTMArtistVideo {
+export interface YTMArtistVideo {
     "id": string;
     "ref": string;
     "title": string;
     "subtitle": string;
     "durationMs": number;
     "thumbnailUrl": string;
-
-    /** Creates a new YTMArtistVideo instance. */
-    constructor($$source: Partial<YTMArtistVideo> = {}) {
-        if (!("id" in $$source)) {
-            this["id"] = "";
-        }
-        if (!("ref" in $$source)) {
-            this["ref"] = "";
-        }
-        if (!("title" in $$source)) {
-            this["title"] = "";
-        }
-        if (!("subtitle" in $$source)) {
-            this["subtitle"] = "";
-        }
-        if (!("durationMs" in $$source)) {
-            this["durationMs"] = 0;
-        }
-        if (!("thumbnailUrl" in $$source)) {
-            this["thumbnailUrl"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new YTMArtistVideo instance from a string or object.
-     */
-    static createFrom($$source: any = {}): YTMArtistVideo {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new YTMArtistVideo($$parsedSource as Partial<YTMArtistVideo>);
-    }
 }
 
 /**
  * YTMArtistViewData is the frontend payload for YtmArtistView.
  */
-export class YTMArtistViewData {
+export interface YTMArtistViewData {
     "id": string;
     "name": string;
     "description": string;
     "bannerUrl": string;
     "subscriberText": string;
     "shufflePlaylistId": string;
-    "topSongs": YTMArtistTrack[];
-    "albums": YTMArtistAlbum[];
-    "singles": YTMArtistAlbum[];
-    "videos": YTMArtistVideo[];
-    "relatedArtists": YTMArtistRef[];
-
-    /** Creates a new YTMArtistViewData instance. */
-    constructor($$source: Partial<YTMArtistViewData> = {}) {
-        if (!("id" in $$source)) {
-            this["id"] = "";
-        }
-        if (!("name" in $$source)) {
-            this["name"] = "";
-        }
-        if (!("description" in $$source)) {
-            this["description"] = "";
-        }
-        if (!("bannerUrl" in $$source)) {
-            this["bannerUrl"] = "";
-        }
-        if (!("subscriberText" in $$source)) {
-            this["subscriberText"] = "";
-        }
-        if (!("shufflePlaylistId" in $$source)) {
-            this["shufflePlaylistId"] = "";
-        }
-        if (!("topSongs" in $$source)) {
-            this["topSongs"] = [];
-        }
-        if (!("albums" in $$source)) {
-            this["albums"] = [];
-        }
-        if (!("singles" in $$source)) {
-            this["singles"] = [];
-        }
-        if (!("videos" in $$source)) {
-            this["videos"] = [];
-        }
-        if (!("relatedArtists" in $$source)) {
-            this["relatedArtists"] = [];
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new YTMArtistViewData instance from a string or object.
-     */
-    static createFrom($$source: any = {}): YTMArtistViewData {
-        const $$createField6_0 = $$createType26;
-        const $$createField7_0 = $$createType28;
-        const $$createField8_0 = $$createType28;
-        const $$createField9_0 = $$createType30;
-        const $$createField10_0 = $$createType32;
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("topSongs" in $$parsedSource) {
-            $$parsedSource["topSongs"] = $$createField6_0($$parsedSource["topSongs"]);
-        }
-        if ("albums" in $$parsedSource) {
-            $$parsedSource["albums"] = $$createField7_0($$parsedSource["albums"]);
-        }
-        if ("singles" in $$parsedSource) {
-            $$parsedSource["singles"] = $$createField8_0($$parsedSource["singles"]);
-        }
-        if ("videos" in $$parsedSource) {
-            $$parsedSource["videos"] = $$createField9_0($$parsedSource["videos"]);
-        }
-        if ("relatedArtists" in $$parsedSource) {
-            $$parsedSource["relatedArtists"] = $$createField10_0($$parsedSource["relatedArtists"]);
-        }
-        return new YTMArtistViewData($$parsedSource as Partial<YTMArtistViewData>);
-    }
+    "topSongs": YTMArtistTrack[] | null;
+    "albums": YTMArtistAlbum[] | null;
+    "singles": YTMArtistAlbum[] | null;
+    "videos": YTMArtistVideo[] | null;
+    "relatedArtists": YTMArtistRef[] | null;
 }
 
 /**
  * YTMImport is the outcome of one YouTube Music import: how many tracks landed
  * in the library, and the playlist row when the hit was a playlist.
  */
-export class YTMImport {
+export interface YTMImport {
     "playlistId"?: string;
     "name": string;
     "tracks": number;
     "needsTarget"?: boolean;
     "duplicate"?: boolean;
-
-    /** Creates a new YTMImport instance. */
-    constructor($$source: Partial<YTMImport> = {}) {
-        if (!("name" in $$source)) {
-            this["name"] = "";
-        }
-        if (!("tracks" in $$source)) {
-            this["tracks"] = 0;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new YTMImport instance from a string or object.
-     */
-    static createFrom($$source: any = {}): YTMImport {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new YTMImport($$parsedSource as Partial<YTMImport>);
-    }
 }
 
 /**
@@ -1925,7 +626,7 @@ export class YTMImport {
  * row shows; only a song is playable today, and a row says so rather than
  * offering a control that does nothing.
  */
-export class YTMResult {
+export interface YTMResult {
     "videoId": string;
     "title": string;
     "artist": string;
@@ -1942,107 +643,14 @@ export class YTMResult {
      */
     "artistId": string;
     "playable": boolean;
-
-    /** Creates a new YTMResult instance. */
-    constructor($$source: Partial<YTMResult> = {}) {
-        if (!("videoId" in $$source)) {
-            this["videoId"] = "";
-        }
-        if (!("title" in $$source)) {
-            this["title"] = "";
-        }
-        if (!("artist" in $$source)) {
-            this["artist"] = "";
-        }
-        if (!("album" in $$source)) {
-            this["album"] = "";
-        }
-        if (!("durationMs" in $$source)) {
-            this["durationMs"] = 0;
-        }
-        if (!("kind" in $$source)) {
-            this["kind"] = "";
-        }
-        if (!("explicit" in $$source)) {
-            this["explicit"] = false;
-        }
-        if (!("thumbnail" in $$source)) {
-            this["thumbnail"] = "";
-        }
-        if (!("artistId" in $$source)) {
-            this["artistId"] = "";
-        }
-        if (!("playable" in $$source)) {
-            this["playable"] = false;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new YTMResult instance from a string or object.
-     */
-    static createFrom($$source: any = {}): YTMResult {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new YTMResult($$parsedSource as Partial<YTMResult>);
-    }
 }
 
 /**
  * YTMSongTarget selects where a single YouTube Music song import lands.
  */
-export class YTMSongTarget {
+export interface YTMSongTarget {
     "liked"?: boolean;
     "playlistId"?: string;
     "newPlaylist"?: string;
     "allowDuplicate"?: boolean;
-
-    /** Creates a new YTMSongTarget instance. */
-    constructor($$source: Partial<YTMSongTarget> = {}) {
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new YTMSongTarget instance from a string or object.
-     */
-    static createFrom($$source: any = {}): YTMSongTarget {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new YTMSongTarget($$parsedSource as Partial<YTMSongTarget>);
-    }
 }
-
-// Private type creation functions
-const $$createType0 = PlaybackSettings.createFrom;
-const $$createType1 = StreamSettings.createFrom;
-const $$createType2 = GeneralSettings.createFrom;
-const $$createType3 = DiscordSettings.createFrom;
-const $$createType4 = EffectStageInfo.createFrom;
-const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = $Create.Map($Create.Any, $Create.Any);
-const $$createType7 = $Create.Array($Create.Any);
-const $$createType8 = $Create.Map($Create.Any, $Create.Any);
-const $$createType9 = EffectParamInfo.createFrom;
-const $$createType10 = $Create.Array($$createType9);
-const $$createType11 = EffectReadingInfo.createFrom;
-const $$createType12 = $Create.Array($$createType11);
-const $$createType13 = EffectVisualInfo.createFrom;
-const $$createType14 = $Create.Array($$createType13);
-const $$createType15 = $Create.Map($Create.Any, $Create.Any);
-const $$createType16 = CodecOption.createFrom;
-const $$createType17 = $Create.Array($$createType16);
-const $$createType18 = CrossfadeSettings.createFrom;
-const $$createType19 = LyricsSettings.createFrom;
-const $$createType20 = Pin.createFrom;
-const $$createType21 = $Create.Array($$createType20);
-const $$createType22 = QueueRow.createFrom;
-const $$createType23 = $Create.Array($$createType22);
-const $$createType24 = PreviewState.createFrom;
-const $$createType25 = YTMArtistTrack.createFrom;
-const $$createType26 = $Create.Array($$createType25);
-const $$createType27 = YTMArtistAlbum.createFrom;
-const $$createType28 = $Create.Array($$createType27);
-const $$createType29 = YTMArtistVideo.createFrom;
-const $$createType30 = $Create.Array($$createType29);
-const $$createType31 = YTMArtistRef.createFrom;
-const $$createType32 = $Create.Array($$createType31);

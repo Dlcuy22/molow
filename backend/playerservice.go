@@ -1529,6 +1529,26 @@ func (s *PlayerService) SetPins(pins []Pin) error {
 	return nil
 }
 
+func (s *PlayerService) prunePins(drop func(Pin) bool) {
+	s.stateMu.Lock()
+	kept := make([]Pin, 0, len(s.state.Pins))
+	changed := false
+	for _, p := range s.state.Pins {
+		if drop(p) {
+			changed = true
+			continue
+		}
+		kept = append(kept, p)
+	}
+	if changed {
+		s.state.Pins = kept
+	}
+	s.stateMu.Unlock()
+	if changed {
+		s.scheduleStateSave()
+	}
+}
+
 // SetDefaultLibraryId remembers the library that should open first.
 func (s *PlayerService) SetDefaultLibraryId(id string) error {
 	s.stateMu.Lock()

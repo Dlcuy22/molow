@@ -314,6 +314,12 @@ export function applySnapshot(snap: Snapshot): void {
   }
 }
 
+let sessionStatePromise: Promise<void> | null = null;
+
+export function whenSessionStateReady(): Promise<void> {
+  return sessionStatePromise ?? Promise.resolve();
+}
+
 /**
  * connect subscribes to the Go push stream and loads the static data. It is
  * called once from the root component's onMount and returns the teardown.
@@ -354,7 +360,11 @@ export function connect(): () => void {
   PlayerService.SpectrumSchema().then((schema) => spectrumSchema.set(schema ?? []));
   PlayerService.PreviewConfig().then(previewConfig.set);
   PlayerService.DiscordStatus().then(discordStatus.set);
-  PlayerService.SessionState().then(sessionState.set);
+  sessionStatePromise = PlayerService.SessionState()
+    .then((s) => {
+      sessionState.set(s);
+    })
+    .catch(() => {});
   PlayerService.AppSettings().then((cfg) => {
     appSettings.set(cfg);
     const current = get(spectrumConfig);

@@ -573,7 +573,12 @@ func (s *PlayerService) RemoveLibrary(id string) error {
 		watcher.RemoveLibrary(id)
 	}
 
-	return store.RemoveLibrary(id)
+	if err := store.RemoveLibrary(id); err != nil {
+		return err
+	}
+	s.prunePins(func(p Pin) bool { return p.LibraryID == id })
+
+	return nil
 }
 
 // RescanLibrary rescans watched folders on a worker and triggers sync for any
@@ -1480,7 +1485,12 @@ func (s *PlayerService) DeletePlaylist(libraryID, playlistID string) error {
 		return fmt.Errorf("library: %q cannot edit playlists", libraryID)
 	}
 
-	return writer.DeletePlaylist(s.ctx, playlistID)
+	if err := writer.DeletePlaylist(s.ctx, playlistID); err != nil {
+		return err
+	}
+	s.prunePins(func(p Pin) bool { return p.LibraryID == libraryID && p.Kind == "playlist" && p.ID == playlistID })
+
+	return nil
 }
 
 // SetPlaylistWatched toggles automatic watching for a folder-backed or

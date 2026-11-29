@@ -194,6 +194,7 @@ describe("menuItemsFor playlist", () => {
       deps({ isPinned: () => true }),
     );
     expect(labels(items)).toContain("Unpin");
+    expect(items.find((i) => i.label === "Unpin")?.checked).toBeUndefined();
   });
 
   it("offers Watch folder toggle on folder-backed playlists in local libraries", () => {
@@ -257,6 +258,17 @@ describe("menuItemsFor catalogue", () => {
       deps({ isPinned: () => true }),
     );
     expect(labels(items)).toContain("Unpin");
+    expect(items.find((i) => i.label === "Unpin")?.checked).toBeUndefined();
+  });
+
+  it("omits pin for transient ytm artist albums", () => {
+    const ytmAlbum = { ...album, libraryId: "ytm" };
+    const items = menuItemsFor(
+      { kind: "catalogue", id: ytmAlbum.id, label: ytmAlbum.name, libraryId: ytmAlbum.libraryId, album: ytmAlbum },
+      deps(),
+    );
+    expect(labels(items)).not.toContain("Pin");
+    expect(labels(items)).not.toContain("Unpin");
   });
 });
 

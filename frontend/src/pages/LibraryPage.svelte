@@ -251,8 +251,8 @@
     | { key: string; kind: "track"; track: Track };
 
   const allGridItems = $derived<AllGridItem[]>([
-    ...pinnedPlaylists.map((list) => ({ key: `pl:${list.id}`, kind: "playlist" as const, list })),
-    ...pinnedAlbums.map((album) => ({ key: `al:${album.id}`, kind: "album" as const, album })),
+    ...playlists.map((list) => ({ key: `pl:${list.id}`, kind: "playlist" as const, list })),
+    ...sortedAlbums.map((album) => ({ key: `al:${album.id}`, kind: "album" as const, album })),
     ...tracks.slice(0, 5).map((track) => ({ key: `tr:${track.ref}`, kind: "track" as const, track })),
   ]);
 

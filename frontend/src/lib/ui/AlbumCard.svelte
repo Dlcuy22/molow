@@ -38,7 +38,9 @@
     return album.artist || "Album";
   });
 
-  const pinned = $derived(isPinned(($sessionState.pins ?? []) as Pin[], album.libraryId, "album", album.id));
+  const pinned = $derived(
+    variant === "library" && isPinned(($sessionState.pins ?? []) as Pin[], album.libraryId, "album", album.id),
+  );
 
   function menu(e: MouseEvent) {
     openContextMenu(e, {
@@ -81,7 +83,7 @@
     </button>
     {#if meta}
       <p class="flex items-center gap-1 truncate text-muted" class:text-[12px]={home} class:text-[11px]={!home}>
-        {#if pinned && !home}
+        {#if pinned}
           <PushPin size={12} weight="fill" class="shrink-0 -rotate-[23deg]" aria-hidden="true" />
         {/if}
         <span class="min-w-0 truncate">{meta}</span>

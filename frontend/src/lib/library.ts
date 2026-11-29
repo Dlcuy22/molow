@@ -25,6 +25,7 @@ import type {
 } from "../../bindings/github.com/dlcuy22/molow/internal/library/models";
 import type { Album, Artist, LibraryInfo, Page, Playlist, Shelf, Track } from "./types";
 import { connectActivity, upsertActivity } from "./activity";
+import { sessionState } from "./store";
 import { showToast } from "./toast";
 
 export const libraries = writable<LibraryInfo[]>([]);
@@ -777,6 +778,10 @@ export async function importYTMSong(
 export async function removeLibrary(id: string): Promise<void> {
   try {
     await PlayerService.RemoveLibrary(id);
+    sessionState.update((s) => ({
+      ...s,
+      pins: (s.pins ?? []).filter((p) => p.libraryId !== id),
+    }));
   } finally {
     invalidateLibraryCache(id);
     if (get(libraryId) === id) {
@@ -1045,6 +1050,12 @@ export async function deletePlaylist(playlistID: string): Promise<void> {
 
   try {
     await PlayerService.DeletePlaylist(id, playlistID);
+    sessionState.update((s) => ({
+      ...s,
+      pins: (s.pins ?? []).filter(
+        (p) => !(p.libraryId === id && p.kind === "playlist" && p.id === playlistID),
+      ),
+    }));
     invalidateLibraryCache(id);
     await Promise.all([loadHome(), loadLibrary(currentLibraryTab, { force: true, silent: true })]);
   } catch (err) {

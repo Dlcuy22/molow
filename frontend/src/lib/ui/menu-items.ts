@@ -94,9 +94,10 @@ function catalogueItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
     return [];
   }
 
-  const pinnedAlbum = deps.isPinned?.(album.libraryId, "album", album.id) ?? false;
+  const canPin = album.libraryId !== "" && album.libraryId !== "ytm";
+  const pinnedAlbum = canPin && (deps.isPinned?.(album.libraryId, "album", album.id) ?? false);
 
-  return [
+  const items: MenuItem[] = [
     { kind: "item", label: "Open", run: () => deps.openAlbum(album) },
     { kind: "item", label: "Play", run: () => void deps.albumRefs(album).then(deps.play) },
     { kind: "separator" },
@@ -110,14 +111,18 @@ function catalogueItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
       label: "Add to queue",
       run: () => void deps.albumRefs(album).then(deps.last),
     },
-    { kind: "separator" },
-    {
-      kind: "item",
-      label: pinnedAlbum ? "Unpin" : "Pin",
-      checked: pinnedAlbum,
-      run: () => deps.togglePin?.(album.libraryId, "album", album.id),
-    },
   ];
+  if (canPin) {
+    items.push(
+      { kind: "separator" },
+      {
+        kind: "item",
+        label: pinnedAlbum ? "Unpin" : "Pin",
+        run: () => deps.togglePin?.(album.libraryId, "album", album.id),
+      },
+    );
+  }
+  return items;
 }
 
 function playlistItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
@@ -143,7 +148,6 @@ function playlistItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
   const pinRow: MenuItem = {
     kind: "item",
     label: pinned ? "Unpin" : "Pin",
-    checked: pinned,
     run: () => deps.togglePin?.(list.libraryId, "playlist", list.id),
   };
 

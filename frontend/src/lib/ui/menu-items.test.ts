@@ -1,4 +1,8 @@
 import { describe, expect, it } from "vitest";
+import ListPlusIcon from "phosphor-svelte/lib/ListPlusIcon";
+import MusicNotesPlusIcon from "phosphor-svelte/lib/MusicNotesPlusIcon";
+import QueueIcon from "phosphor-svelte/lib/QueueIcon";
+import RowsPlusBottomIcon from "phosphor-svelte/lib/RowsPlusBottomIcon";
 import { FLAG_LIKEABLE, FLAG_PLAYABLE, type Album, type Playlist, type Track } from "../types";
 import { menuItemsFor, type MenuDeps } from "./menu-items";
 import type { MenuTarget } from "./context-menu.svelte";
@@ -50,6 +54,7 @@ function deps(over: Partial<MenuDeps> = {}): MenuDeps {
     like: () => {},
     addToPlaylist: () => {},
     albumRefs: async () => [],
+    playlistRefs: async () => [],
     play: () => {},
     openAlbum: () => {},
     openPlaylist: () => {},
@@ -77,11 +82,19 @@ describe("menuItemsFor track", () => {
   });
 
   it("offers the two queue rows and a like row", () => {
-    expect(labels(menuItemsFor(target(track()), deps()))).toEqual([
+    const items = menuItemsFor(target(track()), deps());
+    const nextRow = items.find((i) => i.label === "Add to next");
+    const queueRow = items.find((i) => i.label === "Add to queue");
+
+    expect(labels(items)).toEqual([
       "Add to next",
       "Add to queue",
       "Like",
     ]);
+    expect(nextRow?.icon).toBe(RowsPlusBottomIcon);
+    expect(nextRow?.weight).toBe("bold");
+    expect(queueRow?.icon).toBe(QueueIcon);
+    expect(queueRow?.weight).toBe("bold");
   });
 
   it("names the outcome of the like row from the row's state", () => {
@@ -104,30 +117,53 @@ describe("menuItemsFor track", () => {
     expect(queue.every((i) => i.disabled)).toBe(true);
   });
 
-  it("names the single playlist instead of opening a submenu", () => {
+  it("puts even a single playlist inside the Add to playlist submenu", () => {
     const items = menuItemsFor(target(track()), deps({ playlists: [playlist()] }));
+    const add = items.find((i) => i.label === "Add to playlist");
 
-    expect(labels(items)).toContain("Add to Mix");
+    expect(labels(items)).toEqual(["Add to next", "Add to queue", "Like", "Add to playlist"]);
+    expect(add?.icon).toBe(ListPlusIcon);
+    expect(add?.submenu?.searchPlaceholder).toBe("Find a playlist");
+    expect(add?.submenu?.items.map((i) => i.label)).toEqual(["Mix"]);
   });
 
-  it("lists every playlist when there is more than one", () => {
+  it("lists every writable playlist inside the Add to playlist submenu", () => {
+    const added: Array<[string, string[]]> = [];
     const items = menuItemsFor(
       target(track()),
-      deps({ playlists: [playlist(), playlist({ id: "playlist:2", name: "Drive" })] }),
+      deps({
+        playlists: [playlist(), playlist({ id: "playlist:2", name: "Drive" })],
+        addToPlaylist: (pid, refs) => added.push([pid, refs]),
+      }),
     );
+    const subItems = items.find((i) => i.label === "Add to playlist")?.submenu?.items ?? [];
 
-    expect(labels(items)).toContain("Mix");
-    expect(labels(items)).toContain("Drive");
+    expect(subItems.map((i) => i.label)).toEqual(["Mix", "Drive"]);
+    subItems[1]?.run?.();
+    expect(added).toEqual([["playlist:2", ["/music/a.flac"]]]);
   });
 
-  it("hides the playlist rows when the library has none", () => {
+  it("hides Add to playlist when there are no writable playlists or creator", () => {
     const items = menuItemsFor(target(track()), deps());
-    const queue = new Set(["Add to next", "Add to queue"]);
 
-    expect(labels(items).filter((l) => l.startsWith("Add to") && !queue.has(l))).toEqual([]);
+    expect(labels(items)).not.toContain("Add to playlist");
   });
 
-  it("omits foreign and Liked Music playlists from track add targets", () => {
+  it("exposes New playlist action with MusicNotesPlusIcon when createPlaylistWithTracks is provided", () => {
+    const created: string[][] = [];
+    const items = menuItemsFor(
+      target(track()),
+      deps({ createPlaylistWithTracks: (refs) => created.push(refs) }),
+    );
+    const add = items.find((i) => i.label === "Add to playlist");
+
+    expect(add?.submenu?.action?.label).toBe("New playlist");
+    expect(add?.submenu?.action?.icon).toBe(MusicNotesPlusIcon);
+    add?.submenu?.action?.run?.();
+    expect(created).toEqual([["/music/a.flac"]]);
+  });
+
+  it("omits foreign and Liked Music playlists from the Add to playlist submenu", () => {
     const items = menuItemsFor(
       target(track()),
       deps({
@@ -138,23 +174,83 @@ describe("menuItemsFor track", () => {
         ],
       }),
     );
+    const subLabels =
+      items.find((i) => i.label === "Add to playlist")?.submenu?.items.map((i) => i.label) ?? [];
 
-    expect(labels(items)).toContain("Add to My Mix");
-    expect(labels(items)).not.toContain("Liked Music");
-    expect(labels(items)).not.toContain("Foreign Mix");
+    expect(subLabels).toEqual(["My Mix"]);
   });
 });
 
 describe("menuItemsFor playlist", () => {
-  it("offers open, rename, pin and delete", () => {
+  it("offers open, queue rows, rename, pin and delete", () => {
     const list = playlist();
     const items = menuItemsFor(
       { kind: "playlist", id: list.id, label: list.name, libraryId: list.libraryId, playlist: list },
       deps(),
     );
 
-    expect(labels(items)).toEqual(["Open", "Rename", "Pin", "Delete"]);
+    expect(labels(items)).toEqual(["Open", "Add to next", "Add to queue", "Rename", "Pin", "Delete"]);
+    expect(items.find((i) => i.label === "Add to next")?.icon).toBe(RowsPlusBottomIcon);
+    expect(items.find((i) => i.label === "Add to next")?.weight).toBe("bold");
+    expect(items.find((i) => i.label === "Add to queue")?.icon).toBe(QueueIcon);
+    expect(items.find((i) => i.label === "Add to queue")?.weight).toBe("bold");
     expect(items.find((i) => i.label === "Delete")?.danger).toBe(true);
+  });
+
+  it("queues playlist tracks via Add to next and Add to queue", async () => {
+    const list = playlist();
+    const nextCalls: string[][] = [];
+    const lastCalls: string[][] = [];
+    const requested: Playlist[] = [];
+    const items = menuItemsFor(
+      { kind: "playlist", id: list.id, label: list.name, libraryId: list.libraryId, playlist: list },
+      deps({
+        playlistRefs: async (p) => {
+          requested.push(p);
+          return ["ref:1", "ref:2"];
+        },
+        next: (refs) => nextCalls.push(refs),
+        last: (refs) => lastCalls.push(refs),
+      }),
+    );
+
+    items.find((i) => i.label === "Add to next")?.run?.();
+    items.find((i) => i.label === "Add to queue")?.run?.();
+    await Promise.resolve();
+
+    expect(requested).toEqual([list, list]);
+    expect(nextCalls).toEqual([["ref:1", "ref:2"]]);
+    expect(lastCalls).toEqual([["ref:1", "ref:2"]]);
+  });
+
+  it("disables queue rows for empty local playlists but keeps them enabled for remote playlists", () => {
+    const emptyLocal = playlist({ trackCount: 0 });
+    const localItems = menuItemsFor(
+      {
+        kind: "playlist",
+        id: emptyLocal.id,
+        label: emptyLocal.name,
+        libraryId: emptyLocal.libraryId,
+        playlist: emptyLocal,
+      },
+      deps(),
+    );
+    expect(localItems.find((i) => i.label === "Add to next")?.disabled).toBe(true);
+    expect(localItems.find((i) => i.label === "Add to queue")?.disabled).toBe(true);
+
+    const uncountedRemote = playlist({ trackCount: 0, remoteId: "PLytm" });
+    const remoteItems = menuItemsFor(
+      {
+        kind: "playlist",
+        id: uncountedRemote.id,
+        label: uncountedRemote.name,
+        libraryId: uncountedRemote.libraryId,
+        playlist: uncountedRemote,
+      },
+      deps(),
+    );
+    expect(remoteItems.find((i) => i.label === "Add to next")?.disabled).toBe(false);
+    expect(remoteItems.find((i) => i.label === "Add to queue")?.disabled).toBe(false);
   });
 
   it("makes foreign playlists read-only with pin row", () => {
@@ -164,18 +260,18 @@ describe("menuItemsFor playlist", () => {
       deps(),
     );
 
-    expect(labels(items)).toEqual(["Open", "Pin", "Remove from library"]);
+    expect(labels(items)).toEqual(["Open", "Add to next", "Add to queue", "Pin", "Remove from library"]);
     expect(items.find((i) => i.label === "Remove from library")?.danger).toBe(true);
   });
 
-  it("only offers Open and Pin on Liked Music", () => {
+  it("only offers Open, queue rows, and Pin on Liked Music", () => {
     const list = playlist({ remoteId: "LM", owned: false });
     const items = menuItemsFor(
       { kind: "playlist", id: list.id, label: list.name, libraryId: list.libraryId, playlist: list },
       deps(),
     );
 
-    expect(labels(items)).toEqual(["Open", "Pin"]);
+    expect(labels(items)).toEqual(["Open", "Add to next", "Add to queue", "Pin"]);
   });
 
   it("offers pin row on playlists", () => {
@@ -231,14 +327,14 @@ describe("menuItemsFor playlist", () => {
       { kind: "playlist", id: plain.id, label: plain.name, libraryId: plain.libraryId, playlist: plain },
       deps({ libraryKindFor: () => "local" }),
     );
-    expect(labels(plainItems)).toEqual(["Open", "Rename", "Pin", "Delete"]);
+    expect(labels(plainItems)).toEqual(["Open", "Add to next", "Add to queue", "Rename", "Pin", "Delete"]);
 
     const ytmList = playlist({ libraryId: "ytm:UC1", remoteId: "PLytm", watched: false });
     const ytmItems = menuItemsFor(
       { kind: "playlist", id: ytmList.id, label: ytmList.name, libraryId: ytmList.libraryId, playlist: ytmList },
       deps({ libraryKindFor: () => "ytm" }),
     );
-    expect(labels(ytmItems)).toEqual(["Open", "Rename", "Pin", "Delete"]);
+    expect(labels(ytmItems)).toEqual(["Open", "Add to next", "Add to queue", "Rename", "Pin", "Delete"]);
   });
 });
 
@@ -250,6 +346,10 @@ describe("menuItemsFor catalogue", () => {
     );
 
     expect(labels(items)).toEqual(["Open", "Play", "Add to next", "Add to queue", "Pin"]);
+    expect(items.find((i) => i.label === "Add to next")?.icon).toBe(RowsPlusBottomIcon);
+    expect(items.find((i) => i.label === "Add to next")?.weight).toBe("bold");
+    expect(items.find((i) => i.label === "Add to queue")?.icon).toBe(QueueIcon);
+    expect(items.find((i) => i.label === "Add to queue")?.weight).toBe("bold");
   });
 
   it("flips pin label when album is already pinned", () => {

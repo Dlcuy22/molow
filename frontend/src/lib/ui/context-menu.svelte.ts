@@ -1,6 +1,8 @@
 // Single root-mounted context menu so scrolling shelves cannot clip it and
 // only one menu can be open at a time.
 
+import type { Component } from "svelte";
+import type { IconComponentProps, IconWeight } from "phosphor-svelte";
 import type { Album, Playlist, Track } from "../types";
 
 export type MenuKind = "track" | "library" | "catalogue" | "playlist";
@@ -17,15 +19,42 @@ export interface MenuTarget {
   album?: Album;
 }
 
+export interface MenuSubmenu {
+  /** Optional search input placeholder; when set, filters `items` by label. */
+  searchPlaceholder?: string;
+  /** Pinned action row above the scrollable list (e.g., "New playlist"). */
+  action?: MenuItem;
+  /** Submenu rows (filtered when searchPlaceholder is used). */
+  items: MenuItem[];
+  /** Empty-state message when no items match or exist. */
+  emptyLabel?: string;
+}
+
 export interface MenuItem {
   kind: "item" | "separator";
   label?: string;
+  /** Phosphor icon component rendered before the label. */
+  icon?: Component<IconComponentProps>;
+  /** Phosphor icon weight; defaults to "fill". */
+  weight?: IconWeight;
+  /** Icon size in pixels or CSS length; falls back to the menu default (16). */
+  size?: number | string;
   /** Right-aligned secondary text such as a shortcut or track count. */
   hint?: string;
   checked?: boolean;
   disabled?: boolean;
   danger?: boolean;
+  /** Nested menu opened on hover or keyboard right-arrow / activate. */
+  submenu?: MenuSubmenu;
   run?: () => void;
+}
+
+export function filterSubmenuItems(items: MenuItem[], query: string): MenuItem[] {
+  const q = query.trim().toLowerCase();
+  if (q === "") {
+    return items;
+  }
+  return items.filter((item) => (item.label ?? "").toLowerCase().includes(q));
 }
 
 export const contextMenu = $state({

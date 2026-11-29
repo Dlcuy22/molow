@@ -7,12 +7,14 @@
     title,
     label,
     value = "",
+    confirmLabel = "Save",
     onsubmit,
     oncancel,
   }: {
     title: string;
     label: string;
     value?: string;
+    confirmLabel?: string;
     onsubmit: (value: string) => void;
     oncancel: () => void;
   } = $props();
@@ -86,7 +88,7 @@
         disabled={!canSubmit}
         onclick={submit}
       >
-        Save
+        {confirmLabel}
       </button>
     </div>
   </div>

@@ -823,7 +823,19 @@ export async function playTrack(track: Track): Promise<void> {
 }
 
 export async function albumRefs(album: Album): Promise<string[]> {
-  const id = get(libraryId);
+  if (album.libraryId === "ytm") {
+    if (album.id === "") {
+      return [];
+    }
+    try {
+      const rows = (await PlayerService.YTMPlaylistTracks(album.id)) ?? [];
+
+      return rows.map((r) => r.ref).filter((r) => r !== "");
+    } catch {
+      return [];
+    }
+  }
+  const id = album.libraryId || get(libraryId);
   if (id === "") {
     return [];
   }
@@ -969,6 +981,29 @@ export async function addToPlaylist(playlistID: string, refs: string[]): Promise
     }
   } catch {
     // Leave the playlist unchanged on a failed write.
+  }
+}
+
+export async function createPlaylistAndAdd(name: string, refs: string[]): Promise<void> {
+  const id = get(libraryId);
+  const trimmed = name.trim();
+  if (id === "" || trimmed === "") {
+    return;
+  }
+  try {
+    const created = toPlaylist(await PlayerService.CreatePlaylist(id, trimmed));
+    if (refs.length > 0 && created.id !== "") {
+      await PlayerService.AddToPlaylist(id, created.id, refs);
+    }
+    invalidateLibraryCache(id);
+    await Promise.all([loadHome(), loadLibrary(currentLibraryTab, { force: true, silent: true })]);
+  } catch (err) {
+    showToast({
+      key: "playlist-create",
+      kind: "message",
+      label: libraryErrorText(err, "Could not create that playlist"),
+      icon: WarningCircle,
+    });
   }
 }
 

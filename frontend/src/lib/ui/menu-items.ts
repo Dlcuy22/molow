@@ -1,6 +1,10 @@
 // Catalogue rows omit Rename and Delete because neither is reversible without
 // modifying or removing audio files on disk.
 
+import ListPlusIcon from "phosphor-svelte/lib/ListPlusIcon";
+import MusicNotesPlusIcon from "phosphor-svelte/lib/MusicNotesPlusIcon";
+import QueueIcon from "phosphor-svelte/lib/QueueIcon";
+import RowsPlusBottomIcon from "phosphor-svelte/lib/RowsPlusBottomIcon";
 import { FLAG_LIKEABLE, FLAG_PLAYABLE, type Album, type Playlist, type Track } from "../types";
 import type { LibraryAuthStatus } from "../auth";
 import type { MenuItem, MenuTarget } from "./context-menu.svelte";
@@ -12,7 +16,9 @@ export interface MenuDeps {
   last: (refs: string[]) => void;
   like: (track: Track, liked: boolean) => void;
   addToPlaylist: (playlistID: string, refs: string[]) => void;
+  createPlaylistWithTracks?: (refs: string[]) => void;
   albumRefs: (album: Album) => Promise<string[]>;
+  playlistRefs: (list: Playlist) => Promise<string[]>;
   play: (refs: string[]) => void;
   openAlbum: (album: Album) => void;
   openPlaylist: (playlistID: string) => void;
@@ -48,8 +54,22 @@ function trackItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
   const refs = [target.id];
   const unplayable = track !== undefined && (track.flags & FLAG_PLAYABLE) === 0;
   const rows: MenuItem[] = [
-    { kind: "item", label: "Add to next", disabled: unplayable, run: () => deps.next(refs) },
-    { kind: "item", label: "Add to queue", disabled: unplayable, run: () => deps.last(refs) },
+    {
+      kind: "item",
+      label: "Add to next",
+      icon: RowsPlusBottomIcon,
+      weight: "bold",
+      disabled: unplayable,
+      run: () => deps.next(refs),
+    },
+    {
+      kind: "item",
+      label: "Add to queue",
+      icon: QueueIcon,
+      weight: "bold",
+      disabled: unplayable,
+      run: () => deps.last(refs),
+    },
   ];
 
   if (track === undefined) {
@@ -65,24 +85,33 @@ function trackItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
   }
 
   const writablePlaylists = deps.playlists.filter(isEditablePlaylist);
-  // Name a single playlist inline instead of showing a one-item list.
-  if (writablePlaylists.length === 1) {
-    const only = writablePlaylists[0];
+  if (writablePlaylists.length > 0 || deps.createPlaylistWithTracks) {
     rows.push({
       kind: "item",
-      label: `Add to ${only.name}`,
-      run: () => deps.addToPlaylist(only.id, refs),
+      label: "Add to playlist",
+      icon: ListPlusIcon,
+      weight: "bold",
+      disabled: unplayable,
+      submenu: {
+        searchPlaceholder: "Find a playlist",
+        action: deps.createPlaylistWithTracks
+          ? {
+              kind: "item",
+              label: "New playlist",
+              weight: "fill",
+              icon: MusicNotesPlusIcon,
+              run: () => deps.createPlaylistWithTracks?.(refs),
+            }
+          : undefined,
+        items: writablePlaylists.map((list) => ({
+          kind: "item",
+          label: list.name,
+          hint: String(list.trackCount),
+          run: () => deps.addToPlaylist(list.id, refs),
+        })),
+        emptyLabel: "No playlists found",
+      },
     });
-  } else if (writablePlaylists.length > 1) {
-    rows.push({ kind: "separator" });
-    for (const list of writablePlaylists) {
-      rows.push({
-        kind: "item",
-        label: list.name,
-        hint: String(list.trackCount),
-        run: () => deps.addToPlaylist(list.id, refs),
-      });
-    }
   }
 
   return rows;
@@ -104,11 +133,15 @@ function catalogueItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
     {
       kind: "item",
       label: "Add to next",
+      icon: RowsPlusBottomIcon,
+      weight: "bold",
       run: () => void deps.albumRefs(album).then(deps.next),
     },
     {
       kind: "item",
       label: "Add to queue",
+      icon: QueueIcon,
+      weight: "bold",
       run: () => void deps.albumRefs(album).then(deps.last),
     },
   ];
@@ -130,6 +163,28 @@ function playlistItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
   if (list === undefined) {
     return [{ kind: "item", label: "Open", run: () => deps.openPlaylist(target.id) }];
   }
+
+  const empty = list.trackCount === 0 && !list.remoteId;
+  const queueRows: MenuItem[] = [
+    { kind: "separator" },
+    {
+      kind: "item",
+      label: "Add to next",
+      icon: RowsPlusBottomIcon,
+      weight: "bold",
+      disabled: empty,
+      run: () => void deps.playlistRefs(list).then(deps.next),
+    },
+    {
+      kind: "item",
+      label: "Add to queue",
+      icon: QueueIcon,
+      weight: "bold",
+      disabled: empty,
+      run: () => void deps.playlistRefs(list).then(deps.last),
+    },
+    { kind: "separator" },
+  ];
 
   const isLocal = deps.libraryKindFor?.(list.libraryId) === "local";
   const hasWatchedSource = isLocal && (Boolean(list.sourcePath) || Boolean(list.remoteId));
@@ -154,6 +209,7 @@ function playlistItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
   if (isBuiltInLiked(list)) {
     return [
       { kind: "item", label: "Open", run: () => deps.openPlaylist(list.id) },
+      ...queueRows,
       pinRow,
     ];
   }
@@ -161,6 +217,7 @@ function playlistItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
   if (list.owned === false) {
     return [
       { kind: "item", label: "Open", run: () => deps.openPlaylist(list.id) },
+      ...queueRows,
       ...watchRow,
       pinRow,
       { kind: "separator" },
@@ -170,6 +227,7 @@ function playlistItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
 
   return [
     { kind: "item", label: "Open", run: () => deps.openPlaylist(list.id) },
+    ...queueRows,
     ...watchRow,
     { kind: "item", label: "Rename", run: () => deps.renamePlaylist(list) },
     pinRow,

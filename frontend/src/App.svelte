@@ -37,10 +37,12 @@
     playPlaylist,
     playRefs,
     albumRefs,
+    playlistRefs,
     setLiked,
     queueNext,
     queueLast,
     addToPlaylist,
+    createPlaylistAndAdd,
     renamePlaylist,
     deletePlaylist,
     likeRef,
@@ -443,6 +445,10 @@
   }
 
   function openAlbum(album: Album) {
+    if (album.libraryId === "ytm") {
+      void openYtmAlbumView(album);
+      return;
+    }
     void openAlbumView(album);
   }
 
@@ -479,6 +485,7 @@
   }
 
   let renaming = $state<Playlist | null>(null);
+  let creatingPlaylist = $state<string[] | null>(null);
   let confirming = $state<{ title: string; body: string; confirmLabel?: string; run: () => void } | null>(null);
   let libraryDialog = $state<
     | { mode: "create"; initialKind: "local" | "ytm" | "navidrome" }
@@ -655,7 +662,14 @@
     last: (refs) => void queueLast(refs),
     like: (track, liked) => handleLikeTrack(track, liked),
     addToPlaylist: (id, refs) => void addToPlaylist(id, refs),
+    createPlaylistWithTracks:
+      $libraryId !== ""
+        ? (refs) => {
+            creatingPlaylist = refs;
+          }
+        : undefined,
     albumRefs,
+    playlistRefs,
     play: (refs) => {
       playlistPlayback = null;
       void playRefs(refs);
@@ -912,6 +926,7 @@
         $importSongModal !== null ||
         libraryDialog !== null ||
         renaming !== null ||
+        creatingPlaylist !== null ||
         confirming !== null,
       isPaletteOpen: () => paletteOpen,
       ownsKey: (k) => shouldIgnoreTarget(document.activeElement, k),
@@ -942,6 +957,8 @@
       closeLibraryDialog();
     } else if (renaming !== null) {
       renaming = null;
+    } else if (creatingPlaylist !== null) {
+      creatingPlaylist = null;
     } else if (confirming !== null) {
       confirming = null;
     } else if (settingsOpen) {
@@ -1302,6 +1319,23 @@
       }
     }}
     oncancel={() => (renaming = null)}
+  />
+{/if}
+
+{#if creatingPlaylist}
+  <RenameDialog
+    title="New playlist"
+    label="Playlist name"
+    value=""
+    confirmLabel="Create"
+    onsubmit={(name) => {
+      const refs = creatingPlaylist;
+      creatingPlaylist = null;
+      if (refs) {
+        void createPlaylistAndAdd(name, refs);
+      }
+    }}
+    oncancel={() => (creatingPlaylist = null)}
   />
 {/if}
 

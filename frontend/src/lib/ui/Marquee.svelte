@@ -15,27 +15,28 @@
   let overflow = $state(false);
   let shift = $state(0);
 
-  function measure() {
-    if (!box || !first) {
-      return;
-    }
-    const width = first.offsetWidth;
-    shift = width + GAP;
-    overflow = width > box.clientWidth + 1;
-  }
+  let boxWidth = 0;
+  let firstWidth = 0;
 
   $effect(() => {
-    // Re-measure when the label changes and when the dock is resized.
-    void text;
-    measure();
-    if (!box) {
+    if (!box || !first || typeof ResizeObserver === "undefined") {
       return;
     }
-    const ro = new ResizeObserver(measure);
-    ro.observe(box);
-    if (first) {
-      ro.observe(first);
-    }
+    const container = box;
+    const label = first;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.target === container) {
+          boxWidth = entry.contentRect.width;
+        } else if (entry.target === label) {
+          firstWidth = entry.contentRect.width;
+        }
+      }
+      shift = firstWidth + GAP;
+      overflow = boxWidth > 0 && firstWidth > boxWidth + 1;
+    });
+    ro.observe(container);
+    ro.observe(label);
 
     return () => ro.disconnect();
   });
@@ -47,7 +48,7 @@
     class:marquee={overflow}
     style="--marquee-shift: {shift}px; --marquee-duration: {Math.max(7, shift / 30)}s; gap: {GAP}px"
   >
-    <span bind:this={first} class="whitespace-nowrap">{text}</span>
+    <span bind:this={first} class="block whitespace-nowrap">{text}</span>
     {#if overflow}
       <span class="whitespace-nowrap" aria-hidden="true">{text}</span>
     {/if}

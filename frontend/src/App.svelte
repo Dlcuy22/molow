@@ -1236,6 +1236,11 @@
     onclose={closePlayer}
     onseek={(ms) => commands.seek(ms)}
     onopenArtist={openYtmArtistFromTrack}
+    oneffects={() => void commands.openEffectWindow()}
+    onsettings={() => {
+      settingsInitialTab = "general";
+      settingsOpen = true;
+    }}
   />
 {/if}
 

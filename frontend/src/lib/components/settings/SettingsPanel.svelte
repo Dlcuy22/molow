@@ -253,6 +253,23 @@
     });
   }
 
+  function setQueueCoverBars(enabled: boolean) {
+    commands.setAppSettings({
+      ...$appSettings,
+      playback: { ...$appSettings.playback, queueCoverBars: enabled },
+    });
+  }
+
+  function setQueueCoverBarsAccuracy(accuracy: string) {
+    commands.setAppSettings({
+      ...$appSettings,
+      playback: {
+        ...$appSettings.playback,
+        queueCoverBarsAccuracy: accuracy === "accurate" ? "accurate" : "partial",
+      },
+    });
+  }
+
   function setDisableEffectsLevelMeter(disabled: boolean) {
     commands.setAppSettings({
       ...$appSettings,
@@ -386,6 +403,10 @@
   const wordSweep = $derived($appSettings.playback.lyrics.wordSweep);
   const karaokeStyle = $derived(
     $appSettings.playback.lyrics.karaokeStyle === "quality" ? "quality" : "performance",
+  );
+  const queueCoverBars = $derived($appSettings.playback.queueCoverBars ?? true);
+  const queueCoverBarsAccuracy = $derived(
+    $appSettings.playback.queueCoverBarsAccuracy === "accurate" ? "accurate" : "partial",
   );
   const bgGenerator = $derived(
     $appSettings.general.bgGenerator === "gradient" ? "gradient" : "image",
@@ -612,6 +633,40 @@
                     />
                   {/snippet}
                 </SettingRow>
+
+                <SettingRow
+                  label="Draw bars on top of cover in queue"
+                  description={null}
+                >
+                  {#snippet control()}
+                    <Switch
+                      checked={queueCoverBars}
+                      label="Draw bars on top of cover in queue"
+                      onchange={(on) => setQueueCoverBars(on)}
+                    />
+                  {/snippet}
+                </SettingRow>
+
+                <div class:opacity-40={!queueCoverBars}>
+                  <SettingRow
+                    label="Queue current playing bars accuracy"
+                    description="Partial follows the audio only while the visualizer is on and animates randomly when off. Accurate always taps the audio stream."
+                  >
+                    {#snippet control()}
+                      <Picker
+                        label={null}
+                        ariaLabel="Queue current playing bars accuracy"
+                        value={queueCoverBarsAccuracy}
+                        disabled={!queueCoverBars}
+                        options={[
+                          { value: "partial", label: "Partial" },
+                          { value: "accurate", label: "Accurate" },
+                        ]}
+                        onchange={(v) => setQueueCoverBarsAccuracy(v)}
+                      />
+                    {/snippet}
+                  </SettingRow>
+                </div>
               </div>
             </SettingGroup>
 

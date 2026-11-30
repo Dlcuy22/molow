@@ -3,22 +3,17 @@
   import { fade } from "svelte/transition";
   import { Browser } from "@wailsio/runtime";
   import CaretDown from "phosphor-svelte/lib/CaretDown";
-  import CornersOut from "phosphor-svelte/lib/CornersOut";
   import MusicNote from "phosphor-svelte/lib/MusicNote";
   import Pause from "phosphor-svelte/lib/Pause";
   import Play from "phosphor-svelte/lib/Play";
-  import Queue from "phosphor-svelte/lib/Queue";
   import Repeat from "phosphor-svelte/lib/Repeat";
   import RepeatOnce from "phosphor-svelte/lib/RepeatOnce";
   import Shuffle from "phosphor-svelte/lib/Shuffle";
   import SkipBack from "phosphor-svelte/lib/SkipBack";
   import SkipForward from "phosphor-svelte/lib/SkipForward";
-  import SlidersHorizontal from "phosphor-svelte/lib/SlidersHorizontal";
-  import Translate from "phosphor-svelte/lib/Translate";
-  import Waveform from "phosphor-svelte/lib/Waveform";
   import type { Snapshot } from "../../bindings/github.com/dlcuy22/molow/backend/models";
   import type { Lyrics, LyricLine, LyricWord } from "../lib/types";
-  import { commands, spectrumConfig, appSettings } from "../lib/store";
+  import { commands, spectrumConfig, appSettings, sessionState } from "../lib/store";
   import { formatTime } from "../lib/format";
   import {
     activeLineAt,
@@ -41,6 +36,9 @@
   import PlayerBackdrop from "../lib/components/PlayerBackdrop.svelte";
   import Cover from "../lib/ui/Cover.svelte";
   import LoadingSpinner from "../lib/ui/LoadingSpinner.svelte";
+  import AlbumPlayerTools from "../lib/ui/AlbumPlayerTools.svelte";
+  import AlbumPlayerQueue from "../lib/ui/AlbumPlayerQueue.svelte";
+  import { readableAccent } from "../lib/ui/album-player-queue";
 
   let {
     snap,
@@ -51,6 +49,8 @@
     onclose = () => {},
     onseek = (_ms: number) => {},
     onopenArtist,
+    oneffects = () => {},
+    onsettings = () => {},
   }: {
     snap: Snapshot;
     lyrics?: Lyrics | null;
@@ -60,6 +60,8 @@
     onclose?: () => void;
     onseek?: (ms: number) => void;
     onopenArtist?: (path: string, artist: string, artistId: string) => void;
+    oneffects?: () => void;
+    onsettings?: () => void;
   } = $props();
 
   const queue = $derived(snap.queue ?? []);
@@ -263,7 +265,7 @@
 
   function scheduleClock(t: number, idx: number) {
     stopClock();
-    if (!open || snap.state !== "playing") {
+    if (!open || !lyricsVisible || snap.state !== "playing") {
       return;
     }
     let wake = nextClockWakeMs(lines, idx, t);
@@ -341,8 +343,10 @@
 
   $effect(() => {
     stopClock();
-    if (!open || snap.state !== "playing") {
-      untrack(() => syncClock(false, true));
+    if (!open || !lyricsVisible || snap.state !== "playing") {
+      if (lyricsVisible) {
+        untrack(() => syncClock(false, true));
+      }
       return;
     }
     untrack(() => {
@@ -379,11 +383,44 @@
       : 0,
   );
 
+  let lyricsVisible = $state(true);
+  let queueVisible = $state(false);
+
+  const queueCoverBars = $derived($appSettings.playback.queueCoverBars ?? true);
+  const queueUseSpectrum = $derived(
+    $spectrumConfig.enabled || $appSettings.playback.queueCoverBarsAccuracy === "accurate",
+  );
+
+  $effect(() => {
+    commands.setAlbumPlayerQueueOpen(queueVisible);
+  });
+
+  $effect(() => {
+    return () => {
+      commands.setAlbumPlayerQueueOpen(false);
+    };
+  });
+
   const visualizerStyle = $derived($appSettings.general.visualizerStyle ?? "minimal");
   const visualizerFull = $derived($spectrumConfig.enabled && visualizerStyle === "full");
   const centerPlayer = $derived(
-    $appSettings.playback.noLyricsBehaviour === "center" && !showSpinner && lines.length === 0,
+    $appSettings.playback.noLyricsBehaviour === "center" &&
+      (!lyricsVisible || (!showSpinner && lines.length === 0)),
   );
+  const lyricsPaneHidden = $derived(!lyricsVisible || centerPlayer);
+  const queueAccent = $derived(readableAccent(stops[0]));
+  const playerStageX = $derived.by(() => {
+    if (centerPlayer) {
+      return queueVisible ? "calc(-50% - var(--queue-pane-w) / 2)" : "-50%";
+    }
+    return queueVisible && !lyricsPaneHidden ? "calc(-50% - 28vw)" : "calc(-50% - 25vw)";
+  });
+  const spectrumStageX = $derived.by(() => {
+    if (centerPlayer) {
+      return queueVisible ? "calc(50vw - 50% - var(--queue-pane-w) / 2)" : "calc(50vw - 50%)";
+    }
+    return "0";
+  });
   // lyricsFade masks the bottom of the lyrics column, transparent under the
   // band and solid above it, so scrolled text dissolves into the visualizer.
   const lyricsFade = [
@@ -504,6 +541,10 @@
   // the user is not browsing. Clicks are handled by their own handler, which
   // seeks first, so the line the user chose has become the active one.
   $effect(() => {
+    if (!lyricsVisible) {
+      stopGlide();
+      return;
+    }
     if (userScrolling || showSpinner) return;
     const el = pairEls[active];
     if (el && el.isConnected) {
@@ -531,15 +572,6 @@
     if (!open) wakeCursor();
     return () => clearTimeout(cursorTimer);
   });
-
-  // TODO: wire album player tool actions once their behavior is defined.
-  const toolSlots = [
-    { id: "lyrics-translate", label: "Lyrics translation (coming soon)", icon: Translate },
-    { id: "visualizer", label: "Visualizer (coming soon)", icon: Waveform },
-    { id: "effects", label: "Audio effects (coming soon)", icon: SlidersHorizontal },
-    { id: "queue", label: "Queue (coming soon)", icon: Queue },
-    { id: "fullscreen", label: "Fullscreen (coming soon)", icon: CornersOut },
-  ] as const;
 </script>
 
 <svelte:window
@@ -572,7 +604,7 @@
 {/snippet}
 
 <div
-  class="album-sheet relative h-full w-full overflow-hidden text-fg"
+  class="album-sheet relative h-full w-full overflow-clip text-fg"
   class:open
   class:cursor-idle={cursorIdle}
   style="background:{background}"
@@ -600,7 +632,8 @@
   </button>
 
   <div
-    class="player-stage absolute top-1/2 w-[clamp(240px,min(28.2vw,50vh),520px)] -translate-x-1/2 -translate-y-1/2 {centerPlayer ? 'left-1/2' : 'left-1/4'}"
+    class="player-stage absolute left-1/2 top-1/2 w-[clamp(240px,min(28.2vw,50vh),520px)]"
+    style="transform: translate3d({playerStageX}, -50%, 0)"
   >
       <Cover id={heldCoverId} alt={snap.album} size={520} radius={16} fill class="w-full" />
 
@@ -689,8 +722,9 @@
     </div>
 
   <div
-    class="absolute inset-y-0 left-1/2 right-0 pr-9 transition-opacity duration-300 ease-out {centerPlayer ? 'pointer-events-none opacity-0' : 'opacity-100'}"
-    aria-hidden={centerPlayer}
+    class="lyrics-pane absolute inset-y-0 left-[44%] right-0 {lyricsPaneHidden ? 'pointer-events-none opacity-0' : 'opacity-100'}"
+    class:queue-open={queueVisible}
+    aria-hidden={lyricsPaneHidden}
   >
     <!-- A scroll container: the touch and key handlers exist to detect the
          user taking over the scroll, not to change the page. -->
@@ -835,42 +869,61 @@
       </div>
     {:else}
       <div
-        class="player-stage pointer-events-none absolute bottom-0 w-[calc(50%-1.5rem)] {centerPlayer ? 'left-1/2 -translate-x-1/2' : 'left-0 translate-x-0'}"
+        class="player-stage pointer-events-none absolute left-0 bottom-0 w-[calc(50%-1.5rem)]"
+        style="transform: translate3d({spectrumStageX}, 0, 0)"
       >
         <Spectrum height={72} opacity={0.5} chrome={false} />
       </div>
     {/if}
   {/if}
 
-  <div
-    class="absolute right-[13px] bottom-[13px] z-20 grid h-[45px] w-[180px] grid-cols-5 items-center rounded-full bg-surface/30 px-1.5"
-    role="toolbar"
-    aria-label="Player tools"
-  >
-    {#each toolSlots as tool (tool.id)}
-      {@const Icon = tool.icon}
-      <button
-        type="button"
-        class="dock-btn grid h-9 w-full place-items-center rounded-full text-fg/80 transition-colors hover:bg-hover/80 hover:text-fg focus-visible:ring-2 focus-visible:ring-focus"
-        aria-label={tool.label}
-        aria-disabled="true"
-        title="Coming soon"
-      >
-        <Icon size={21} weight="regular" />
-      </button>
-    {/each}
-  </div>
+  <AlbumPlayerQueue
+    open={queueVisible}
+    rows={queue}
+    playing={snap.state === "playing"}
+    showCoverBars={queueCoverBars}
+    useSpectrumBars={queueUseSpectrum}
+    accent={queueAccent}
+    fadeBottom={visualizerFull}
+    onplay={(i) => commands.playIndex(i)}
+    onopenArtist={onopenArtist ? (path, artist) => onopenArtist(path, artist, "") : undefined}
+  />
+
+  <AlbumPlayerTools
+    bind:lyricsActive={lyricsVisible}
+    bind:queueActive={queueVisible}
+    translateActive={$sessionState.translateLyrics ?? false}
+    ontranslatechange={(on) => commands.setTranslateLyrics(on)}
+    {oneffects}
+    {onsettings}
+  />
 </div>
 
 <style>
+  .album-sheet {
+    --queue-pane-w: clamp(256px, 21vw, 310px);
+  }
+
   .player-stage {
-    transition:
-      left 420ms cubic-bezier(0.22, 1, 0.36, 1),
-      transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: transform;
+    backface-visibility: hidden;
+    transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .lyrics-pane {
+    padding-left: 6vw;
+    padding-right: 2.25rem;
+    transition: opacity 300ms ease-out;
+  }
+
+  .lyrics-pane.queue-open {
+    padding-left: 0;
+    padding-right: calc(var(--queue-pane-w) + 1.5rem);
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .player-stage {
+    .player-stage,
+    .lyrics-pane {
       transition: none;
     }
   }

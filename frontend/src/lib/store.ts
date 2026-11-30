@@ -111,6 +111,8 @@ export const appSettings = writable<AppSettings>({
     repeat: "off",
     playPauseStyle: "default",
     noLyricsBehaviour: "stay",
+    queueCoverBars: true,
+    queueCoverBarsAccuracy: "partial",
     disableEffectsLevelMeter: false,
     lyrics: {
       providers: { petitlyrics: true, betterlyrics: true, lyricsplus: true, kugou: true, lrclib: true },
@@ -139,6 +141,7 @@ export const sessionState = writable<SessionState>({
   sidebarWidth: 200,
   pins: [],
   defaultLibraryId: "",
+  translateLyrics: false,
 });
 
 // The effect window is the same bundle as the main window, so it is told apart
@@ -390,16 +393,45 @@ export function connect(): () => void {
   };
 }
 
+const spectrumListeners = new Set<(bands: Float64Array) => void>();
+let spectrumUnsub: (() => void) | null = null;
+let spectrumBuf = new Float64Array(0);
+
 /**
- * onSpectrum registers the visualizer frame listener. It is separate from
- * connect because the spectrum component owns the subscription: a UI that
- * hides the visualizer should not pay for 60 frames a second.
+ * onSpectrum registers the visualizer frame listener. It multiplexes a single
+ * Wails bridge listener across active consumers and reuses a shared buffer so
+ * 60 Hz frames avoid duplicate bridge decoding and per-frame allocations.
  */
 export function onSpectrum(handler: (bands: Float64Array) => void): () => void {
-  return Events.On(EVENT_FRAME, (ev) => {
-    const data = ev.data as number[] | Float64Array;
-    handler(data instanceof Float64Array ? data : Float64Array.from(data));
-  });
+  spectrumListeners.add(handler);
+  if (spectrumUnsub === null) {
+    spectrumUnsub = Events.On(EVENT_FRAME, (ev) => {
+      const data = ev.data as number[] | Float64Array;
+      let buf: Float64Array;
+      if (data instanceof Float64Array) {
+        buf = data;
+      } else {
+        if (spectrumBuf.length !== data.length) {
+          spectrumBuf = new Float64Array(data.length);
+        }
+        for (let i = 0; i < data.length; i++) {
+          spectrumBuf[i] = data[i];
+        }
+        buf = spectrumBuf;
+      }
+      for (const fn of spectrumListeners) {
+        fn(buf);
+      }
+    });
+  }
+
+  return () => {
+    spectrumListeners.delete(handler);
+    if (spectrumListeners.size === 0 && spectrumUnsub !== null) {
+      spectrumUnsub();
+      spectrumUnsub = null;
+    }
+  };
 }
 
 /**
@@ -495,6 +527,10 @@ export const commands = {
     sessionState.update((s) => ({ ...s, defaultLibraryId: id }));
     PlayerService.SetDefaultLibraryId(id).catch(() => {});
   },
+  setTranslateLyrics: (on: boolean) => {
+    sessionState.update((s) => ({ ...s, translateLyrics: on }));
+    PlayerService.SetTranslateLyrics(on).catch(() => {});
+  },
   playIndex: (i: number) => {
     clearOptimisticPlay();
     return invoke(PlayerService.PlayIndex(i));
@@ -508,6 +544,11 @@ export const commands = {
   // a rejection means the bridge is gone, not a user-visible failure.
   setAlbumPlayerOpen: (open: boolean) => {
     PlayerService.SetAlbumPlayerOpen(open).catch(() => {});
+  },
+  // setAlbumPlayerQueueOpen lets Go feed accurate queue cover bars while the
+  // main visualizer is off, without changing the visualizer enabled flag.
+  setAlbumPlayerQueueOpen: (open: boolean) => {
+    PlayerService.SetAlbumPlayerQueueOpen(open).catch(() => {});
   },
   // The two pickers are the slow commands: they open a native dialog and may
   // walk a folder tree, so they also drive the busy flag.

@@ -81,9 +81,8 @@ device, so one output stream serves every track.
 
 ## Downloads
 
-MoLow will not publish any executable or installer on the releases page until it
-reaches a stable branch. The project is still unstable and unfinished, so we
-will publish builds only when they are ready.
+You can download nightly build from the [release page](https://github.com/dlcuy22/molow/releases), for windows there is no standalone installer yet. Keep in mind that nightly = unstable. 
+
 
 ## Developing
 

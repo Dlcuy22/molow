@@ -7,7 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 While the major version stays at 0, a minor release may break the settings file
 without a deprecation cycle.
 
-## [Unreleased]
+## [0.7.0] 2026-12-1
+
+Note: Well, I've done it again. I shipped too many features in one release. Nevertheless, the project has become more usable than before. Thanks a lot to all of my beta testers and contributors for the feedback and contributions, I really appreciate it.
+
+### Added
+
+- Multi-source remote libraries with per-library authentication, manual refresh, watched source sync, and a header sync activity popover.
+- Encrypted YouTube Music sign-in with two-way playlist import/sync, plus Navidrome library support.
+- Lyric translation and Unison lyrics provider, with background prefetching for upcoming queue tracks and persistent translation settings.
+- Dedicated artist views (local and YouTube Music) with redesigned headers, album years, and drag-scroll shelves.
+- Album player tools pill and virtualized queue pane with cover bars, playlist submenu, and context menu actions.
+- Top sidebar library switcher, pin and make-default library actions, card hover play buttons, dock cover expand overlay, and `F11` fullscreen shortcut.
+- Settings to center the fullscreen player when no lyrics exist, toggle player tools, and disable level meters in the effects window.
+- Discord Rich Presence 5-minute idle disconnect and automated CI/nightly builds for Windows and Linux.
+
+### Changed
+
+- Switched license to `GPL-3.0-only`.
+- Improved playback and lyric smoothness with progressive stream decoding, monotonic lyric timing, karaoke sweep, and unified repeat persistence.
+- Optimized rendering and caching with bucketed DPR-snapped thumbnails, blurred cover backdrops, batched spectrum canvas bars, and compositor-driven level meters.
+- Scoped sign-in/out menus and banners to YouTube Music libraries.
+
+### Fixed
+
+- Hardened session state persistence, Navidrome URL validation/credential locking, and Windows SMTC pointer cleanup.
+- Fixed YouTube Music stream container probing, duration preservation, queued track cover materialization, and dock like syncing.
+- Fixed lyric hold timing, italic romaji rendering, tab focus locking, and sidebar icon alignment.
 
 ## [0.6.0] - 2026-11-23
 

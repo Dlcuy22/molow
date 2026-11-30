@@ -40,6 +40,12 @@ func TestAppSettingsDefaultsAreOffAndReference(t *testing.T) {
 	if got.Playback.NoLyricsBehaviour != "stay" {
 		t.Fatalf("noLyricsBehaviour = %q, want stay", got.Playback.NoLyricsBehaviour)
 	}
+	if !got.Playback.QueueCoverBars {
+		t.Fatal("queueCoverBars should default to on")
+	}
+	if got.Playback.QueueCoverBarsAccuracy != "partial" {
+		t.Fatalf("queueCoverBarsAccuracy = %q, want partial", got.Playback.QueueCoverBarsAccuracy)
+	}
 	if !got.General.VisualizerEnabled {
 		t.Fatal("visualizer should default to on")
 	}
@@ -72,10 +78,12 @@ func TestAppSettingsRoundTrips(t *testing.T) {
 
 	want := AppSettings{
 		Playback: PlaybackSettings{
-			Crossfade:         CrossfadeSettings{Enabled: true, DurationMs: 8000, SkipSameAlbum: false},
-			Repeat:            "one",
-			PlayPauseStyle:    "simple",
-			NoLyricsBehaviour: "center",
+			Crossfade:              CrossfadeSettings{Enabled: true, DurationMs: 8000, SkipSameAlbum: false},
+			Repeat:                 "one",
+			PlayPauseStyle:         "simple",
+			NoLyricsBehaviour:      "center",
+			QueueCoverBars:         false,
+			QueueCoverBarsAccuracy: "accurate",
 		},
 		General: GeneralSettings{
 			VisualizerEnabled: false,
@@ -100,6 +108,12 @@ func TestAppSettingsRoundTrips(t *testing.T) {
 	}
 	if got.Playback.NoLyricsBehaviour != want.Playback.NoLyricsBehaviour {
 		t.Fatalf("loaded noLyricsBehaviour = %q, want %q", got.Playback.NoLyricsBehaviour, want.Playback.NoLyricsBehaviour)
+	}
+	if got.Playback.QueueCoverBars != want.Playback.QueueCoverBars {
+		t.Fatalf("loaded queueCoverBars = %v, want %v", got.Playback.QueueCoverBars, want.Playback.QueueCoverBars)
+	}
+	if got.Playback.QueueCoverBarsAccuracy != want.Playback.QueueCoverBarsAccuracy {
+		t.Fatalf("loaded queueCoverBarsAccuracy = %q, want %q", got.Playback.QueueCoverBarsAccuracy, want.Playback.QueueCoverBarsAccuracy)
 	}
 	if got.General.VisualizerEnabled != want.General.VisualizerEnabled {
 		t.Fatalf("loaded visualizer = %v, want %v", got.General.VisualizerEnabled, want.General.VisualizerEnabled)
@@ -142,6 +156,12 @@ func TestLoadAppSettingsNormalizesAnOldSchemaFile(t *testing.T) {
 	}
 	if got.Playback.NoLyricsBehaviour != "stay" {
 		t.Fatalf("noLyricsBehaviour = %q, want stay for an old-schema file", got.Playback.NoLyricsBehaviour)
+	}
+	if !got.Playback.QueueCoverBars {
+		t.Fatal("queueCoverBars = false, want on for an old-schema file")
+	}
+	if got.Playback.QueueCoverBarsAccuracy != "partial" {
+		t.Fatalf("queueCoverBarsAccuracy = %q, want partial for an old-schema file", got.Playback.QueueCoverBarsAccuracy)
 	}
 	if !got.General.VisualizerEnabled {
 		t.Fatal("visualizer = false, want on for a file that predates the field")
@@ -326,6 +346,38 @@ func TestLoadAppSettingsNormalizesAnUnknownNoLyricsBehaviour(t *testing.T) {
 	}
 }
 
+func TestLoadAppSettingsNormalizesQueueCoverBars(t *testing.T) {
+	isolateConfig(t)
+
+	p, err := settingsPath()
+	if err != nil {
+		t.Fatalf("settingsPath: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name     string
+		body     string
+		wantBars bool
+		wantAcc  string
+	}{
+		{"missing fields", `{"version":1,"playback":{}}`, true, "partial"},
+		{"explicit off and accurate", `{"version":1,"playback":{"queueCoverBars":false,"queueCoverBarsAccuracy":"accurate"}}`, false, "accurate"},
+		{"unknown accuracy", `{"version":1,"playback":{"queueCoverBars":true,"queueCoverBarsAccuracy":"precise"}}`, true, "partial"},
+	}
+	for _, c := range cases {
+		if err := os.WriteFile(p, []byte(c.body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got := loadAppSettings(quietLog, "loaded").Playback
+		if got.QueueCoverBars != c.wantBars || got.QueueCoverBarsAccuracy != c.wantAcc {
+			t.Fatalf("%s: got (%v, %q), want (%v, %q)", c.name, got.QueueCoverBars, got.QueueCoverBarsAccuracy, c.wantBars, c.wantAcc)
+		}
+	}
+}
+
 // TestLoadAppSettingsToleratesCorruptFile keeps a hand-broken file from stopping
 // the app: the defaults are used instead of an error.
 func TestLoadAppSettingsToleratesCorruptFile(t *testing.T) {
@@ -467,7 +519,7 @@ func TestSetAppSettingsReachesTheEngine(t *testing.T) {
 // samePlayback compares the settings document field by field, since the
 // lyric-provider map is not comparable with ==.
 func samePlayback(a, b PlaybackSettings) bool {
-	if a.Crossfade != b.Crossfade || a.Repeat != b.Repeat || a.PlayPauseStyle != b.PlayPauseStyle || a.NoLyricsBehaviour != b.NoLyricsBehaviour {
+	if a.Crossfade != b.Crossfade || a.Repeat != b.Repeat || a.PlayPauseStyle != b.PlayPauseStyle || a.NoLyricsBehaviour != b.NoLyricsBehaviour || a.QueueCoverBars != b.QueueCoverBars || a.QueueCoverBarsAccuracy != b.QueueCoverBarsAccuracy {
 		return false
 	}
 	if a.Lyrics.SaveLocation != b.Lyrics.SaveLocation || a.Lyrics.Folder != b.Lyrics.Folder {

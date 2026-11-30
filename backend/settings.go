@@ -54,7 +54,10 @@ type AppSettings struct {
 // action: "default" is the inverted disc, "simple" is the bare album-player
 // glyph. NoLyricsBehaviour chooses where the fullscreen player sits when a
 // track has no lyrics: "stay" keeps the two-column layout, "center" centers the
-// player. Lyrics is the lyric-provider group: the toggles (word-synced beats
+// player. QueueCoverBars toggles the bars over the active queue track cover, and
+// QueueCoverBarsAccuracy picks "partial" (audio-reactive only when the visualizer
+// is on) or "accurate" (always open the engine spectrum tap when the queue is
+// visible). Lyrics is the lyric-provider group: the toggles (word-synced beats
 // line-synced across the board, so there is no order to move), where a fetched
 // sheet is written, and the folder the YouTube Music sidecar files live in.
 type PlaybackSettings struct {
@@ -62,6 +65,8 @@ type PlaybackSettings struct {
 	Repeat                   string            `json:"repeat"`
 	PlayPauseStyle           string            `json:"playPauseStyle"`
 	NoLyricsBehaviour        string            `json:"noLyricsBehaviour"`
+	QueueCoverBars           bool              `json:"queueCoverBars"`
+	QueueCoverBarsAccuracy   string            `json:"queueCoverBarsAccuracy"`
 	DisableEffectsLevelMeter bool              `json:"disableEffectsLevelMeter"`
 	Lyrics                   LyricsSettings    `json:"lyrics"`
 }
@@ -162,9 +167,11 @@ func defaultAppSettings() AppSettings {
 				SkipSameAlbum: true,
 			},
 			Repeat:                   "off",
-			PlayPauseStyle:           "default",
-			NoLyricsBehaviour:        "stay",
-			DisableEffectsLevelMeter: false,
+			PlayPauseStyle:           "simple",
+			NoLyricsBehaviour:        "center",
+			QueueCoverBars:           true,
+			QueueCoverBarsAccuracy:   "partial",
+			DisableEffectsLevelMeter: true,
 			Lyrics:                   defaultLyricsSettings(),
 		},
 		Stream: StreamSettings{
@@ -251,22 +258,28 @@ func loadAppSettings(log *slog.Logger, verb string) AppSettings {
 }
 
 type settingsFieldPresence struct {
-	general map[string]bool
-	stream  map[string]bool
+	playback map[string]bool
+	general  map[string]bool
+	stream   map[string]bool
 }
 
-// rawFieldPresence reports which General and Stream fields the raw document
-// actually carried. A plain bool or zero int cannot tell "absent" from
+// rawFieldPresence reports which Playback, General, and Stream fields the raw
+// document actually carried. A plain bool or zero int cannot tell "absent" from
 // "explicitly false/0", and the two mean different things here: an absent
-// visualizerEnabled or trackCacheMaxMb keeps the shipped default, while an
-// explicit false or 0 is the user turning the feature off.
+// queueCoverBars, visualizerEnabled, or trackCacheMaxMb keeps the shipped
+// default, while an explicit false or 0 is the user turning the feature off.
 func rawFieldPresence(raw []byte) *settingsFieldPresence {
 	var probe struct {
-		General map[string]json.RawMessage `json:"general"`
-		Stream  map[string]json.RawMessage `json:"stream"`
+		Playback map[string]json.RawMessage `json:"playback"`
+		General  map[string]json.RawMessage `json:"general"`
+		Stream   map[string]json.RawMessage `json:"stream"`
 	}
 	if err := json.Unmarshal(raw, &probe); err != nil {
 		return nil
+	}
+	playback := make(map[string]bool, len(probe.Playback))
+	for k := range probe.Playback {
+		playback[k] = true
 	}
 	general := make(map[string]bool, len(probe.General))
 	for k := range probe.General {
@@ -277,7 +290,7 @@ func rawFieldPresence(raw []byte) *settingsFieldPresence {
 		stream[k] = true
 	}
 
-	return &settingsFieldPresence{general: general, stream: stream}
+	return &settingsFieldPresence{playback: playback, general: general, stream: stream}
 }
 
 // normalizeAppSettings fills any field a file did not carry and clamps the
@@ -324,6 +337,15 @@ func normalizeAppSettings(s AppSettings, present *settingsFieldPresence) AppSett
 	case "stay", "center":
 	default:
 		s.Playback.NoLyricsBehaviour = def.Playback.NoLyricsBehaviour
+	}
+
+	if present != nil && !present.playback["queueCoverBars"] {
+		s.Playback.QueueCoverBars = def.Playback.QueueCoverBars
+	}
+	switch s.Playback.QueueCoverBarsAccuracy {
+	case "partial", "accurate":
+	default:
+		s.Playback.QueueCoverBarsAccuracy = def.Playback.QueueCoverBarsAccuracy
 	}
 
 	s.Playback.Lyrics = normalizeLyricsSettings(s.Playback.Lyrics, def.Playback.Lyrics)
@@ -655,6 +677,7 @@ func (s *PlayerService) persistRepeatMode(mode string) {
 // should not replay.
 func (s *PlayerService) applyAppSettingsLocked() {
 	if s.player == nil {
+		s.syncQueueBarsTap()
 		return
 	}
 

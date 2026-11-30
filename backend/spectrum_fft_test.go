@@ -340,3 +340,164 @@ func TestUIAndVisualizerDebugLogs(t *testing.T) {
 		}
 	}
 }
+
+func TestSpectrumQueueBarsAccurateOpensTapWithoutVisualizer(t *testing.T) {
+	isolateConfig(t)
+
+	svc := spectrumService(t)
+	tap := &countingTap{}
+	svc.tap = tap
+	if err := svc.rebuildRunner(); err != nil {
+		t.Fatalf("rebuildRunner: %v", err)
+	}
+
+	next := defaultAppSettings()
+	next.General.VisualizerEnabled = false
+	next.Playback.QueueCoverBars = true
+	next.Playback.QueueCoverBarsAccuracy = "partial"
+	if _, err := svc.SetAppSettings(next); err != nil {
+		t.Fatalf("SetAppSettings partial: %v", err)
+	}
+	svc.SetAlbumPlayerOpen(true)
+	svc.SetAlbumPlayerQueueOpen(true)
+	svc.publishSpectrum()
+	if tap.reads != 0 {
+		t.Fatalf("partial with visualizer off read the tap %d times, want 0", tap.reads)
+	}
+
+	next.Playback.QueueCoverBarsAccuracy = "accurate"
+	if _, err := svc.SetAppSettings(next); err != nil {
+		t.Fatalf("SetAppSettings accurate: %v", err)
+	}
+	svc.SetAlbumPlayerQueueOpen(false)
+	svc.publishSpectrum()
+	if tap.reads != 0 {
+		t.Fatalf("accurate with queue closed read the tap %d times, want 0", tap.reads)
+	}
+
+	svc.SetAlbumPlayerQueueOpen(true)
+	svc.publishSpectrum()
+	if tap.reads == 0 {
+		t.Fatal("accurate with queue open never read the tap")
+	}
+	if svc.SpectrumConfig().Enabled {
+		t.Fatal("SpectrumConfig().Enabled = true, want false while visualizer is off")
+	}
+
+	prevReads := tap.reads
+	next.Playback.QueueCoverBars = false
+	if _, err := svc.SetAppSettings(next); err != nil {
+		t.Fatalf("SetAppSettings bars off: %v", err)
+	}
+	svc.publishSpectrum()
+	if tap.reads != prevReads {
+		t.Fatalf("bars off read the tap %d more times, want 0", tap.reads-prevReads)
+	}
+
+	next.Playback.QueueCoverBars = true
+	if _, err := svc.SetAppSettings(next); err != nil {
+		t.Fatalf("SetAppSettings bars on: %v", err)
+	}
+	svc.setMainWindowMinimised(true)
+	svc.publishSpectrum()
+	if tap.reads != prevReads {
+		t.Fatalf("minimised window read the tap %d more times, want 0", tap.reads-prevReads)
+	}
+
+	svc.setMainWindowMinimised(false)
+	svc.SetAlbumPlayerOpen(false)
+	svc.publishSpectrum()
+	if tap.reads != prevReads {
+		t.Fatalf("closed album player read the tap %d more times, want 0", tap.reads-prevReads)
+	}
+}
+
+// TestAlbumPlayerQueueAndBarsDebugLogs verifies debug log emissions for album
+// player queue open/close transitions and queue cover bars status updates.
+func TestAlbumPlayerQueueAndBarsDebugLogs(t *testing.T) {
+	isolateConfig(t)
+
+	var buf bytes.Buffer
+	svc := spectrumService(t)
+	svc.log = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	next := defaultAppSettings()
+	next.General.VisualizerEnabled = false
+	next.Playback.QueueCoverBars = true
+	next.Playback.QueueCoverBarsAccuracy = "partial"
+	if _, err := svc.SetAppSettings(next); err != nil {
+		t.Fatalf("SetAppSettings initial: %v", err)
+	}
+	buf.Reset()
+
+	svc.SetAlbumPlayerQueueOpen(true)
+	svc.SetAlbumPlayerQueueOpen(true)
+	got := buf.String()
+	wantOpened := `level=DEBUG msg="album player queue: opened" bars=true accuracy=partial mode=random visualizer=false tap=false`
+	if count := strings.Count(got, wantOpened); count != 1 {
+		t.Fatalf("log count for %s = %d, want 1\nfull log:\n%s", wantOpened, count, got)
+	}
+	buf.Reset()
+
+	next.Playback.QueueCoverBarsAccuracy = "accurate"
+	if _, err := svc.SetAppSettings(next); err != nil {
+		t.Fatalf("SetAppSettings accurate: %v", err)
+	}
+	got = buf.String()
+	wantAccurate := `level=DEBUG msg="album player queue: bars" enabled=true accuracy=accurate mode=spectrum queueOpen=true visualizer=false tap=true`
+	if count := strings.Count(got, wantAccurate); count != 1 {
+		t.Fatalf("log count for %s = %d, want 1\nfull log:\n%s", wantAccurate, count, got)
+	}
+	buf.Reset()
+
+	next.Playback.QueueCoverBars = false
+	if _, err := svc.SetAppSettings(next); err != nil {
+		t.Fatalf("SetAppSettings bars off: %v", err)
+	}
+	got = buf.String()
+	wantBarsOff := `level=DEBUG msg="album player queue: bars" enabled=false accuracy=accurate mode=off queueOpen=true visualizer=false tap=false`
+	if count := strings.Count(got, wantBarsOff); count != 1 {
+		t.Fatalf("log count for %s = %d, want 1\nfull log:\n%s", wantBarsOff, count, got)
+	}
+	buf.Reset()
+
+	next.Playback.QueueCoverBars = true
+	if _, err := svc.SetAppSettings(next); err != nil {
+		t.Fatalf("SetAppSettings bars on: %v", err)
+	}
+	buf.Reset()
+
+	next.Playback.Crossfade.DurationMs = 2500
+	if _, err := svc.SetAppSettings(next); err != nil {
+		t.Fatalf("SetAppSettings unrelated: %v", err)
+	}
+	if strings.Contains(buf.String(), `msg="album player queue: bars"`) {
+		t.Fatalf("unrelated setting unexpectedly logged queue bars:\n%s", buf.String())
+	}
+	buf.Reset()
+
+	svc.SetAlbumPlayerQueueOpen(false)
+	svc.SetAlbumPlayerQueueOpen(false)
+	got = buf.String()
+	wantClosed := `level=DEBUG msg="album player queue: closed" bars=true accuracy=accurate mode=spectrum visualizer=false tap=false`
+	if count := strings.Count(got, wantClosed); count != 1 {
+		t.Fatalf("log count for %s = %d, want 1\nfull log:\n%s", wantClosed, count, got)
+	}
+	buf.Reset()
+
+	next.Playback.QueueCoverBarsAccuracy = "partial"
+	if _, err := svc.SetAppSettings(next); err != nil {
+		t.Fatalf("SetAppSettings partial: %v", err)
+	}
+	svc.SetAlbumPlayerQueueOpen(true)
+	buf.Reset()
+
+	if err := svc.ConfigureSpectrum(SpectrumConfig{Bars: 150, MinHz: 20, MaxHz: 20000, Enabled: true}); err != nil {
+		t.Fatalf("ConfigureSpectrum enable: %v", err)
+	}
+	got = buf.String()
+	wantVisOn := `level=DEBUG msg="album player queue: bars" enabled=true accuracy=partial mode=spectrum queueOpen=true visualizer=true tap=true`
+	if count := strings.Count(got, wantVisOn); count != 1 {
+		t.Fatalf("log count for %s = %d, want 1\nfull log:\n%s", wantVisOn, count, got)
+	}
+}

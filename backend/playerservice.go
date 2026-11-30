@@ -133,6 +133,15 @@ type PlayerService struct {
 	// while the sheet is closed instead of computing frames for an unmounted
 	// display. The frontend reports the state through SetAlbumPlayerOpen.
 	albumPlayerOpen bool
+	// albumPlayerQueueOpen and queueCoverBarsAccurate allow the spectrum tap
+	// to run for accurate queue cover bars while the main visualizer is off.
+	albumPlayerQueueOpen    bool
+	queueCoverBarsAccurate  bool
+	queueBarsInit           bool
+	queueBarsShown          bool
+	queueBarsAccuracy       string
+	queueBarsModeLast       string
+	queueBarsVisualizerLast bool
 
 	// effectWindowPresent reports whether anything draws the fast effect
 	// meters. The production lookup asks the window manager; a test pins its
@@ -618,10 +627,11 @@ func (s *PlayerService) publishSpectrum() {
 	s.spectrumMu.Lock()
 	runner := s.runner
 	enabled := s.spectrumEnabled
+	queueTap := s.albumPlayerQueueOpen && s.queueCoverBarsAccurate
 	hidden := s.windowHidden
 	open := s.albumPlayerOpen
 	s.spectrumMu.Unlock()
-	if runner == nil || !enabled || hidden || !open {
+	if runner == nil || (!enabled && !queueTap) || hidden || !open {
 		return
 	}
 
@@ -674,6 +684,92 @@ func (s *PlayerService) SetAlbumPlayerOpen(open bool) {
 		s.logger().Debug("album player: opened")
 	} else {
 		s.logger().Debug("album player: closed")
+	}
+}
+
+func queueBarsMode(show bool, accuracy string, visualizer bool) string {
+	if !show {
+		return "off"
+	}
+	if visualizer || accuracy == "accurate" {
+		return "spectrum"
+	}
+
+	return "random"
+}
+
+func (s *PlayerService) queueBarsSettings() (show bool, accuracy string) {
+	s.appSettingsMu.Lock()
+	show = s.appSettings.Playback.QueueCoverBars
+	accuracy = s.appSettings.Playback.QueueCoverBarsAccuracy
+	s.appSettingsMu.Unlock()
+	if accuracy == "" {
+		accuracy = "partial"
+	}
+
+	return show, accuracy
+}
+
+// SetAlbumPlayerQueueOpen reports whether the album player queue pane is visible,
+// allowing accurate queue cover bars to read the tap even when the main visualizer is off.
+func (s *PlayerService) SetAlbumPlayerQueueOpen(open bool) {
+	show, accuracy := s.queueBarsSettings()
+
+	s.spectrumMu.Lock()
+	wasOpen := s.albumPlayerQueueOpen
+	s.albumPlayerQueueOpen = open
+	if open && !wasOpen {
+		s.spectrumLast = s.spectrumLast[:0]
+		s.spectrumLastSilent = false
+	}
+	visualizer := s.spectrumEnabled
+	albumOpen := s.albumPlayerOpen
+	windowHidden := s.windowHidden
+	accurateTap := s.queueCoverBarsAccurate
+	s.spectrumMu.Unlock()
+
+	if open == wasOpen {
+		return
+	}
+	mode := queueBarsMode(show, accuracy, visualizer)
+	tapActive := albumOpen && !windowHidden && (visualizer || (open && accurateTap))
+	if open {
+		s.logger().Debug("album player queue: opened", "bars", show, "accuracy", accuracy, "mode", mode, "visualizer", visualizer, "tap", tapActive)
+	} else {
+		s.logger().Debug("album player queue: closed", "bars", show, "accuracy", accuracy, "mode", mode, "visualizer", visualizer, "tap", tapActive)
+	}
+}
+
+func (s *PlayerService) syncQueueBarsTap() {
+	show, accuracy := s.queueBarsSettings()
+	wantedTap := show && accuracy == "accurate"
+
+	s.spectrumMu.Lock()
+	visualizer := s.spectrumEnabled
+	queueOpen := s.albumPlayerQueueOpen
+	albumOpen := s.albumPlayerOpen
+	windowHidden := s.windowHidden
+	mode := queueBarsMode(show, accuracy, visualizer)
+
+	wasAccurate := s.queueCoverBarsAccurate
+	s.queueCoverBarsAccurate = wantedTap
+	if wantedTap && !wasAccurate {
+		s.spectrumLast = s.spectrumLast[:0]
+		s.spectrumLastSilent = false
+	}
+
+	settingsChanged := !s.queueBarsInit || s.queueBarsShown != show || s.queueBarsAccuracy != accuracy
+	liveChanged := s.queueBarsInit && queueOpen && (s.queueBarsModeLast != mode || s.queueBarsVisualizerLast != visualizer)
+	s.queueBarsInit = true
+	s.queueBarsShown = show
+	s.queueBarsAccuracy = accuracy
+	s.queueBarsModeLast = mode
+	s.queueBarsVisualizerLast = visualizer
+	s.spectrumMu.Unlock()
+
+	if settingsChanged || liveChanged {
+		tapActive := albumOpen && !windowHidden && (visualizer || (queueOpen && wantedTap))
+		s.logger().Debug("album player queue: bars", "enabled", show, "accuracy", accuracy, "mode", mode, "queueOpen", queueOpen, "visualizer", visualizer, "tap", tapActive)
 	}
 }
 
@@ -1337,6 +1433,7 @@ func (s *PlayerService) ConfigureSpectrum(cfg SpectrumConfig) error {
 	} else if haveRunner && (shapeChanged || rateChanged) {
 		s.logger().Debug("visualizer: configured", "bars", next.Bars, "fft", next.FFT, "rate", next.Rate, "scale", next.Scale, "delayMs", next.DelayMs, "enabled", cfg.Enabled)
 	}
+	s.syncQueueBarsTap()
 	s.emit(eventSnapshot, s.Snapshot())
 
 	return nil
@@ -1555,6 +1652,21 @@ func (s *PlayerService) SetDefaultLibraryId(id string) error {
 	changed := s.state.DefaultLibrary != id
 	if changed {
 		s.state.DefaultLibrary = id
+	}
+	s.stateMu.Unlock()
+	if changed {
+		s.scheduleStateSave()
+	}
+
+	return nil
+}
+
+// SetTranslateLyrics persists whether translated lyrics are toggled on in the album player.
+func (s *PlayerService) SetTranslateLyrics(on bool) error {
+	s.stateMu.Lock()
+	changed := s.state.TranslateLyrics != on
+	if changed {
+		s.state.TranslateLyrics = on
 	}
 	s.stateMu.Unlock()
 	if changed {

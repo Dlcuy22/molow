@@ -32,6 +32,7 @@ type SessionState struct {
 	SidebarWidth    int     `json:"sidebarWidth"`
 	Pins            []Pin   `json:"pins"`
 	DefaultLibrary  string  `json:"defaultLibraryId"`
+	TranslateLyrics bool    `json:"translateLyrics"`
 }
 
 // statePath resolves where the state document lives: beside the settings

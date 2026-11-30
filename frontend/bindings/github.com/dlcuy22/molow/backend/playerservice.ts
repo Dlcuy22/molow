@@ -683,6 +683,14 @@ export function SetAlbumPlayerOpen(open: boolean): $CancellablePromise<void> {
 }
 
 /**
+ * SetAlbumPlayerQueueOpen reports whether the album player queue pane is visible,
+ * allowing accurate queue cover bars to read the tap even when the main visualizer is off.
+ */
+export function SetAlbumPlayerQueueOpen(open: boolean): $CancellablePromise<void> {
+    return $Call.ByID(1084692342, open);
+}
+
+/**
  * SetAppSettings replaces the persisted settings, applies the playback half to
  * the engine, and writes the document to disk. It returns the normalized
  * document that was stored, so the caller can mirror exactly what was
@@ -804,6 +812,13 @@ export function SetShuffle(on: boolean): $CancellablePromise<void> {
  */
 export function SetSidebarWidth(px: number): $CancellablePromise<void> {
     return $Call.ByID(1421535867, px);
+}
+
+/**
+ * SetTranslateLyrics persists whether translated lyrics are toggled on in the album player.
+ */
+export function SetTranslateLyrics(on: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3884675403, on);
 }
 
 /**

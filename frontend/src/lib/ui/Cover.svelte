@@ -4,6 +4,7 @@
 
   let {
     id = "",
+    path = "",
     src: srcOverride = "",
     alt = "",
     size = 40,
@@ -12,6 +13,7 @@
     class: cls = "",
   }: {
     id?: string;
+    path?: string;
     src?: string;
     alt?: string;
     size?: number;
@@ -21,7 +23,7 @@
   } = $props();
 
   const src = $derived(
-    srcOverride ? resizeRemoteArtUrl(srcOverride, size) : artUrl(id, size),
+    srcOverride ? resizeRemoteArtUrl(srcOverride, size) : artUrl(id, size, undefined, path),
   );
   const style = $derived(
     fill

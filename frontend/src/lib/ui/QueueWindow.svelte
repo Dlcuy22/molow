@@ -148,7 +148,7 @@
             onpointercancel={end}
           >
             <span class="relative shrink-0">
-              <Cover id={row.coverId} size={40} radius={8} />
+              <Cover id={row.coverId} path={row.path} size={40} radius={8} />
               {#if row.active}
                 <span class="absolute inset-0 grid place-items-center rounded-lg bg-bg-dark/55">
                   <Play size="16" weight="fill" class="text-fg" />
@@ -204,7 +204,7 @@
         style="left:{listLeft}px;top:{pointerY - grabOffset}px"
         aria-hidden="true"
       >
-        <Cover id={rows[dragIndex].coverId} size={40} radius={8} />
+        <Cover id={rows[dragIndex].coverId} path={rows[dragIndex].path} size={40} radius={8} />
         <span class="flex min-w-0 flex-col gap-[3px]">
           <span class="truncate font-display text-[12px] font-bold leading-none">
             {rows[dragIndex].title}

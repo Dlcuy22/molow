@@ -203,7 +203,7 @@
                 onclick={() => onplay(row.index)}
               >
                 <span class="relative shrink-0">
-                  <Cover id={row.coverId} size={40} radius={6} />
+                  <Cover id={row.coverId} path={row.path} size={40} radius={6} />
                   {#if row.active && showCoverBars}
                     <span
                       class="absolute inset-0 grid place-items-center rounded-[6px] text-white"

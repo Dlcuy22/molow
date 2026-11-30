@@ -353,3 +353,46 @@ func TestArtworkMiddlewareSizedVariants(t *testing.T) {
 		t.Fatalf("search ?s=64 bounds = %dx%d, want <= 64", b.Dx(), b.Dy())
 	}
 }
+
+func TestYTMQueueCoverMaterializesBeforePlayback(t *testing.T) {
+	art, err := artwork.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := testPNGSizedBytes(t, 200, 200, 0x30, 0x90, 0xe0)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(raw)
+	}))
+	t.Cleanup(srv.Close)
+
+	svc := newPlayerService()
+	svc.art = art
+	svc.ytmProv.art = art
+	svc.ytmProv.http = srv.Client()
+
+	thumbURL := srv.URL + "/queued.png"
+	svc.ytm.put(ytmTrack{ID: "vidQueued", Title: "Queued Hit", ThumbnailURL: thumbURL})
+	row := ytmQueueRow(0, "ytm:vidQueued", -1, svc.ytm)
+	if row.CoverID == "" {
+		t.Fatal("expected non-empty ytmURLID coverId for queued YTM row")
+	}
+
+	handler := svc.artworkMiddleware()(http.NotFoundHandler())
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/art/"+row.CoverID+"?s=64&path="+row.Path, nil)
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET queued YTM cover status = %d, want 200", rec.Code)
+	}
+	img, err := artwork.Decode(rec.Body.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := img.Bounds(); b.Dx() > 64 || b.Dy() > 64 {
+		t.Fatalf("queued YTM cover bounds = %dx%d, want <= 64", b.Dx(), b.Dy())
+	}
+	if !art.Has(artwork.ID(raw)) {
+		t.Fatal("queued YTM cover was not stored in artwork.Store")
+	}
+}

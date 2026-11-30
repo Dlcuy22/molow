@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -49,6 +50,18 @@ func (s *PlayerService) TranslateLyrics(path string) (*lyrics.Document, error) {
 	doc, err := s.Lyrics(path)
 	if err != nil || doc == nil {
 		return doc, err
+	}
+	ctx := s.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	return s.translateDocument(ctx, doc)
+}
+
+func (s *PlayerService) translateDocument(ctx context.Context, doc *lyrics.Document) (*lyrics.Document, error) {
+	if doc == nil {
+		return nil, nil
 	}
 
 	targetLang, provider := s.translationPrefs()
@@ -100,7 +113,7 @@ func (s *PlayerService) TranslateLyrics(path string) (*lyrics.Document, error) {
 		}
 	}
 
-	translated, err := lyrics.TranslateLines(s.ctx, lyricsHTTP, needTexts, doc.Language, targetLang, provider)
+	translated, err := lyrics.TranslateLines(ctx, lyricsHTTP, needTexts, doc.Language, targetLang, provider)
 	if err != nil {
 		return nil, err
 	}

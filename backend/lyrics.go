@@ -34,6 +34,15 @@ const lyricsJoinWait = lyrics.ChainBudget + 2*time.Second
 // left worth waiting for.
 var lyricsHTTP = &http.Client{Timeout: lyrics.ChainBudget + 2*time.Second}
 
+// queuePreprocessLookahead caps how many upcoming queue tracks are
+// pre-fetched and translated ahead of playback.
+const queuePreprocessLookahead = 3
+
+type queuePreprocessTarget struct {
+	row     QueueRow
+	prefKey string
+}
+
 // lyricsState is the in-flight and completed prefetch bookkeeping. mu guards
 // everything: the fields are written by the snapshot pump and the prefetch
 // goroutine, and read by the lyric-pane handler.
@@ -52,6 +61,13 @@ type lyricsState struct {
 	donePath string
 	done     *lyrics.Document
 	missing  map[string]struct{}
+
+	// Queue pre-processing runs sequentially in a single worker over the next
+	// few tracks after QueueIdx so lyrics and translations are cached before
+	// playback reaches them.
+	preRunning bool
+	preQueue   []queuePreprocessTarget
+	preDone    map[string]string
 }
 
 // syncLyrics starts the prefetch for a track that just changed, unless one is
@@ -59,6 +75,8 @@ type lyricsState struct {
 // it this session. The snapshot pump calls it, so it must never block; the
 // disk check only looks in the two directories the loader reads.
 func (s *PlayerService) syncLyrics(snap Snapshot) {
+	s.syncQueuePreprocess(snap)
+
 	log := s.logger()
 	if snap.Path == "" || snap.Duration <= 0 {
 		return
@@ -124,54 +142,16 @@ func (s *PlayerService) syncLyrics(snap Snapshot) {
 // channel together, so a caller cannot set up only half of them. The run does
 // no engine work.
 func startLyricsFetch(s *PlayerService, path, ref string, meta lyrics.TrackMeta) (context.CancelFunc, chan struct{}) {
-	ctx, cancel := context.WithCancel(s.ctx)
+	parent := s.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parent)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		log := s.logger()
-
-		enabled := s.lyricProvidersEnabled()
-		raw, source, err := lyrics.Fetch(ctx, lyricsHTTP, meta, enabled, log)
-
-		doc := (*lyrics.Document)(nil)
-		if err == nil {
-			// The sheet is written in the same shape as every other sidecar,
-			// so a restart and the user's editor both read one format. If the
-			// save fails, only the session cache is lost.
-			target := s.lyricsTarget(path, ref, meta)
-			tagged := lyrics.TagProvider(raw, source)
-			log.Debug("lyrics: saving the winner", "path", path, "provider", source, "target", target, "bytes", len(tagged))
-			if target != "" && lyrics.Write(target, tagged) == nil {
-				lines, synced, perr := lyrics.Parse(tagged)
-				if perr != nil {
-					log.Warn("lyrics: written sheet does not parse", "target", target, "error", perr)
-				} else {
-					_, lang, unison := lyrics.ParseMeta(tagged)
-					doc = &lyrics.Document{
-						Lines:    lines,
-						Synced:   synced,
-						Source:   target,
-						Provider: source,
-						Language: lang,
-						Unison:   unison,
-					}
-					log.Debug("lyrics: sidecar live", "target", target, "source", source, "lines", len(lines), "synced", synced)
-				}
-			} else {
-				log.Warn("lyrics: sidecar write failed", "target", target, "provider", source)
-			}
-		} else {
-			log.Debug("lyrics: chain missed", "path", path, "error", err)
-		}
-		if doc == nil {
-			// For a remote reference, the source's own lyric tier closes the chain.
-			// It is not written as a sidecar, so the next session runs the chain
-			// again.
-			if tier, ok := s.remoteSheetTier(ctx, path); ok {
-				doc = tier
-				log.Debug("lyrics: catalogue tier", "path", path, "lines", len(tier.Lines), "synced", tier.Synced)
-			}
-		}
+		doc := s.fetchAndSaveLyrics(ctx, path, ref, meta)
 
 		s.lyrics.mu.Lock()
 		if s.lyrics.jobPath == path {
@@ -199,6 +179,212 @@ func startLyricsFetch(s *PlayerService, path, ref string, meta lyrics.TrackMeta)
 	}()
 
 	return cancel, done
+}
+
+func (s *PlayerService) fetchAndSaveLyrics(ctx context.Context, path, ref string, meta lyrics.TrackMeta) *lyrics.Document {
+	log := s.logger()
+	enabled := s.lyricProvidersEnabled()
+	raw, source, err := lyrics.Fetch(ctx, lyricsHTTP, meta, enabled, log)
+
+	var doc *lyrics.Document
+	if err == nil {
+		// The sheet is written in the same shape as every other sidecar,
+		// so a restart and the user's editor both read one format. If the
+		// save fails, only the session cache is lost.
+		target := s.lyricsTarget(path, ref, meta)
+		tagged := lyrics.TagProvider(raw, source)
+		log.Debug("lyrics: saving the winner", "path", path, "provider", source, "target", target, "bytes", len(tagged))
+		if target != "" && lyrics.Write(target, tagged) == nil {
+			lines, synced, perr := lyrics.Parse(tagged)
+			if perr != nil {
+				log.Warn("lyrics: written sheet does not parse", "target", target, "error", perr)
+			} else {
+				_, lang, unison := lyrics.ParseMeta(tagged)
+				doc = &lyrics.Document{
+					Lines:    lines,
+					Synced:   synced,
+					Source:   target,
+					Provider: source,
+					Language: lang,
+					Unison:   unison,
+				}
+				log.Debug("lyrics: sidecar live", "target", target, "source", source, "lines", len(lines), "synced", synced)
+			}
+		} else {
+			log.Warn("lyrics: sidecar write failed", "target", target, "provider", source)
+		}
+	} else {
+		log.Debug("lyrics: chain missed", "path", path, "error", err)
+	}
+	if doc == nil {
+		// For a remote reference, the source's own lyric tier closes the chain.
+		// It is not written as a sidecar, so the next session runs the chain
+		// again.
+		if tier, ok := s.remoteSheetTier(ctx, path); ok {
+			doc = tier
+			log.Debug("lyrics: catalogue tier", "path", path, "lines", len(tier.Lines), "synced", tier.Synced)
+		}
+	}
+
+	return doc
+}
+
+func (s *PlayerService) syncQueuePreprocess(snap Snapshot) {
+	if len(snap.Queue) == 0 {
+		return
+	}
+	start := snap.QueueIdx + 1
+	if start < 0 {
+		start = 0
+	}
+	if start >= len(snap.Queue) {
+		return
+	}
+
+	targetLang, provider := s.translationPrefs()
+	prefKey := targetLang + "\x00" + provider
+
+	s.lyrics.mu.Lock()
+	defer s.lyrics.mu.Unlock()
+
+	var targets []queuePreprocessTarget
+	for i := start; i < len(snap.Queue) && len(targets) < queuePreprocessLookahead; i++ {
+		row := snap.Queue[i]
+		if row.Path == "" || row.Path == snap.Path {
+			continue
+		}
+		_, _, _, isRemote := library.ParseRemoteRef(row.Path)
+		if row.Title == "" && !isRemote {
+			continue
+		}
+		if s.lyrics.preDone[row.Path] == prefKey {
+			continue
+		}
+		if _, missed := s.lyrics.missing[row.Path]; missed {
+			continue
+		}
+		targets = append(targets, queuePreprocessTarget{row: row, prefKey: prefKey})
+	}
+	if len(targets) == 0 {
+		return
+	}
+
+	s.lyrics.preQueue = targets
+	if !s.lyrics.preRunning {
+		s.lyrics.preRunning = true
+		go s.runQueuePreprocess()
+	}
+}
+
+func (s *PlayerService) runQueuePreprocess() {
+	ctx := s.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	log := s.logger()
+
+	for {
+		if ctx.Err() != nil {
+			s.lyrics.mu.Lock()
+			s.lyrics.preRunning = false
+			s.lyrics.preQueue = nil
+			s.lyrics.mu.Unlock()
+			return
+		}
+
+		s.lyrics.mu.Lock()
+		if len(s.lyrics.preQueue) == 0 {
+			s.lyrics.preRunning = false
+			s.lyrics.mu.Unlock()
+			return
+		}
+		target := s.lyrics.preQueue[0]
+		s.lyrics.preQueue = s.lyrics.preQueue[1:]
+		path := target.row.Path
+		alreadyDone := s.lyrics.preDone[path] == target.prefKey
+		_, missed := s.lyrics.missing[path]
+		activeJob := s.lyrics.jobPath == path
+		s.lyrics.mu.Unlock()
+
+		if alreadyDone || missed || activeJob {
+			continue
+		}
+
+		doc, _ := s.readLyrics(path)
+		fetched := false
+		if doc == nil {
+			ref, meta := s.trackLyricsMeta(target.row)
+			doc = s.fetchAndSaveLyrics(ctx, path, ref, meta)
+			if doc == nil {
+				if ctx.Err() == nil {
+					s.lyrics.mu.Lock()
+					s.lyrics.missingMark(path)
+					s.lyrics.mu.Unlock()
+				}
+				continue
+			}
+			fetched = true
+		}
+
+		if _, err := s.translateDocument(ctx, doc); err != nil && ctx.Err() == nil {
+			log.Debug("lyrics: queue pre-translation skipped", "path", path, "error", err)
+		}
+
+		if ctx.Err() == nil {
+			s.lyrics.mu.Lock()
+			if s.lyrics.preDone == nil {
+				s.lyrics.preDone = map[string]string{}
+			}
+			s.lyrics.preDone[path] = target.prefKey
+			s.lyrics.mu.Unlock()
+			if fetched {
+				s.emit(eventLyrics, path)
+			}
+			log.Debug("lyrics: queue track preprocessed", "path", path, "provider", doc.Provider)
+		}
+	}
+}
+
+func (s *PlayerService) trackLyricsMeta(row QueueRow) (ref string, meta lyrics.TrackMeta) {
+	meta = lyrics.TrackMeta{
+		Title:  row.Title,
+		Artist: row.Artist,
+		Album:  row.Album,
+	}
+	_, _, nativeRef, isRemote := library.ParseRemoteRef(row.Path)
+	if isYTMRef(row.Path) {
+		ref = ytmID(row.Path)
+		meta.VideoID = ref
+		if s.ytm != nil {
+			if t, ok := s.ytm.lookup(row.Path); ok && t.DurationMs > 0 {
+				meta.DurationSec = int(t.DurationMs / 1000)
+			}
+		}
+		if meta.DurationSec == 0 {
+			if cat, ok := s.catalogYTMTrack(row.Path); ok && cat.DurationMs > 0 {
+				meta.DurationSec = int(cat.DurationMs / 1000)
+			}
+		}
+		return ref, meta
+	}
+	if isRemote {
+		ref = nativeRef
+		if tr, ok := s.catalogNavidromeTrack(row.Path); ok && tr.DurationMs > 0 {
+			meta.DurationSec = int(tr.DurationMs / 1000)
+		}
+		return ref, meta
+	}
+
+	s.libMu.Lock()
+	store := s.libStore
+	s.libMu.Unlock()
+	if store != nil {
+		if tr, ok, err := store.TrackByRef(row.Path); err == nil && ok && tr.DurationMs > 0 {
+			meta.DurationSec = int(tr.DurationMs / 1000)
+		}
+	}
+
+	return "", meta
 }
 
 func (s *PlayerService) remoteSheetTier(ctx context.Context, path string) (*lyrics.Document, bool) {
@@ -390,6 +576,13 @@ func (s *PlayerService) ClearLyricsCache() (LyricsCacheClear, error) {
 			failures = append(failures, err)
 		}
 	}
+
+	s.lyrics.mu.Lock()
+	s.lyrics.preDone = nil
+	s.lyrics.missing = nil
+	s.lyrics.donePath = ""
+	s.lyrics.done = nil
+	s.lyrics.mu.Unlock()
 
 	return removed, errors.Join(failures...)
 }

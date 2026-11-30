@@ -409,6 +409,9 @@
   );
   const lyricsPaneHidden = $derived(!lyricsVisible || centerPlayer);
   const queueAccent = $derived(readableAccent(stops[0]));
+  const openQueueArtist = $derived(
+    onopenArtist ? (path: string, artist: string) => onopenArtist(path, artist, "") : undefined,
+  );
   const playerStageX = $derived.by(() => {
     if (centerPlayer) {
       return queueVisible ? "calc(-50% - var(--queue-pane-w) / 2)" : "-50%";
@@ -886,7 +889,7 @@
     accent={queueAccent}
     fadeBottom={visualizerFull}
     onplay={(i) => commands.playIndex(i)}
-    onopenArtist={onopenArtist ? (path, artist) => onopenArtist(path, artist, "") : undefined}
+    onopenArtist={openQueueArtist}
   />
 
   <AlbumPlayerTools

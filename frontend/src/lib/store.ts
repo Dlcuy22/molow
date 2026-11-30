@@ -16,6 +16,7 @@ import type {
   Options,
   PresetImportResult,
   PreviewConfig,
+  QueueRow,
   Snapshot,
   SpectrumConfig,
   YTMResult,
@@ -291,11 +292,45 @@ function clearOptimisticPlay(): void {
   optimisticPlayState = null;
 }
 
+/** Reports whether two QueueRow slices carry identical visible queue state. */
+export function sameQueueRows(
+  a: QueueRow[] | null | undefined,
+  b: QueueRow[] | null | undefined,
+): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (!a || !b || a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.index !== y.index ||
+      x.path !== y.path ||
+      x.name !== y.name ||
+      x.title !== y.title ||
+      x.artist !== y.artist ||
+      x.album !== y.album ||
+      x.coverId !== y.coverId ||
+      x.active !== y.active
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * applySnapshot applies a server Snapshot to the player store while holding
  * any in-flight optimistic play/pause state until the engine catches up.
  */
 export function applySnapshot(snap: Snapshot): void {
+  const prevQueue = lastServerSnap?.queue;
+  if (prevQueue && sameQueueRows(prevQueue, snap.queue)) {
+    snap = { ...snap, queue: prevQueue };
+  }
   lastServerSnap = snap;
   let effective = snap;
   if (optimisticPlayState !== null) {

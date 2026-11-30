@@ -19,6 +19,8 @@
     contentKey?: unknown;
   } = $props();
 
+  const stableContentKey = $derived(contentKey);
+
   let hovered = $state(false);
   let dragging = $state(false);
   let focused = $state(false);
@@ -42,7 +44,7 @@
   $effect(() => {
     const el = target;
     const track = trackEl;
-    void contentKey;
+    void stableContentKey;
 
     if (!el) {
       metrics = computeScrollbarMetrics(0, 0, 0, 0);

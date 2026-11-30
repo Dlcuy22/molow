@@ -55,3 +55,67 @@ export function bucketSpectrum(
 
   return result;
 }
+
+export const QUEUE_ROW_HEIGHT = 52;
+export const QUEUE_ROW_GAP = 2;
+export const QUEUE_ROW_STEP = QUEUE_ROW_HEIGHT + QUEUE_ROW_GAP;
+
+export interface VirtualRange {
+  start: number;
+  end: number;
+  topPad: number;
+  bottomPad: number;
+  totalHeight: number;
+}
+
+/** Computes the overscanned visible slice and padding spacers for a fixed-height queue list. */
+export function computeVirtualRange(
+  total: number,
+  scrollTop: number,
+  viewportHeight: number,
+  rowStep = QUEUE_ROW_STEP,
+  overscan = 5,
+): VirtualRange {
+  if (total <= 0) {
+    return { start: 0, end: 0, topPad: 0, bottomPad: 0, totalHeight: 0 };
+  }
+  const totalHeight = Math.max(0, total * rowStep - QUEUE_ROW_GAP);
+  if (viewportHeight <= 0) {
+    const end = Math.min(total, 24);
+    return {
+      start: 0,
+      end,
+      topPad: 0,
+      bottomPad: Math.max(0, (total - end) * rowStep),
+      totalHeight,
+    };
+  }
+  const firstVisible = Math.max(0, Math.floor(scrollTop / rowStep));
+  const visibleCount = Math.max(1, Math.ceil(viewportHeight / rowStep));
+  const start = Math.max(0, firstVisible - overscan);
+  const end = Math.min(total, firstVisible + visibleCount + overscan);
+  return {
+    start,
+    end,
+    topPad: start * rowStep,
+    bottomPad: Math.max(0, (total - end) * rowStep),
+    totalHeight,
+  };
+}
+
+/** Computes the clamped `scrollTop` that centers a queue row inside the viewport. */
+export function rowScrollTopForCenter(
+  index: number,
+  total: number,
+  viewportHeight: number,
+  rowStep = QUEUE_ROW_STEP,
+  rowHeight = QUEUE_ROW_HEIGHT,
+): number {
+  if (index < 0 || total <= 0 || viewportHeight <= 0) {
+    return 0;
+  }
+  const totalHeight = Math.max(0, total * rowStep - QUEUE_ROW_GAP);
+  const maxScroll = Math.max(0, totalHeight - viewportHeight);
+  const target = index * rowStep - viewportHeight / 2 + rowHeight / 2;
+  return Math.max(0, Math.min(maxScroll, target));
+}

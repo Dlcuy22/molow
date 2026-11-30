@@ -5,6 +5,7 @@
   import CoverBars from "./CoverBars.svelte";
   import Marquee from "./Marquee.svelte";
   import OverlayScrollbar from "./OverlayScrollbar.svelte";
+  import { computeVirtualRange, rowScrollTopForCenter, type VirtualRange } from "./album-player-queue";
 
   let {
     open = false,
@@ -38,11 +39,58 @@
   let shown = $state(untrack(() => open));
   let animating = $state(false);
   let listEl: HTMLDivElement | undefined = $state();
-  let activeEl: HTMLButtonElement | undefined = $state();
   let lastOpen = untrack(() => open);
   let wasOpen = false;
+  let range = $state<VirtualRange>(computeVirtualRange(untrack(() => rows.length), 0, 0));
 
   const activeIndex = $derived(rows.findIndex((r) => r.active));
+  const visibleRows = $derived(rows.slice(range.start, range.end));
+
+  function syncRange(total: number) {
+    const next = computeVirtualRange(total, listEl?.scrollTop ?? 0, listEl?.clientHeight ?? 0);
+    if (
+      next.start !== range.start ||
+      next.end !== range.end ||
+      next.topPad !== range.topPad ||
+      next.bottomPad !== range.bottomPad
+    ) {
+      range = next;
+    }
+  }
+
+  $effect(() => {
+    const list = listEl;
+    const isRendered = rendered;
+    const total = rows.length;
+    if (!isRendered || !list) {
+      syncRange(total);
+      return;
+    }
+
+    let rafId: number | undefined;
+    const update = () => syncRange(total);
+    const scheduleUpdate = () => {
+      if (rafId !== undefined) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = undefined;
+        update();
+      });
+    };
+
+    update();
+    list.addEventListener("scroll", scheduleUpdate, { passive: true });
+    let ro: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(scheduleUpdate);
+      ro.observe(list);
+    }
+
+    return () => {
+      list.removeEventListener("scroll", scheduleUpdate);
+      ro?.disconnect();
+      if (rafId !== undefined) cancelAnimationFrame(rafId);
+    };
+  });
 
   $effect(() => {
     let rafId: number | undefined;
@@ -78,6 +126,7 @@
   });
 
   $effect(() => {
+    const total = rows.length;
     if (!open || !rendered || activeIndex < 0) {
       if (!open) {
         wasOpen = false;
@@ -85,28 +134,21 @@
       return;
     }
     const list = listEl;
-    const el = activeEl;
-    if (!list || !el) {
+    const idx = activeIndex;
+    if (!list) {
       return;
     }
     const rafId = requestAnimationFrame(() => {
-      if (!list.isConnected || !el.isConnected) {
+      if (!list.isConnected) {
         return;
       }
-      const listRect = list.getBoundingClientRect();
-      const rowRect = el.getBoundingClientRect();
-      const top = Math.max(
-        0,
-        Math.min(
-          list.scrollHeight - list.clientHeight,
-          list.scrollTop + (rowRect.top - listRect.top) - list.clientHeight / 2 + rowRect.height / 2,
-        ),
-      );
+      const top = rowScrollTopForCenter(idx, total, list.clientHeight);
       const reduced =
         typeof window !== "undefined" &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       if (!wasOpen || reduced || typeof list.scrollTo !== "function") {
         list.scrollTop = top;
+        syncRange(total);
       } else {
         list.scrollTo({ top, behavior: "smooth" });
       }
@@ -146,18 +188,15 @@
         {#if rows.length === 0}
           <p class="px-2 pt-2 text-[12px] text-fg/50">Nothing in the queue.</p>
         {:else}
-          <div class="flex flex-col gap-0.5">
-            {#each rows as row (row.index + ":" + row.path)}
+          <div
+            class="flex flex-col gap-0.5"
+            style="padding-top: {range.topPad}px; padding-bottom: {range.bottomPad}px;"
+          >
+            {#each visibleRows as row (row.index + ":" + row.path)}
               {@const label = row.title || row.name}
               <button
-                bind:this={
-                  () => (row.active ? activeEl : undefined),
-                  (el) => {
-                    if (row.active) activeEl = el;
-                  }
-                }
                 type="button"
-                class="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-fg/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {row.active
+                class="flex h-[52px] w-full shrink-0 cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left transition-colors hover:bg-fg/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {row.active
                   ? 'bg-fg/[0.08]'
                   : ''}"
                 aria-current={row.active ? "true" : undefined}

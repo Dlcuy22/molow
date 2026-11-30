@@ -1,8 +1,17 @@
+import { get } from "svelte/store";
 import { describe, expect, it } from "vitest";
 import { render } from "svelte/server";
 import type { QueueRow } from "../../../bindings/github.com/dlcuy22/molow/backend/models";
+import { applySnapshot, EMPTY, player, sameQueueRows } from "../store";
 import AlbumPlayerQueue from "./AlbumPlayerQueue.svelte";
-import { bucketSpectrum, readableAccent } from "./album-player-queue";
+import {
+  bucketSpectrum,
+  computeVirtualRange,
+  QUEUE_ROW_HEIGHT,
+  QUEUE_ROW_STEP,
+  readableAccent,
+  rowScrollTopForCenter,
+} from "./album-player-queue";
 
 function row(over: Partial<QueueRow>): QueueRow {
   return {
@@ -144,5 +153,74 @@ describe("AlbumPlayerQueue", () => {
     });
 
     expect(body).not.toContain("<aside");
+  });
+});
+
+describe("computeVirtualRange", () => {
+  it("handles empty queues and SSR zero-height fallback", () => {
+    expect(computeVirtualRange(0, 0, 500)).toEqual({
+      start: 0,
+      end: 0,
+      topPad: 0,
+      bottomPad: 0,
+      totalHeight: 0,
+    });
+
+    const ssr = computeVirtualRange(50, 0, 0);
+    expect(ssr.start).toBe(0);
+    expect(ssr.end).toBe(24);
+    expect(ssr.topPad).toBe(0);
+    expect(ssr.bottomPad).toBe((50 - 24) * QUEUE_ROW_STEP);
+    expect(ssr.totalHeight).toBe(50 * QUEUE_ROW_STEP - 2);
+  });
+
+  it("maintains exact total height across top, middle, and bottom windows", () => {
+    const total = 100;
+    const viewport = 400;
+    for (const scrollTop of [0, 540, 2700, 5000]) {
+      const r = computeVirtualRange(total, scrollTop, viewport);
+      const renderedSpan = (r.end - r.start) * QUEUE_ROW_STEP - 2;
+      expect(r.topPad + renderedSpan + r.bottomPad).toBe(r.totalHeight);
+    }
+
+    const mid = computeVirtualRange(100, 20 * QUEUE_ROW_STEP, 5 * QUEUE_ROW_STEP);
+    expect(mid.start).toBe(15);
+    expect(mid.end).toBe(30);
+    expect(mid.topPad).toBe(15 * QUEUE_ROW_STEP);
+    expect(mid.bottomPad).toBe(70 * QUEUE_ROW_STEP);
+  });
+});
+
+describe("rowScrollTopForCenter", () => {
+  it("clamps ends and centers middle rows", () => {
+    expect(rowScrollTopForCenter(-1, 50, 400)).toBe(0);
+    expect(rowScrollTopForCenter(0, 50, 400)).toBe(0);
+    expect(rowScrollTopForCenter(20, 50, 400)).toBe(20 * QUEUE_ROW_STEP - 200 + QUEUE_ROW_HEIGHT / 2);
+    const totalHeight = 50 * QUEUE_ROW_STEP - 2;
+    expect(rowScrollTopForCenter(49, 50, 400)).toBe(totalHeight - 400);
+  });
+});
+
+describe("sameQueueRows and applySnapshot queue sharing", () => {
+  it("detects identical vs changed queue slices and reuses queue reference in applySnapshot", () => {
+    const q1 = [row({ index: 0, path: "/m/1.flac", active: true })];
+    const q2 = [row({ index: 0, path: "/m/1.flac", active: true })];
+    const q3 = [row({ index: 0, path: "/m/1.flac", active: false })];
+    const q4 = [row({ index: 0, path: "/m/1.flac", title: "Renamed", active: true })];
+
+    expect(sameQueueRows(q1, q1)).toBe(true);
+    expect(sameQueueRows(q1, q2)).toBe(true);
+    expect(sameQueueRows(q1, q3)).toBe(false);
+    expect(sameQueueRows(q1, q4)).toBe(false);
+    expect(sameQueueRows(q1, [])).toBe(false);
+
+    applySnapshot({ ...EMPTY, position: 1000, queue: q1 });
+    const first = get(player).queue;
+    applySnapshot({ ...EMPTY, position: 1250, queue: q2 });
+    const second = get(player).queue;
+    expect(second).toBe(first);
+
+    applySnapshot({ ...EMPTY, position: 1500, queue: q3 });
+    expect(get(player).queue).toBe(q3);
   });
 });

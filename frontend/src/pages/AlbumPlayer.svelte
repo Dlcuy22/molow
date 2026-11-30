@@ -390,6 +390,9 @@
   const queueUseSpectrum = $derived(
     $spectrumConfig.enabled || $appSettings.playback.queueCoverBarsAccuracy === "accurate",
   );
+  const playerToolsVisibility = $derived(
+    $appSettings.playback.playerToolsVisibility === "hover" ? "hover" : "stay",
+  );
 
   $effect(() => {
     commands.setAlbumPlayerQueueOpen(queueVisible);
@@ -923,6 +926,7 @@
     bind:lyricsActive={lyricsVisible}
     bind:queueActive={queueVisible}
     translateActive={$sessionState.translateLyrics ?? false}
+    visibility={playerToolsVisibility}
     ontranslatechange={(on) => commands.setTranslateLyrics(on)}
     {oneffects}
     {onsettings}

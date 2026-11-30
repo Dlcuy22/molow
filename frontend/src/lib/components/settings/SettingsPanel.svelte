@@ -253,6 +253,16 @@
     });
   }
 
+  function setPlayerToolsVisibility(visibility: string) {
+    commands.setAppSettings({
+      ...$appSettings,
+      playback: {
+        ...$appSettings.playback,
+        playerToolsVisibility: visibility === "hover" ? "hover" : "stay",
+      },
+    });
+  }
+
   function setQueueCoverBars(enabled: boolean) {
     commands.setAppSettings({
       ...$appSettings,
@@ -407,6 +417,9 @@
   const queueCoverBars = $derived($appSettings.playback.queueCoverBars ?? true);
   const queueCoverBarsAccuracy = $derived(
     $appSettings.playback.queueCoverBarsAccuracy === "accurate" ? "accurate" : "partial",
+  );
+  const playerToolsVisibility = $derived(
+    $appSettings.playback.playerToolsVisibility === "hover" ? "hover" : "stay",
   );
   const bgGenerator = $derived(
     $appSettings.general.bgGenerator === "gradient" ? "gradient" : "image",
@@ -630,6 +643,24 @@
                         { value: "center", label: "Center" },
                       ]}
                       onchange={(v) => setNoLyricsBehaviour(v)}
+                    />
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow
+                  label="Player tools visibility"
+                  description={null}
+                >
+                  {#snippet control()}
+                    <Picker
+                      label={null}
+                      ariaLabel="Player tools visibility"
+                      value={playerToolsVisibility}
+                      options={[
+                        { value: "stay", label: "Stay in place" },
+                        { value: "hover", label: "Appear on hover" },
+                      ]}
+                      onchange={(v) => setPlayerToolsVisibility(v)}
                     />
                   {/snippet}
                 </SettingRow>

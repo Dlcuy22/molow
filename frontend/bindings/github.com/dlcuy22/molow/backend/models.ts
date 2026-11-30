@@ -312,7 +312,8 @@ export interface Pin {
  * action: "default" is the inverted disc, "simple" is the bare album-player
  * glyph. NoLyricsBehaviour chooses where the fullscreen player sits when a
  * track has no lyrics: "stay" keeps the two-column layout, "center" centers the
- * player. QueueCoverBars toggles the bars over the active queue track cover, and
+ * player. PlayerToolsVisibility picks whether the fullscreen player tools pill
+ * stays visible ("stay") or reveals on hover ("hover"). QueueCoverBars toggles the bars over the active queue track cover, and
  * QueueCoverBarsAccuracy picks "partial" (audio-reactive only when the visualizer
  * is on) or "accurate" (always open the engine spectrum tap when the queue is
  * visible). Lyrics is the lyric-provider group: the toggles (word-synced beats
@@ -324,6 +325,7 @@ export interface PlaybackSettings {
     "repeat": string;
     "playPauseStyle": string;
     "noLyricsBehaviour": string;
+    "playerToolsVisibility": string;
     "queueCoverBars": boolean;
     "queueCoverBarsAccuracy": string;
     "disableEffectsLevelMeter": boolean;

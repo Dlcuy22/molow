@@ -54,7 +54,8 @@ type AppSettings struct {
 // action: "default" is the inverted disc, "simple" is the bare album-player
 // glyph. NoLyricsBehaviour chooses where the fullscreen player sits when a
 // track has no lyrics: "stay" keeps the two-column layout, "center" centers the
-// player. QueueCoverBars toggles the bars over the active queue track cover, and
+// player. PlayerToolsVisibility picks whether the fullscreen player tools pill
+// stays visible ("stay") or reveals on hover ("hover"). QueueCoverBars toggles the bars over the active queue track cover, and
 // QueueCoverBarsAccuracy picks "partial" (audio-reactive only when the visualizer
 // is on) or "accurate" (always open the engine spectrum tap when the queue is
 // visible). Lyrics is the lyric-provider group: the toggles (word-synced beats
@@ -65,6 +66,7 @@ type PlaybackSettings struct {
 	Repeat                   string            `json:"repeat"`
 	PlayPauseStyle           string            `json:"playPauseStyle"`
 	NoLyricsBehaviour        string            `json:"noLyricsBehaviour"`
+	PlayerToolsVisibility    string            `json:"playerToolsVisibility"`
 	QueueCoverBars           bool              `json:"queueCoverBars"`
 	QueueCoverBarsAccuracy   string            `json:"queueCoverBarsAccuracy"`
 	DisableEffectsLevelMeter bool              `json:"disableEffectsLevelMeter"`
@@ -169,6 +171,7 @@ func defaultAppSettings() AppSettings {
 			Repeat:                   "off",
 			PlayPauseStyle:           "simple",
 			NoLyricsBehaviour:        "center",
+			PlayerToolsVisibility:    "stay",
 			QueueCoverBars:           true,
 			QueueCoverBarsAccuracy:   "partial",
 			DisableEffectsLevelMeter: true,
@@ -337,6 +340,12 @@ func normalizeAppSettings(s AppSettings, present *settingsFieldPresence) AppSett
 	case "stay", "center":
 	default:
 		s.Playback.NoLyricsBehaviour = def.Playback.NoLyricsBehaviour
+	}
+
+	switch s.Playback.PlayerToolsVisibility {
+	case "stay", "hover":
+	default:
+		s.Playback.PlayerToolsVisibility = def.Playback.PlayerToolsVisibility
 	}
 
 	if present != nil && !present.playback["queueCoverBars"] {

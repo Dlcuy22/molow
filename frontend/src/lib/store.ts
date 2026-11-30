@@ -112,6 +112,7 @@ export const appSettings = writable<AppSettings>({
     repeat: "off",
     playPauseStyle: "default",
     noLyricsBehaviour: "stay",
+    playerToolsVisibility: "stay",
     queueCoverBars: true,
     queueCoverBarsAccuracy: "partial",
     disableEffectsLevelMeter: false,

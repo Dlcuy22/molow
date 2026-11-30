@@ -1,0 +1,70 @@
+name: Nightly Release
+
+on:
+  workflow_run:
+    workflows: ["Test and Build"]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  publish-nightly:
+    name: Publish nightly release
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download Linux build artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: molow-linux-amd64
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artifacts/linux
+
+      - name: Download Windows build artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: molow-windows-amd64
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artifacts/windows
+
+      - name: Prepare release executables
+        id: meta
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          SHORT_SHA="${HEAD_SHA:0:7}"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+          mkdir -p release
+          mv artifacts/linux/molow "release/molow-linux-amd64-nightly-${SHORT_SHA}"
+          chmod +x "release/molow-linux-amd64-nightly-${SHORT_SHA}"
+          mv artifacts/windows/molow.exe "release/molow-windows-amd64-nightly-${SHORT_SHA}.exe"
+
+          ls -lh release/
+
+      - name: Publish nightly release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          gh release delete nightly --yes --cleanup-tag || true
+          gh release create nightly \
+            --target "$HEAD_SHA" \
+            --title "nightly build (${SHORT_SHA})" \
+            --notes "Nightly build for commit ${HEAD_SHA} from [Test and Build](${RUN_URL})." \
+            --prerelease \
+            release/*

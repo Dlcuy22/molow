@@ -501,3 +501,24 @@ func TestAlbumPlayerQueueAndBarsDebugLogs(t *testing.T) {
 		t.Fatalf("log count for %s = %d, want 1\nfull log:\n%s", wantVisOn, count, got)
 	}
 }
+
+func TestRoundSpectrumFrame(t *testing.T) {
+	in := []float64{0, 0.123456789, 0.9999, 1, 0.5004}
+	orig := append([]float64(nil), in...)
+
+	got := roundSpectrumFrame(in)
+	want := []float64{0, 0.123, 1, 1, 0.5}
+	if len(got) != len(want) {
+		t.Fatalf("len = %d, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("got[%d] = %v, want %v", i, got[i], want[i])
+		}
+	}
+	for i := range orig {
+		if in[i] != orig[i] {
+			t.Fatalf("input mutated at %d: got %v, want %v", i, in[i], orig[i])
+		}
+	}
+}

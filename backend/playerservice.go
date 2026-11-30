@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -639,10 +640,18 @@ func (s *PlayerService) publishSpectrum() {
 	if s.suppressSpectrum(bands) {
 		return
 	}
-	// Copy: the runner reuses its slice, and the event outlives this call.
+	s.emit(eventFrame, roundSpectrumFrame(bands))
+}
+
+// roundSpectrumFrame quantizes band levels to 3 decimal places so 60 Hz JSON
+// and UTF-16 Wails event payloads stay compact with no visible loss.
+func roundSpectrumFrame(bands []float64) []float64 {
 	out := make([]float64, len(bands))
-	copy(out, bands)
-	s.emit(eventFrame, out)
+	for i, v := range bands {
+		out[i] = math.Round(v*1000) / 1000
+	}
+
+	return out
 }
 
 // setMainWindowMinimised records the main window's native state, as reported

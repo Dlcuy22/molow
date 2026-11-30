@@ -507,6 +507,17 @@
     glideTo(viewport.scrollTop + (r.top - vp.top) - vp.height / 2 + r.height / 2);
   }
 
+  function snapCenterOn(el: HTMLElement) {
+    if (!viewport) return;
+    stopGlide();
+    const vp = viewport.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    viewport.scrollTop = Math.max(
+      0,
+      viewport.scrollTop + (r.top - vp.top) - vp.height / 2 + r.height / 2,
+    );
+  }
+
   // Wheel, touch and the page scroll keys arm the user session. A CSS smooth
   // scroll the pane's own gliding fires scroll events too, so raw scroll
   // events never count as user intent. The arrows and space are transport
@@ -553,6 +564,22 @@
     if (el && el.isConnected) {
       centerOn(el);
     }
+  });
+
+  // Re-anchor the active lyric immediately when queueVisible reflows the column
+  // width so the viewport never jumps to a stale scroll offset before the next line.
+  let prevQueueVisible = untrack(() => queueVisible);
+  $effect(() => {
+    const nextQueue = queueVisible;
+    if (nextQueue === prevQueueVisible) return;
+    prevQueueVisible = nextQueue;
+    untrack(() => {
+      if (!lyricsVisible || userScrolling || showSpinner) return;
+      const el = pairEls[active];
+      if (el && el.isConnected) {
+        snapCenterOn(el);
+      }
+    });
   });
 
   // The pointer dims out when the mouse rests: the artwork shows clean while

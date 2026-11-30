@@ -184,7 +184,9 @@
     onpointercancel={endDrag}
     onlostpointercapture={endDrag}
     onwheel={onRailWheel}
-    onfocus={() => (focused = true)}
+    onfocus={() =>
+      (focused =
+        typeof document !== "undefined" && document.documentElement.hasAttribute("data-tab-focus"))}
     onblur={() => (focused = false)}
     onkeydown={onRailKeyDown}
   >
@@ -217,7 +219,7 @@
     background-color: color-mix(in srgb, var(--color-fg) 18%, transparent);
   }
 
-  .overlay-scrollbar:focus-visible .overlay-scrollbar-track {
+  :global(html[data-tab-focus]) .overlay-scrollbar:focus-visible .overlay-scrollbar-track {
     box-shadow: 0 0 0 2px var(--color-focus);
   }
 

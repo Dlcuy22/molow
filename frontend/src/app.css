@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant focus-visible (&:focus-visible:where(html[data-tab-focus] *));
 
 /* The four faces ship with the app: a desktop player cannot depend on a font
  * being installed, and the CJK face decides the lyric line box. Only the
@@ -104,7 +105,7 @@
   transition: scale 140ms ease;
 }
 .dock-btn:hover:not(:disabled) > svg,
-.dock-btn:focus-visible > svg {
+html[data-tab-focus] .dock-btn:focus-visible > svg {
   scale: 1.12;
 }
 .dock-btn:disabled {
@@ -215,6 +216,7 @@
  * touch and keys are the scroll drivers, and programmatic gliding can be told
  * apart from them because it never raises those input events. */
 .lyrics-scroll {
+  overflow-anchor: none;
   scrollbar-width: none;
 }
 .lyrics-scroll::-webkit-scrollbar {

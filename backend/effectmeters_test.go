@@ -25,6 +25,9 @@ func (m *meteringPlayer) EffectMeters() []molo.EffectMeters {
 func TestEffectMetersGateStopsTheEngineRead(t *testing.T) {
 	isolateConfig(t)
 	svc := spectrumService(t)
+	svc.appSettingsMu.Lock()
+	svc.appSettings.Playback.DisableEffectsLevelMeter = false
+	svc.appSettingsMu.Unlock()
 	p := &meteringPlayer{fakePlayer: newFakePlayer()}
 	svc.player = p
 
@@ -57,6 +60,9 @@ func TestEffectMetersDefaultKeepsFeeding(t *testing.T) {
 // even while the effects window is open.
 func TestEffectMetersSettingStopsTheEngineRead(t *testing.T) {
 	svc := spectrumService(t)
+	svc.appSettingsMu.Lock()
+	svc.appSettings.Playback.DisableEffectsLevelMeter = false
+	svc.appSettingsMu.Unlock()
 	p := &meteringPlayer{fakePlayer: newFakePlayer()}
 	svc.player = p
 	svc.effectWindowPresent = func() bool { return true }

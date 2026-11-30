@@ -34,11 +34,11 @@ func TestAppSettingsDefaultsAreOffAndReference(t *testing.T) {
 	if got.Playback.Repeat != "off" {
 		t.Fatalf("repeat = %q, want off", got.Playback.Repeat)
 	}
-	if got.Playback.PlayPauseStyle != "default" {
-		t.Fatalf("playPauseStyle = %q, want default", got.Playback.PlayPauseStyle)
+	if got.Playback.PlayPauseStyle != "simple" {
+		t.Fatalf("playPauseStyle = %q, want simple", got.Playback.PlayPauseStyle)
 	}
-	if got.Playback.NoLyricsBehaviour != "stay" {
-		t.Fatalf("noLyricsBehaviour = %q, want stay", got.Playback.NoLyricsBehaviour)
+	if got.Playback.NoLyricsBehaviour != "center" {
+		t.Fatalf("noLyricsBehaviour = %q, want center", got.Playback.NoLyricsBehaviour)
 	}
 	if !got.Playback.QueueCoverBars {
 		t.Fatal("queueCoverBars should default to on")
@@ -80,8 +80,8 @@ func TestAppSettingsRoundTrips(t *testing.T) {
 		Playback: PlaybackSettings{
 			Crossfade:              CrossfadeSettings{Enabled: true, DurationMs: 8000, SkipSameAlbum: false},
 			Repeat:                 "one",
-			PlayPauseStyle:         "simple",
-			NoLyricsBehaviour:      "center",
+			PlayPauseStyle:         "default",
+			NoLyricsBehaviour:      "stay",
 			QueueCoverBars:         false,
 			QueueCoverBarsAccuracy: "accurate",
 		},
@@ -151,11 +151,11 @@ func TestLoadAppSettingsNormalizesAnOldSchemaFile(t *testing.T) {
 	if got.Playback.Repeat != "off" {
 		t.Fatalf("repeat = %q, want off for an old-schema file", got.Playback.Repeat)
 	}
-	if got.Playback.PlayPauseStyle != "default" {
-		t.Fatalf("playPauseStyle = %q, want default for an old-schema file", got.Playback.PlayPauseStyle)
+	if got.Playback.PlayPauseStyle != "simple" {
+		t.Fatalf("playPauseStyle = %q, want simple for an old-schema file", got.Playback.PlayPauseStyle)
 	}
-	if got.Playback.NoLyricsBehaviour != "stay" {
-		t.Fatalf("noLyricsBehaviour = %q, want stay for an old-schema file", got.Playback.NoLyricsBehaviour)
+	if got.Playback.NoLyricsBehaviour != "center" {
+		t.Fatalf("noLyricsBehaviour = %q, want center for an old-schema file", got.Playback.NoLyricsBehaviour)
 	}
 	if !got.Playback.QueueCoverBars {
 		t.Fatal("queueCoverBars = false, want on for an old-schema file")
@@ -303,7 +303,7 @@ func TestSetRepeatPersistsToSettings(t *testing.T) {
 }
 
 // TestLoadAppSettingsNormalizesAnUnknownPlayPauseStyle proves the style falls
-// back to the default disc, so the panel always has a valid option selected.
+// back to simple, so the panel always has a valid option selected.
 func TestLoadAppSettingsNormalizesAnUnknownPlayPauseStyle(t *testing.T) {
 	isolateConfig(t)
 
@@ -319,13 +319,13 @@ func TestLoadAppSettingsNormalizesAnUnknownPlayPauseStyle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := loadAppSettings(quietLog, "loaded").Playback.PlayPauseStyle; got != "default" {
-		t.Fatalf("playPauseStyle = %q, want default for an unknown value", got)
+	if got := loadAppSettings(quietLog, "loaded").Playback.PlayPauseStyle; got != "simple" {
+		t.Fatalf("playPauseStyle = %q, want simple for an unknown value", got)
 	}
 }
 
 // TestLoadAppSettingsNormalizesAnUnknownNoLyricsBehaviour proves an unknown
-// no-lyrics behaviour falls back to stay, so the panel always has a valid option.
+// no-lyrics behaviour falls back to center, so the panel always has a valid option.
 func TestLoadAppSettingsNormalizesAnUnknownNoLyricsBehaviour(t *testing.T) {
 	isolateConfig(t)
 
@@ -341,8 +341,8 @@ func TestLoadAppSettingsNormalizesAnUnknownNoLyricsBehaviour(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := loadAppSettings(quietLog, "loaded").Playback.NoLyricsBehaviour; got != "stay" {
-		t.Fatalf("noLyricsBehaviour = %q, want stay for an unknown value", got)
+	if got := loadAppSettings(quietLog, "loaded").Playback.NoLyricsBehaviour; got != "center" {
+		t.Fatalf("noLyricsBehaviour = %q, want center for an unknown value", got)
 	}
 }
 

@@ -765,8 +765,7 @@ export function SetPaused(paused: boolean): $CancellablePromise<void> {
 }
 
 /**
- * SetPins replaces the pinned catalogue rows. The frontend sends the whole
- * ordered list, which is written on the existing debounce.
+ * SetPins replaces the pinned catalogue rows and writes the state document immediately.
  */
 export function SetPins(pins: $models.Pin[] | null): $CancellablePromise<void> {
     return $Call.ByID(3109501583, pins);

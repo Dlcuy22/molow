@@ -180,10 +180,12 @@ type PlayerService struct {
 	// stateMu guards the session state document: the hot values (volume,
 	// sidebar width) the machine writes while the user works. A write is
 	// debounced, so a slider drag costs one save when the drag ends rather
-	// than one per step.
-	stateMu    sync.Mutex
-	state      SessionState
-	stateTimer *time.Timer
+	// than one per step. stateSaveMu serializes disk writes; when both are held,
+	// acquire stateSaveMu before stateMu.
+	stateSaveMu sync.Mutex
+	stateMu     sync.Mutex
+	state       SessionState
+	stateTimer  *time.Timer
 
 	// romanizer owns the lyric dictionary and its load/unload lifecycle.
 	romanizer *romanizer
@@ -422,15 +424,18 @@ func (s *PlayerService) ServiceStartup(_ context.Context, _ application.ServiceO
 // ServiceShutdown stops the pumps and closes the engine before the framework
 // tears the window down.
 func (s *PlayerService) ServiceShutdown() error {
-	// A debounced state save that has not fired yet is flushed here, so
-	// quitting right after a volume change does not lose it.
+	// Only flush when a debounced save is pending, so a clean or
+	// uninitialized shutdown cannot overwrite state.json.
 	s.stateMu.Lock()
-	if s.stateTimer != nil {
+	pending := s.stateTimer != nil
+	if pending {
 		s.stateTimer.Stop()
 		s.stateTimer = nil
 	}
 	s.stateMu.Unlock()
-	s.saveStateNow()
+	if pending {
+		s.saveStateNow()
+	}
 
 	select {
 	case <-s.closing:
@@ -1623,14 +1628,13 @@ func (s *PlayerService) SessionState() SessionState {
 	return normalizeSessionState(s.state)
 }
 
-// SetPins replaces the pinned catalogue rows. The frontend sends the whole
-// ordered list, which is written on the existing debounce.
+// SetPins replaces the pinned catalogue rows and writes the state document immediately.
 func (s *PlayerService) SetPins(pins []Pin) error {
 	clean := normalizePins(pins)
 	s.stateMu.Lock()
 	s.state.Pins = clean
 	s.stateMu.Unlock()
-	s.scheduleStateSave()
+	s.saveStateNow()
 
 	return nil
 }
@@ -1651,7 +1655,7 @@ func (s *PlayerService) prunePins(drop func(Pin) bool) {
 	}
 	s.stateMu.Unlock()
 	if changed {
-		s.scheduleStateSave()
+		s.saveStateNow()
 	}
 }
 
@@ -1664,7 +1668,7 @@ func (s *PlayerService) SetDefaultLibraryId(id string) error {
 	}
 	s.stateMu.Unlock()
 	if changed {
-		s.scheduleStateSave()
+		s.saveStateNow()
 	}
 
 	return nil
@@ -1679,7 +1683,7 @@ func (s *PlayerService) SetTranslateLyrics(on bool) error {
 	}
 	s.stateMu.Unlock()
 	if changed {
-		s.scheduleStateSave()
+		s.saveStateNow()
 	}
 
 	return nil
@@ -1720,12 +1724,22 @@ func (s *PlayerService) scheduleStateSave() {
 }
 
 // saveStateNow writes the state document with the values it holds at call
-// time. The debounce callback and the shutdown flush both land here, and both
-// leave no timer standing: the next change schedules a fresh one.
+// time. The debounce callback, discrete state setters, and the shutdown flush
+// all land here, serialized under stateSaveMu so concurrent saves cannot race
+// or write an older snapshot over a newer one.
 func (s *PlayerService) saveStateNow() {
+	s.stateSaveMu.Lock()
+	defer s.stateSaveMu.Unlock()
+
 	s.stateMu.Lock()
+	if s.stateTimer != nil {
+		s.stateTimer.Stop()
+		s.stateTimer = nil
+	}
 	snapshot := s.state
-	s.stateTimer = nil
+	if len(s.state.Pins) > 0 {
+		snapshot.Pins = append([]Pin(nil), s.state.Pins...)
+	}
 	s.stateMu.Unlock()
 
 	if err := saveSessionState(snapshot); err != nil {

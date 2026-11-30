@@ -107,6 +107,18 @@ func TestSessionStateRejectsNaN(t *testing.T) {
 	}
 }
 
+func stopStateTimer(t *testing.T, svc *PlayerService) {
+	t.Helper()
+	t.Cleanup(func() {
+		svc.stateMu.Lock()
+		if svc.stateTimer != nil {
+			svc.stateTimer.Stop()
+			svc.stateTimer = nil
+		}
+		svc.stateMu.Unlock()
+	})
+}
+
 // TestSessionStateDebouncedSave pins the write path: a volume change
 // schedules the document, and the write lands once, half a second after the
 // last change, not per step.
@@ -114,6 +126,7 @@ func TestSessionStateDebouncedSave(t *testing.T) {
 	isolateConfig(t)
 
 	svc := &PlayerService{closing: make(chan struct{})}
+	stopStateTimer(t, svc)
 	svc.recordVolume(0.42)
 	svc.recordVolume(0.43)
 
@@ -149,6 +162,7 @@ func TestSessionStateIgnoresSilence(t *testing.T) {
 	isolateConfig(t)
 
 	svc := &PlayerService{closing: make(chan struct{})}
+	stopStateTimer(t, svc)
 	svc.state = defaultSessionState()
 	svc.recordVolume(0.6)
 	svc.recordVolume(0)
@@ -159,5 +173,78 @@ func TestSessionStateIgnoresSilence(t *testing.T) {
 	svc.stateMu.Unlock()
 	if got != 0.6 {
 		t.Fatalf("stored volume = %v, want the last audible 0.6", got)
+	}
+}
+
+// TestSessionStateSavesDiscreteFieldsImmediately proves discrete user actions
+// write pins, defaultLibraryId, and translateLyrics immediately without waiting
+// for the debounce window and preserve all fields across reloads.
+func TestSessionStateSavesDiscreteFieldsImmediately(t *testing.T) {
+	isolateConfig(t)
+
+	svc := &PlayerService{closing: make(chan struct{})}
+	stopStateTimer(t, svc)
+	svc.state = defaultSessionState()
+
+	wantPins := []Pin{
+		{LibraryID: "local-1", Kind: "album", ID: "alb-1"},
+		{LibraryID: "ytm-1", Kind: "playlist", ID: "pl-1"},
+	}
+	if err := svc.SetPins(wantPins); err != nil {
+		t.Fatalf("SetPins: %v", err)
+	}
+	if err := svc.SetDefaultLibraryId("ytm-1"); err != nil {
+		t.Fatalf("SetDefaultLibraryId: %v", err)
+	}
+	if err := svc.SetTranslateLyrics(true); err != nil {
+		t.Fatalf("SetTranslateLyrics: %v", err)
+	}
+
+	got := loadSessionState(quietLog)
+	if len(got.Pins) != len(wantPins) || got.Pins[0] != wantPins[0] || got.Pins[1] != wantPins[1] {
+		t.Fatalf("pins = %+v, want %+v", got.Pins, wantPins)
+	}
+	if got.DefaultLibrary != "ytm-1" {
+		t.Fatalf("defaultLibraryId = %q, want %q", got.DefaultLibrary, "ytm-1")
+	}
+	if !got.TranslateLyrics {
+		t.Fatal("translateLyrics = false, want true")
+	}
+}
+
+// TestServiceShutdownSkipsCleanStateSave proves ServiceShutdown leaves an
+// existing state.json untouched when no debounced save is pending.
+func TestServiceShutdownSkipsCleanStateSave(t *testing.T) {
+	isolateConfig(t)
+
+	want := SessionState{
+		Version:         stateVersion,
+		Volume:          0.75,
+		SidebarWidth:    240,
+		Pins:            []Pin{{LibraryID: "local-1", Kind: "album", ID: "alb-1"}},
+		DefaultLibrary:  "local-1",
+		TranslateLyrics: true,
+	}
+	if err := saveSessionState(want); err != nil {
+		t.Fatalf("saveSessionState: %v", err)
+	}
+
+	svc := &PlayerService{
+		closing:   make(chan struct{}),
+		romanizer: newRomanizer(nil),
+	}
+	if err := svc.ServiceShutdown(); err != nil {
+		t.Fatalf("ServiceShutdown: %v", err)
+	}
+
+	got := loadSessionState(quietLog)
+	if len(got.Pins) != 1 || got.Pins[0] != want.Pins[0] {
+		t.Fatalf("pins = %+v, want %+v", got.Pins, want.Pins)
+	}
+	if got.DefaultLibrary != want.DefaultLibrary {
+		t.Fatalf("defaultLibraryId = %q, want %q", got.DefaultLibrary, want.DefaultLibrary)
+	}
+	if !got.TranslateLyrics {
+		t.Fatal("translateLyrics = false, want true")
 	}
 }

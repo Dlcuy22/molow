@@ -414,6 +414,12 @@
   const karaokeStyle = $derived(
     $appSettings.playback.lyrics.karaokeStyle === "quality" ? "quality" : "performance",
   );
+  const translationLanguage = $derived(
+    $appSettings.playback.lyrics.translationLanguage || "en",
+  );
+  const translationProvider = $derived(
+    $appSettings.playback.lyrics.translationProvider || "auto",
+  );
   const queueCoverBars = $derived($appSettings.playback.queueCoverBars ?? true);
   const queueCoverBarsAccuracy = $derived(
     $appSettings.playback.queueCoverBarsAccuracy === "accurate" ? "accurate" : "partial",
@@ -723,6 +729,15 @@
                    fetched: the providers first, then storage. -->
               <div class="scrub-rows divide-y divide-line">
                 <SettingRow
+                  label="Unison"
+                  description="Syllable-synced, multi-agent"
+                >
+                  {#snippet control()}
+                    <Switch checked={providers.unison ?? true} label="Unison" onchange={(on) => toggleProvider("unison", on)} />
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow
                   label="PetitLyrics"
                   description="Word-synced"
                 >
@@ -923,6 +938,53 @@
                         { value: "quality", label: "Quality" },
                       ]}
                       onchange={(v) => setLyrics({ karaokeStyle: v })}
+                    />
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow
+                  label="Translation language"
+                  description="Target language for translated lyrics"
+                >
+                  {#snippet control()}
+                    <Picker
+                      label={null}
+                      ariaLabel="Translation language"
+                      value={translationLanguage}
+                      options={[
+                        { value: "en", label: "English" },
+                        { value: "id", label: "Indonesian" },
+                        { value: "ja", label: "Japanese" },
+                        { value: "ko", label: "Korean" },
+                        { value: "zh-CN", label: "Chinese (Simplified)" },
+                        { value: "zh-TW", label: "Chinese (Traditional)" },
+                        { value: "es", label: "Spanish" },
+                        { value: "fr", label: "French" },
+                        { value: "de", label: "German" },
+                        { value: "pt", label: "Portuguese" },
+                        { value: "vi", label: "Vietnamese" },
+                        { value: "th", label: "Thai" },
+                      ]}
+                      onchange={(v) => setLyrics({ translationLanguage: v })}
+                    />
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow
+                  label="Translation provider"
+                  description="Auto tries Unison first and falls back to Google Translate."
+                >
+                  {#snippet control()}
+                    <Picker
+                      label={null}
+                      ariaLabel="Translation provider"
+                      value={translationProvider}
+                      options={[
+                        { value: "auto", label: "Auto" },
+                        { value: "unison", label: "Unison" },
+                        { value: "google", label: "Google Translate" },
+                      ]}
+                      onchange={(v) => setLyrics({ translationProvider: v })}
                     />
                   {/snippet}
                 </SettingRow>

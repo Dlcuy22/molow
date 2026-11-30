@@ -108,6 +108,7 @@ func (s *PlayerService) syncLyrics(snap Snapshot) {
 	var ref string
 	if isYTMRef(snap.Path) {
 		ref = ytmID(snap.Path)
+		meta.VideoID = ref
 	} else if isRemote {
 		ref = nativeRef
 	}
@@ -145,7 +146,15 @@ func startLyricsFetch(s *PlayerService, path, ref string, meta lyrics.TrackMeta)
 				if perr != nil {
 					log.Warn("lyrics: written sheet does not parse", "target", target, "error", perr)
 				} else {
-					doc = &lyrics.Document{Lines: lines, Synced: synced, Source: target, Provider: source}
+					_, lang, unison := lyrics.ParseMeta(tagged)
+					doc = &lyrics.Document{
+						Lines:    lines,
+						Synced:   synced,
+						Source:   target,
+						Provider: source,
+						Language: lang,
+						Unison:   unison,
+					}
 					log.Debug("lyrics: sidecar live", "target", target, "source", source, "lines", len(lines), "synced", synced)
 				}
 			} else {
@@ -333,32 +342,53 @@ type LyricsCacheClear struct {
 // there was not written by the cache.
 func (s *PlayerService) ClearLyricsCache() (LyricsCacheClear, error) {
 	removed := LyricsCacheClear{}
-	dir := s.lyricsDir()
-	if dir == "" {
-		return removed, nil
-	}
-
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return removed, err
-	}
-
 	var failures []error
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".lrc") {
-			continue
-		}
-		info, err := entry.Info()
+
+	if dir := s.lyricsDir(); dir != "" {
+		entries, err := os.ReadDir(dir)
 		if err != nil {
 			failures = append(failures, err)
-			continue
+		} else {
+			for _, entry := range entries {
+				if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".lrc") {
+					continue
+				}
+				info, err := entry.Info()
+				if err != nil {
+					failures = append(failures, err)
+					continue
+				}
+				if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil {
+					failures = append(failures, err)
+					continue
+				}
+				removed.Files++
+				removed.Bytes += info.Size()
+			}
 		}
-		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil {
+	}
+
+	if tdir := s.translationsDir(); tdir != "" {
+		if entries, err := os.ReadDir(tdir); err == nil {
+			for _, entry := range entries {
+				if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".json") {
+					continue
+				}
+				info, err := entry.Info()
+				if err != nil {
+					failures = append(failures, err)
+					continue
+				}
+				if err := os.Remove(filepath.Join(tdir, entry.Name())); err != nil {
+					failures = append(failures, err)
+					continue
+				}
+				removed.Files++
+				removed.Bytes += info.Size()
+			}
+		} else if !os.IsNotExist(err) {
 			failures = append(failures, err)
-			continue
 		}
-		removed.Files++
-		removed.Bytes += info.Size()
 	}
 
 	return removed, errors.Join(failures...)
@@ -421,6 +451,8 @@ func (s *PlayerService) instrumentalMarks(path string, doc *lyrics.Document) *ly
 		Synced:   doc.Synced,
 		Source:   doc.Source,
 		Provider: doc.Provider,
+		Language: doc.Language,
+		Unison:   doc.Unison,
 	}
 }
 

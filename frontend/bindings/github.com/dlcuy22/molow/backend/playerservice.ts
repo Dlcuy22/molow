@@ -887,6 +887,14 @@ export function TogglePause(): $CancellablePromise<void> {
 }
 
 /**
+ * TranslateLyrics returns the lyric sheet for path with missing line
+ * translations populated via the configured remote provider and cached on disk.
+ */
+export function TranslateLyrics(path: string): $CancellablePromise<lyrics$0.Document | null> {
+    return $Call.ByID(3746891889, path);
+}
+
+/**
  * UpdateLibrary changes a library's name and optional description.
  */
 export function UpdateLibrary(id: string, name: string, description: string): $CancellablePromise<library$0.Library> {

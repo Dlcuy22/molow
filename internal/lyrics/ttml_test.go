@@ -77,3 +77,32 @@ func TestTTMLKeepsKanaUnspaced(t *testing.T) {
 		t.Fatalf("text = %q, want the kana joined", got)
 	}
 }
+
+func TestTTMLCapturesAgentBackgroundAndTranslations(t *testing.T) {
+	src := `<tt xml:lang="ja" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xmlns:itunes="http://music.apple.com/lyric-ttml-internal">` +
+		`<head><metadata>` +
+		`<ttm:agent xml:id="voice1" type="person"/><ttm:agent xml:id="voice2" type="person"/>` +
+		`<iTunesMetadata><translations><translation xml:lang="en"><text for="L1">Hello</text></translation></translations></iTunesMetadata>` +
+		`</metadata></head>` +
+		`<body><div>` +
+		`<p begin="00:01.000" end="00:03.000" ttm:agent="voice1" itunes:key="L1"><span begin="00:01.000" end="00:02.000">こん</span><span ttm:role="x-bg"><span begin="00:02.000" end="00:03.000">(yeah)</span></span></p>` +
+		`<p begin="00:04.000" end="00:05.000" ttm:agent="voice2"><span begin="00:04.000" end="00:05.000">世界</span><span ttm:role="x-translation" xml:lang="en">World</span></p>` +
+		`</div></body></tt>`
+
+	doc := ParseTTML(src)
+	if doc == nil || len(doc.Lines) != 2 {
+		t.Fatalf("doc = %+v", doc)
+	}
+	if doc.Language != "ja" {
+		t.Fatalf("language = %q, want ja", doc.Language)
+	}
+	if doc.Lines[0].Agent != "v1" || doc.Lines[0].Translation != "Hello" || doc.Lines[0].TranslationLang != "en" {
+		t.Fatalf("line 0 = %+v", doc.Lines[0])
+	}
+	if doc.Lines[0].Background == nil || doc.Lines[0].Background.Text != "(yeah)" || len(doc.Lines[0].Background.Words) != 1 {
+		t.Fatalf("line 0 bg = %+v", doc.Lines[0].Background)
+	}
+	if doc.Lines[1].Agent != "v2" || doc.Lines[1].Translation != "World" || doc.Lines[1].TranslationLang != "en" {
+		t.Fatalf("line 1 = %+v", doc.Lines[1])
+	}
+}

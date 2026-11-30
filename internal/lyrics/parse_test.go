@@ -233,3 +233,10 @@ func TestLegacyPetitLyricsInference(t *testing.T) {
 		t.Fatalf("line = %+v err %v, want empty provider", line, err)
 	}
 }
+
+func TestQualityIgnoresContinuationMetadataTags(t *testing.T) {
+	lineSynced := "[00:30.62]Lupa nama\n<agent:v1>\n<bg:(Rasa)>\n<tr:en:Forgot name>\n"
+	if got := Quality(lineSynced); got != 2 {
+		t.Fatalf("Quality(lineSynced with tags) = %d, want 2", got)
+	}
+}

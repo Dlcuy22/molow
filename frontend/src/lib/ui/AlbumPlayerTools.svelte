@@ -9,6 +9,7 @@
     lyricsActive = $bindable(false),
     queueActive = $bindable(false),
     translateActive = $bindable(false),
+    translateLoading = false,
     visibility = "stay",
     onlyricschange = (_active: boolean) => {},
     onqueuechange = (_active: boolean) => {},
@@ -19,6 +20,7 @@
     lyricsActive?: boolean;
     queueActive?: boolean;
     translateActive?: boolean;
+    translateLoading?: boolean;
     visibility?: "stay" | "hover";
     onlyricschange?: (active: boolean) => void;
     onqueuechange?: (active: boolean) => void;
@@ -112,6 +114,7 @@
     ? 'tools-hover'
     : 'pointer-events-none'}"
   class:tools-revealed={visibility === "hover" && revealed}
+  role="presentation"
   onpointerenter={showTools}
   onpointermove={() => {
     if (!revealed || hideTimer !== undefined) showTools();
@@ -137,7 +140,11 @@
         title={tool.label}
         onclick={tool.onclick}
       >
-        <Icon size={21} weight="regular" />
+        <Icon
+          size={21}
+          weight="regular"
+          class={tool.id === "translate" && translateLoading ? "animate-pulse" : undefined}
+        />
         {#if tool.active}
           <span
             class="pointer-events-none absolute bottom-[3px] left-1/2 size-1 -translate-x-1/2 rounded-full bg-fg"

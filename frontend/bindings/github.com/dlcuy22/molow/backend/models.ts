@@ -240,8 +240,8 @@ export interface LyricsCacheClear {
 
 /**
  * LyricsSettings carries the lyric-provider configuration. Providers maps the
- * chain names ("petitlyrics", "betterlyrics", "lyricsplus", "kugou", "lrclib")
- * to their toggles, all on unless the user says otherwise. SaveLocation is
+ * chain names ("unison", "petitlyrics", "betterlyrics", "lyricsplus", "kugou",
+ * "lrclib") to their toggles, all on unless the user says otherwise. SaveLocation is
  * "lyrics" (a lyrics/ folder in the track's own directory) or "beside" (the
  * .lrc next to the file). Folder is where YouTube Music references cache their
  * <videoId>.lrc; an empty value keeps the default under the config dir.
@@ -263,6 +263,8 @@ export interface LyricsCacheClear {
  * KaraokeStyle picks how word-synced lyrics highlight each word: "performance"
  * fades word opacity on the compositor, while "quality" sweeps a left-to-right
  * gradient across the word and animates instrumental note progress.
+ * TranslationLanguage is the target BCP-47 code for lyric translation (default
+ * "en"), and TranslationProvider chooses "auto", "unison", or "google".
  */
 export interface LyricsSettings {
     "providers": { [_ in string]?: boolean } | null;
@@ -274,6 +276,8 @@ export interface LyricsSettings {
     "autoSpacing": boolean;
     "wordSweep": string;
     "karaokeStyle": string;
+    "translationLanguage": string;
+    "translationProvider": string;
 }
 
 /**

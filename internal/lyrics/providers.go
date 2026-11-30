@@ -19,9 +19,10 @@ import (
 
 // TrackMeta is the search record one provider query is built from.
 type TrackMeta struct {
-	Title  string
-	Artist string
-	Album  string
+	VideoID string
+	Title   string
+	Artist  string
+	Album   string
 	// DurationSec is the sound's length; 0 means unknown, and providers that
 	// rely on it skip their duration-dependent steps.
 	DurationSec int
@@ -31,6 +32,7 @@ type TrackMeta struct {
 // rather than loose constants so a test server can take over the whole chain;
 // production reads the defaults below and never changes them.
 type providerEndpoints struct {
+	unison       string   // Unison lyrics GET URL
 	betterLyrics string   // full getLyrics URL
 	lyricsPlus   []string // mirror bases
 	binimum      string   // search base
@@ -43,6 +45,7 @@ type providerEndpoints struct {
 }
 
 var providersEnd = providerEndpoints{
+	unison:       "https://unison.betterlyrics.org/lyrics",
 	betterLyrics: "https://lyrics-api.boidu.dev/getLyrics",
 	lyricsPlus: []string{
 		"https://lyricsplus.binimum.org",
@@ -60,9 +63,8 @@ var providersEnd = providerEndpoints{
 }
 
 // ChainProviders is the order the chain runs in, and a lower index wins a tie.
-// PetitLyrics goes first, because its word-synced sheet ends the run and
-// usually arrives in under a second.
-var ChainProviders = []string{"petitlyrics", "betterlyrics", "lyricsplus", "kugou", "lrclib"}
+// Unison and PetitLyrics lead because syllable/word-synced hits end the run.
+var ChainProviders = []string{"unison", "petitlyrics", "betterlyrics", "lyricsplus", "kugou", "lrclib"}
 
 // ChainBudget is the most one whole chain run may take, so a slow provider
 // cannot outlast the patience a track change gets. providerTimeout is the
@@ -137,6 +139,7 @@ func Fetch(ctx context.Context, h *http.Client, meta TrackMeta, enabled map[stri
 // fetchOne runs a named provider's query.
 func fetchOne(cxt context.Context, h *http.Client, name string, meta TrackMeta) (string, error) {
 	f := map[string]func(context.Context, *http.Client, TrackMeta) (string, error){
+		"unison":       fetchUnison,
 		"petitlyrics":  fetchPetitLyrics,
 		"betterlyrics": fetchBetterLyrics,
 		"lyricsplus":   fetchLyricsPlus,
@@ -253,6 +256,109 @@ func unique(in []string) []string {
 	}
 
 	return out
+}
+
+type unisonResponse struct {
+	Success bool `json:"success"`
+	Data    struct {
+		VideoID   string `json:"videoId"`
+		Lyrics    string `json:"lyrics"`
+		Format    string `json:"format"`
+		Language  string `json:"language"`
+		Submitter *struct {
+			DisplayName string `json:"displayName"`
+			KeyID       string `json:"keyId"`
+		} `json:"submitter"`
+	} `json:"data"`
+}
+
+func fetchUnison(ctx context.Context, h *http.Client, meta TrackMeta) (string, error) {
+	if providersEnd.unison == "" {
+		return "", fmt.Errorf("no lyrics")
+	}
+	attempts := make([]url.Values, 0, 3)
+	if meta.VideoID != "" {
+		q := url.Values{}
+		q.Set("v", meta.VideoID)
+		if meta.Title != "" {
+			q.Set("song", meta.Title)
+		}
+		if artist := PrimaryArtist(meta.Artist); artist != "" {
+			q.Set("artist", artist)
+		}
+		if meta.Album != "" {
+			q.Set("album", meta.Album)
+		}
+		if meta.DurationSec > 0 {
+			q.Set("duration", strconv.Itoa(meta.DurationSec))
+		}
+		attempts = append(attempts, q)
+	}
+	for _, pair := range pairs(meta, 2) {
+		q := url.Values{}
+		q.Set("song", pair[1])
+		q.Set("artist", pair[0])
+		if meta.Album != "" {
+			q.Set("album", meta.Album)
+		}
+		if meta.DurationSec > 0 {
+			q.Set("duration", strconv.Itoa(meta.DurationSec))
+		}
+		attempts = append(attempts, q)
+	}
+
+	for _, q := range attempts {
+		var body unisonResponse
+		if err := getJSON(ctx, h, providersEnd.unison+"?"+q.Encode(), &body); err != nil {
+			continue
+		}
+		raw := strings.TrimSpace(body.Data.Lyrics)
+		if raw == "" {
+			continue
+		}
+		credit := &UnisonCredit{VideoID: body.Data.VideoID}
+		if body.Data.Submitter != nil {
+			credit.Submitter = body.Data.Submitter.DisplayName
+			credit.SubmitterKey = body.Data.Submitter.KeyID
+		}
+		if credit.VideoID == "" {
+			credit.VideoID = meta.VideoID
+		}
+		if credit.VideoID == "" && credit.Submitter == "" && credit.SubmitterKey == "" {
+			credit = nil
+		}
+
+		isTTML := strings.EqualFold(body.Data.Format, "ttml") || strings.HasPrefix(raw, "<tt")
+		if isTTML {
+			if doc := ParseTTML(raw); doc != nil {
+				if doc.Language == "" {
+					doc.Language = strings.TrimSpace(body.Data.Language)
+				}
+				doc.Unison = credit
+				return Serialize(doc), nil
+			}
+			continue
+		}
+
+		var header strings.Builder
+		if lang := strings.TrimSpace(body.Data.Language); lang != "" {
+			header.WriteString(langTagPrefix + lang + "]\n")
+		}
+		if credit != nil {
+			if credit.VideoID != "" {
+				header.WriteString(unisonVideoTagPrefix + strings.TrimSpace(credit.VideoID) + "]\n")
+			}
+			if credit.Submitter != "" {
+				header.WriteString(unisonSubmitterTagPrefix + sanitizeHeaderVal(credit.Submitter) + "]\n")
+			}
+			if credit.SubmitterKey != "" {
+				header.WriteString(unisonSubmitterKeyPrefix + strings.TrimSpace(credit.SubmitterKey) + "]\n")
+			}
+		}
+		return header.String() + raw, nil
+	}
+
+	return "", fmt.Errorf("no lyrics")
 }
 
 func fetchBetterLyrics(cxt context.Context, h *http.Client, meta TrackMeta) (string, error) {

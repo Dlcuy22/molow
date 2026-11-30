@@ -4,6 +4,7 @@
   import { get } from "svelte/store";
   import SpeakerHigh from "phosphor-svelte/lib/SpeakerHigh";
   import SpeakerSlash from "phosphor-svelte/lib/SpeakerSlash";
+  import WarningCircle from "phosphor-svelte/lib/WarningCircle";
   import {
     connect,
     commands,
@@ -50,6 +51,7 @@
     cachedAccents,
     loadAccents,
     loadLyrics,
+    translateLyrics,
     addLibrary,
     addNavidromeLibrary,
     createLibrary,
@@ -179,6 +181,9 @@
   const lyricsLoading = $derived(
     snap.path !== "" && lyricsSettledPath !== snap.path,
   );
+  let translateLoading = $state(false);
+  let translateSeq = 0;
+  let translatedKey = "";
   let accents = $state<string[]>([]);
   let liked = $state(false);
 
@@ -356,6 +361,61 @@
       });
     }),
   );
+
+  const translationPrefsKey = $derived(
+    `${$appSettings.playback.lyrics.translationLanguage ?? "en"}:${$appSettings.playback.lyrics.translationProvider ?? "auto"}`,
+  );
+
+  $effect(() => {
+    const active = Boolean($sessionState.translateLyrics);
+    const mounted = playerMounted;
+    const path = lyricPath;
+    const doc = lyrics;
+    const prefs = translationPrefsKey;
+    if (!active || !mounted || path === "" || doc === null) {
+      if (!active) {
+        translatedKey = "";
+      }
+      translateSeq++;
+      translateLoading = false;
+      return;
+    }
+    const key = `${path}|${doc.source}|${prefs}`;
+    if (translatedKey === key) {
+      return;
+    }
+    translatedKey = key;
+    const seq = ++translateSeq;
+    translateLoading = true;
+    void waitForSettingsSave()
+      .then(() => {
+        if (seq !== translateSeq || lyricPath !== path) {
+          return null;
+        }
+        return translateLyrics(path);
+      })
+      .then((nextDoc) => {
+        if (seq !== translateSeq || lyricPath !== path) {
+          return;
+        }
+        translateLoading = false;
+        if (nextDoc !== null) {
+          setLyrics(path, nextDoc);
+        }
+      })
+      .catch(() => {
+        if (seq !== translateSeq || lyricPath !== path) {
+          return;
+        }
+        translateLoading = false;
+        showToast({
+          key: "lyrics-translate",
+          kind: "message",
+          label: "Could not translate lyrics",
+          icon: WarningCircle,
+        });
+      });
+  });
 
   let accentId = "";
   $effect(() => {
@@ -1231,6 +1291,7 @@
     {snap}
     {lyrics}
     {lyricsLoading}
+    {translateLoading}
     stops={accents}
     open={playerOpen}
     onclose={closePlayer}

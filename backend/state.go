@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // stateVersion is the schema version of the state document, the same role
@@ -174,7 +175,18 @@ func saveSessionState(s SessionState) error {
 		return err
 	}
 
-	return os.Rename(name, p)
+	// Retry briefly on Windows where antivirus or indexers can hold a
+	// transient lock on the temp file or target during atomic replace.
+	var renameErr error
+	for attempt := range 4 {
+		if renameErr = os.Rename(name, p); renameErr == nil {
+			return nil
+		}
+		time.Sleep(time.Duration(attempt+1) * 15 * time.Millisecond)
+	}
+	os.Remove(name)
+
+	return renameErr
 }
 
 // Sidebar width bounds are the resize handle's own range in the frontend, so a

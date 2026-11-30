@@ -117,7 +117,7 @@ export const appSettings = writable<AppSettings>({
     queueCoverBarsAccuracy: "partial",
     disableEffectsLevelMeter: false,
     lyrics: {
-      providers: { petitlyrics: true, betterlyrics: true, lyricsplus: true, kugou: true, lrclib: true },
+      providers: { unison: true, petitlyrics: true, betterlyrics: true, lyricsplus: true, kugou: true, lrclib: true },
       petitLyricsDelayMs: 0,
       saveLocation: "lyrics",
       folder: "",
@@ -126,6 +126,8 @@ export const appSettings = writable<AppSettings>({
       autoSpacing: false,
       wordSweep: "both",
       karaokeStyle: "quality",
+      translationLanguage: "en",
+      translationProvider: "auto",
     },
   },
   stream: { trackCacheMaxMb: 512 },

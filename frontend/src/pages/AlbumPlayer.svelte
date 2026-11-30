@@ -44,6 +44,7 @@
     snap,
     lyrics = null,
     lyricsLoading = false,
+    translateLoading = false,
     stops = [],
     open = true,
     onclose = () => {},
@@ -55,6 +56,7 @@
     snap: Snapshot;
     lyrics?: Lyrics | null;
     lyricsLoading?: boolean;
+    translateLoading?: boolean;
     stops?: string[];
     open?: boolean;
     onclose?: () => void;
@@ -95,6 +97,29 @@
   const lines = $derived(lyrics?.lines ?? []);
   const providerCredit = $derived(lyricProviderInfo(lyrics?.provider));
   const syncLabel = $derived(lyrics ? lyricSyncLabel(lines, lyrics.synced) : null);
+  const translateVisible = $derived($sessionState.translateLyrics ?? false);
+  const hasMultiAgent = $derived(
+    lines.some((l) => l.agent && l.agent !== "v1" && l.agent !== "v1000" && l.agent !== "v2000"),
+  );
+  function lineAlign(agent: string | undefined): "left" | "center" | "right" {
+    if (agent === "v1000" || agent === "v2000") {
+      return hasMultiAgent ? "center" : "left";
+    }
+    if (agent && agent !== "v1") {
+      return "right";
+    }
+    return "left";
+  }
+  const unisonSongUrl = $derived(
+    lyrics?.provider === "unison" && lyrics.unison?.videoId
+      ? `https://unison.betterlyrics.org/song/${encodeURIComponent(lyrics.unison.videoId)}`
+      : providerCredit?.url,
+  );
+  const unisonCuratorUrl = $derived(
+    lyrics?.provider === "unison" && lyrics.unison?.submitterKey
+      ? `https://unison.betterlyrics.org/curator/${encodeURIComponent(lyrics.unison.submitterKey)}`
+      : null,
+  );
 
   // Hold the loading state long enough for the player to park on the left and
   // the spinner to enter cleanly, then fade the spinner out before mounting
@@ -796,9 +821,14 @@
         >
           {#each lines as line, i (line.timeMs + ":" + i)}
             {@const tiers = lyricTiers(line)}
+            {@const align = lineAlign(line.agent)}
             <div
               bind:this={pairEls[i]}
               class="flex flex-col gap-[2px]"
+              class:items-end={align === "right"}
+              class:items-center={align === "center"}
+              class:text-right={align === "right"}
+              class:text-center={align === "center"}
               class:lyric-line-active={i === active}
               class:opacity-100={i === active}
               class:opacity-[0.28]={i !== active}
@@ -808,7 +838,12 @@
                      to that second, ends any browse session and centres the
                      chosen line. -->
                 <button
-                  class="cursor-pointer rounded-md border-0 bg-transparent p-0 text-left font-jp text-[clamp(24px,2.3vw,40px)] font-medium leading-[1.4] text-inherit transition-opacity hover:opacity-80"
+                  class="cursor-pointer rounded-md border-0 bg-transparent p-0 font-jp text-[clamp(24px,2.3vw,40px)] font-medium leading-[1.4] text-inherit transition-opacity hover:opacity-80 {align ===
+                  'right'
+                    ? 'text-right'
+                    : align === 'center'
+                      ? 'text-center'
+                      : 'text-left'}"
                   onclick={() => {
                     onseek(seekTargetMs(line.timeMs, lyricOffsetMs));
                     endUserScroll();
@@ -843,6 +878,11 @@
                         {@render tier(tiers[1].text, tiers[1].words, i === active && sweepBoth)}
                       </span>
                     {/if}
+                    {#if line.background?.text}
+                      <span class="mt-[2px] block font-jp text-[clamp(16px,1.5vw,26px)] font-medium leading-[1.4] text-fg/65">
+                        {@render tier(line.background.text, line.background.words, i === active)}
+                      </span>
+                    {/if}
                   {/if}
                 </button>
               {:else}
@@ -854,8 +894,13 @@
                     {@render tier(tiers[1].text, tiers[1].words, false)}
                   </p>
                 {/if}
+                {#if line.background?.text}
+                  <p class="mt-[2px] font-jp text-[clamp(16px,1.5vw,26px)] font-medium leading-[1.4] text-fg/65">
+                    {@render tier(line.background.text, line.background.words, false)}
+                  </p>
+                {/if}
               {/if}
-              {#if line.translation}
+              {#if translateVisible && line.translation}
                 <p
                   class="text-[clamp(22px,2.1vw,34px)] font-semibold leading-[1.4]"
                   class:opacity-[0.65]={i === active}
@@ -870,13 +915,20 @@
             <p class="mt-6 text-center text-[13px] text-fg/50">
               Lyrics provided by
               <a
-                href={providerCredit.url}
+                href={unisonSongUrl ?? providerCredit.url}
                 class="underline decoration-fg/30 underline-offset-2 transition-colors hover:text-fg/85 hover:decoration-fg/70 focus-visible:rounded-sm focus-visible:text-fg/85 focus-visible:outline focus-visible:outline-1 focus-visible:outline-fg/60"
                 onclick={(e) => {
                   e.preventDefault();
-                  void Browser.OpenURL(providerCredit.url);
+                  void Browser.OpenURL(unisonSongUrl ?? providerCredit.url);
                 }}
-              >{providerCredit.name}</a>{#if syncLabel} ({syncLabel}){/if}
+              >{providerCredit.name}</a>{#if lyrics?.provider === "unison" && lyrics.unison?.submitter}, submitted by {#if unisonCuratorUrl}<a
+                href={unisonCuratorUrl}
+                class="underline decoration-fg/30 underline-offset-2 transition-colors hover:text-fg/85 hover:decoration-fg/70 focus-visible:rounded-sm focus-visible:text-fg/85 focus-visible:outline focus-visible:outline-1 focus-visible:outline-fg/60"
+                onclick={(e) => {
+                  e.preventDefault();
+                  void Browser.OpenURL(unisonCuratorUrl);
+                }}
+              >{lyrics.unison.submitter}</a>{:else}{lyrics.unison.submitter}{/if}{/if}{#if syncLabel} ({syncLabel}){/if}
             </p>
           {/if}
         </div>
@@ -926,6 +978,7 @@
     bind:lyricsActive={lyricsVisible}
     bind:queueActive={queueVisible}
     translateActive={$sessionState.translateLyrics ?? false}
+    {translateLoading}
     visibility={playerToolsVisibility}
     ontranslatechange={(on) => commands.setTranslateLyrics(on)}
     {oneffects}

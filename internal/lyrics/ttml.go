@@ -8,31 +8,189 @@ import (
 
 // ParseTTML turns an Apple-Music-style TTML document into synced lines. Every
 // span with a begin and an end is one timed word, and a plain timed paragraph
-// is a line-synced line. Background vocals, translations and romanizations are
-// skipped. A nil result means there was no usable content, which is normal for
-// these endpoints.
+// is a line-synced line. Romanizations are skipped (molow handles romanization
+// offline), while agents, background vocals (x-bg), and translations are kept.
 func ParseTTML(src string) *Document {
-	var root struct {
-		XMLName xml.Name `xml:"tt"`
-		Body    struct {
-			Divs []ttmlDiv `xml:"div"`
-		} `xml:"body"`
-	}
+	var root ttmlRoot
 	if err := xml.Unmarshal([]byte(src), &root); err != nil {
 		return nil
 	}
 
 	offset := ttmlOffset(src)
+	lang := root.Lang
+	if lang == "" {
+		lang = root.Body.Lang
+	}
+	agents := ttmlAgentMap(root.Head.Meta.Agents)
+	headTrans := ttmlHeadTranslations(root.Head.Meta)
+
 	var lines []Line
 	for _, div := range root.Body.Divs {
-		lines = ttmlDivLines(div, offset, lines)
+		lines = ttmlDivLines(div, offset, agents, headTrans, lines)
 	}
 	if len(lines) == 0 {
 		return nil
 	}
 	setWordEnds(lines)
 
-	return &Document{Lines: lines, Synced: true, Source: "ttml"}
+	return &Document{Lines: lines, Synced: true, Source: "ttml", Language: lang}
+}
+
+type ttmlRoot struct {
+	XMLName xml.Name `xml:"tt"`
+	Lang    string
+	Head    ttmlHead `xml:"head"`
+	Body    ttmlBody `xml:"body"`
+}
+
+func (r *ttmlRoot) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
+	r.Lang = ttmlAttr(start, "lang")
+	type alias ttmlRoot
+	var a struct {
+		Head ttmlHead `xml:"head"`
+		Body ttmlBody `xml:"body"`
+	}
+	if err := d.DecodeElement(&a, &start); err != nil {
+		return err
+	}
+	r.Head = a.Head
+	r.Body = a.Body
+	return nil
+}
+
+type ttmlHead struct {
+	Meta ttmlMetadata `xml:"metadata"`
+}
+
+type ttmlMetadata struct {
+	Agents []ttmlAgent    `xml:"agent"`
+	ITunes []ttmlITunes   `xml:"iTunesMetadata"`
+	Trans  []ttmlTransSet `xml:"translations"`
+}
+
+type ttmlAgent struct {
+	ID   string
+	Type string
+}
+
+func (a *ttmlAgent) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
+	a.ID = ttmlAttr(start, "id")
+	a.Type = ttmlAttr(start, "type")
+	return d.Skip()
+}
+
+type ttmlITunes struct {
+	Trans []ttmlTransSet `xml:"translations"`
+}
+
+type ttmlTransSet struct {
+	Lang  string
+	Items []ttmlTranslation `xml:"translation"`
+}
+
+func (ts *ttmlTransSet) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
+	ts.Lang = ttmlAttr(start, "lang")
+	for {
+		tok, err := d.Token()
+		if err != nil {
+			return err
+		}
+		switch node := tok.(type) {
+		case xml.StartElement:
+			if node.Name.Local == "translation" {
+				var tr ttmlTranslation
+				if err := d.DecodeElement(&tr, &node); err != nil {
+					return err
+				}
+				ts.Items = append(ts.Items, tr)
+			} else if err := d.Skip(); err != nil {
+				return err
+			}
+		case xml.EndElement:
+			if node.Name == start.Name {
+				return nil
+			}
+		}
+	}
+}
+
+type ttmlTranslation struct {
+	Lang  string
+	For   string
+	Texts []ttmlTransText `xml:"text"`
+}
+
+func (tr *ttmlTranslation) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
+	tr.Lang = ttmlAttr(start, "lang")
+	tr.For = ttmlAttr(start, "for")
+	for {
+		tok, err := d.Token()
+		if err != nil {
+			return err
+		}
+		switch node := tok.(type) {
+		case xml.StartElement:
+			if node.Name.Local == "text" {
+				var txt ttmlTransText
+				if err := d.DecodeElement(&txt, &node); err != nil {
+					return err
+				}
+				tr.Texts = append(tr.Texts, txt)
+			} else if err := d.Skip(); err != nil {
+				return err
+			}
+		case xml.EndElement:
+			if node.Name == start.Name {
+				return nil
+			}
+		}
+	}
+}
+
+type ttmlTransText struct {
+	For  string
+	Text string
+}
+
+func (tt *ttmlTransText) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
+	tt.For = ttmlAttr(start, "for")
+	txt, _, err := decodeMixedSpans(d, start)
+	if err != nil {
+		return err
+	}
+	tt.Text = strings.TrimSpace(txt)
+	return nil
+}
+
+type ttmlBody struct {
+	Lang string
+	Divs []ttmlDiv `xml:"div"`
+}
+
+func (b *ttmlBody) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
+	b.Lang = ttmlAttr(start, "lang")
+	for {
+		tok, err := d.Token()
+		if err != nil {
+			return err
+		}
+		switch node := tok.(type) {
+		case xml.StartElement:
+			if node.Name.Local == "div" {
+				var div ttmlDiv
+				if err := d.DecodeElement(&div, &node); err != nil {
+					return err
+				}
+				b.Divs = append(b.Divs, div)
+			} else if err := d.Skip(); err != nil {
+				return err
+			}
+		case xml.EndElement:
+			if node.Name == start.Name {
+				return nil
+			}
+		}
+	}
 }
 
 type ttmlDiv struct {
@@ -41,27 +199,95 @@ type ttmlDiv struct {
 	Paras []ttmlPara `xml:"p"`
 }
 
-// ttmlDivLines flattens the div tree in document order; the agent each p
-// carries an owner for is dropped with the rest of the voice metadata.
-func ttmlDivLines(div ttmlDiv, offset float64, out []Line) []Line {
+func ttmlAgentMap(list []ttmlAgent) map[string]string {
+	if len(list) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(list))
+	solo := 0
+	for _, a := range list {
+		if a.ID == "" {
+			continue
+		}
+		if a.Type == "person" || a.Type == "character" {
+			solo++
+			out[a.ID] = "v" + strconv.Itoa(solo)
+		} else {
+			if strings.HasPrefix(a.ID, "v") && len(a.ID) > 1 {
+				out[a.ID] = a.ID
+			} else {
+				out[a.ID] = "v1000"
+			}
+		}
+	}
+	return out
+}
+
+type ttmlHeadTrans struct {
+	Lang string
+	Text string
+}
+
+func ttmlHeadTranslations(meta ttmlMetadata) map[string]ttmlHeadTrans {
+	sets := append([]ttmlTransSet{}, meta.Trans...)
+	for _, it := range meta.ITunes {
+		sets = append(sets, it.Trans...)
+	}
+	if len(sets) == 0 {
+		return nil
+	}
+	out := make(map[string]ttmlHeadTrans)
+	for _, set := range sets {
+		for _, item := range set.Items {
+			lang := item.Lang
+			if lang == "" {
+				lang = set.Lang
+			}
+			for _, t := range item.Texts {
+				key := t.For
+				if key == "" {
+					key = item.For
+				}
+				if key == "" || t.Text == "" {
+					continue
+				}
+				if _, exists := out[key]; !exists {
+					out[key] = ttmlHeadTrans{Lang: lang, Text: t.Text}
+				}
+			}
+		}
+	}
+	return out
+}
+
+// ttmlDivLines flattens the div tree in document order, inheriting the div's
+// agent when a paragraph omits its own.
+func ttmlDivLines(div ttmlDiv, offset float64, agents map[string]string, headTrans map[string]ttmlHeadTrans, out []Line) []Line {
 	for _, p := range div.Paras {
-		if line, ok := ttmlLine(p, offset); ok {
+		if p.Agent == "" {
+			p.Agent = div.Agent
+		}
+		if line, ok := ttmlLine(p, offset, agents, headTrans); ok {
 			out = append(out, line)
 		}
 	}
 	for _, nested := range div.Divs {
-		out = ttmlDivLines(nested, offset, out)
+		if nested.Agent == "" {
+			nested.Agent = div.Agent
+		}
+		out = ttmlDivLines(nested, offset, agents, headTrans, out)
 	}
 
 	return out
 }
 
 type ttmlPara struct {
-	Agent string     `xml:"agent,attr"`
-	Begin string     `xml:"begin,attr"`
-	End   string     `xml:"end,attr"`
-	Text  string     // the paragraph's spoken text, spacing preserved
-	Spans []ttmlSpan `xml:"span"`
+	Agent string
+	Key   string
+	Begin string
+	End   string
+	Text  string
+	Spans []ttmlSpan
 }
 
 // UnmarshalXML keeps the paragraph's mixed content in order. A provider writes
@@ -71,28 +297,40 @@ type ttmlPara struct {
 // the text nodes together.
 func (p *ttmlPara) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
 	p.Agent = ttmlAttr(start, "agent")
+	p.Key = ttmlAttr(start, "key")
 	p.Begin = ttmlAttr(start, "begin")
 	p.End = ttmlAttr(start, "end")
 
+	txt, spans, err := decodeMixedSpans(d, start)
+	if err != nil {
+		return err
+	}
+	p.Text = txt
+	p.Spans = spans
+	return nil
+}
+
+func decodeMixedSpans(d *xml.Decoder, start xml.StartElement) (string, []ttmlSpan, error) {
 	var text strings.Builder
+	var spans []ttmlSpan
 	for {
 		tok, err := d.Token()
 		if err != nil {
-			return err
+			return "", nil, err
 		}
 		switch node := tok.(type) {
 		case xml.StartElement:
 			if node.Name.Local != "span" {
 				if err := d.Skip(); err != nil {
-					return err
+					return "", nil, err
 				}
 				continue
 			}
 			var span ttmlSpan
 			if err := d.DecodeElement(&span, &node); err != nil {
-				return err
+				return "", nil, err
 			}
-			p.Spans = append(p.Spans, span)
+			spans = append(spans, span)
 			if ttmlSpoken(span.Role) {
 				text.WriteString(span.Text)
 			}
@@ -100,15 +338,13 @@ func (p *ttmlPara) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
 			text.Write(node)
 		case xml.EndElement:
 			if node.Name == start.Name {
-				p.Text = text.String()
-				return nil
+				return text.String(), spans, nil
 			}
 		}
 	}
 }
 
-// ttmlSpoken reports whether a span belongs on the lyric line. Background
-// vocals, translations and romanizations are timed but never drawn.
+// ttmlSpoken reports whether a span belongs on the main lyric line.
 func ttmlSpoken(role string) bool {
 	switch role {
 	case "x-bg", "x-translation", "x-roman":
@@ -131,10 +367,27 @@ func ttmlAttr(start xml.StartElement, name string) string {
 }
 
 type ttmlSpan struct {
-	Role  string `xml:"role,attr"`
-	Begin string `xml:"begin,attr"`
-	End   string `xml:"end,attr"`
-	Text  string `xml:",chardata"`
+	Role  string
+	Lang  string
+	Begin string
+	End   string
+	Text  string
+	Spans []ttmlSpan
+}
+
+func (s *ttmlSpan) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
+	s.Role = ttmlAttr(start, "role")
+	s.Lang = ttmlAttr(start, "lang")
+	s.Begin = ttmlAttr(start, "begin")
+	s.End = ttmlAttr(start, "end")
+
+	txt, spans, err := decodeMixedSpans(d, start)
+	if err != nil {
+		return err
+	}
+	s.Text = txt
+	s.Spans = spans
+	return nil
 }
 
 // ttmlOffset reads the head's `lyricOffset`, which is an attribute of a
@@ -156,26 +409,50 @@ func ttmlOffset(src string) float64 {
 }
 
 // ttmlLine builds one line from a paragraph: the direct timed spans are the
-// words, and the text they spell is the line text.
-func ttmlLine(p ttmlPara, offset float64) (Line, bool) {
+// words, x-bg spans become Background, and x-translation / header translations
+// populate Translation.
+func ttmlLine(p ttmlPara, offset float64, agents map[string]string, headTrans map[string]ttmlHeadTrans) (Line, bool) {
 	line := Line{TimeMs: toMs(ttmlTime(p.Begin) + offset)}
+	if p.Agent != "" {
+		if mapped, ok := agents[p.Agent]; ok {
+			line.Agent = mapped
+		} else {
+			line.Agent = p.Agent
+		}
+	}
 
 	for _, span := range p.Spans {
-		if !ttmlSpoken(span.Role) {
+		switch span.Role {
+		case "x-bg":
+			bgText := strings.TrimSpace(span.Text)
+			if bgText == "" {
+				continue
+			}
+			if line.Background == nil {
+				line.Background = &Background{Text: bgText}
+			} else {
+				line.Background.Text = strings.TrimSpace(line.Background.Text + " " + bgText)
+			}
+			line.Background.Words = append(line.Background.Words, collectSpanWords(span, offset)...)
+			continue
+		case "x-translation":
+			tr := strings.TrimSpace(span.Text)
+			if tr != "" && line.Translation == "" {
+				line.Translation = tr
+				line.TranslationLang = span.Lang
+			}
+			continue
+		case "x-roman":
 			continue
 		}
-		if span.Begin == "" || span.End == "" {
-			continue
+		line.Words = append(line.Words, collectSpanWords(span, offset)...)
+	}
+
+	if line.Translation == "" && p.Key != "" {
+		if ht, ok := headTrans[p.Key]; ok {
+			line.Translation = ht.Text
+			line.TranslationLang = ht.Lang
 		}
-		text := strings.TrimSpace(span.Text)
-		if text == "" {
-			continue
-		}
-		line.Words = append(line.Words, Word{
-			Text:    text,
-			StartMs: toMs(ttmlTime(span.Begin) + offset),
-			EndMs:   toMs(ttmlTime(span.End) + offset),
-		})
 	}
 
 	// The paragraph's own mixed text owns the spacing; the word list only
@@ -189,6 +466,32 @@ func ttmlLine(p ttmlPara, offset float64) (Line, bool) {
 	}
 
 	return line, true
+}
+
+func collectSpanWords(span ttmlSpan, offset float64) []Word {
+	if len(span.Spans) > 0 {
+		var words []Word
+		for _, child := range span.Spans {
+			if !ttmlSpoken(child.Role) {
+				continue
+			}
+			words = append(words, collectSpanWords(child, offset)...)
+		}
+		return words
+	}
+	if span.Begin == "" || span.End == "" {
+		return nil
+	}
+	text := strings.TrimSpace(span.Text)
+	if text == "" {
+		return nil
+	}
+
+	return []Word{{
+		Text:    text,
+		StartMs: toMs(ttmlTime(span.Begin) + offset),
+		EndMs:   toMs(ttmlTime(span.End) + offset),
+	}}
 }
 
 // ttmlTime reads the forms these documents mix: a decimal "12.34", a "12.34s",

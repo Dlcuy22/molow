@@ -73,7 +73,14 @@ func (s *PlayerService) romanizeLyrics(doc *lyrics.Document) *lyrics.Document {
 		out[i].Words = ws
 	}
 
-	return &lyrics.Document{Lines: out, Synced: doc.Synced, Source: doc.Source, Provider: doc.Provider}
+	return &lyrics.Document{
+		Lines:    out,
+		Synced:   doc.Synced,
+		Source:   doc.Source,
+		Provider: doc.Provider,
+		Language: doc.Language,
+		Unison:   doc.Unison,
+	}
 }
 
 type romanizationMode struct {

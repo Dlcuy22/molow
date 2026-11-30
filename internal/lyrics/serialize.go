@@ -16,6 +16,24 @@ func Serialize(doc *Document) string {
 	}
 
 	var b strings.Builder
+	if doc.Provider != "" {
+		b.WriteString(providerTagPrefix + strings.ToLower(strings.TrimSpace(doc.Provider)) + "]\n")
+	}
+	if doc.Language != "" {
+		b.WriteString(langTagPrefix + strings.TrimSpace(doc.Language) + "]\n")
+	}
+	if doc.Unison != nil {
+		if doc.Unison.VideoID != "" {
+			b.WriteString(unisonVideoTagPrefix + strings.TrimSpace(doc.Unison.VideoID) + "]\n")
+		}
+		if doc.Unison.Submitter != "" {
+			b.WriteString(unisonSubmitterTagPrefix + sanitizeHeaderVal(doc.Unison.Submitter) + "]\n")
+		}
+		if doc.Unison.SubmitterKey != "" {
+			b.WriteString(unisonSubmitterKeyPrefix + strings.TrimSpace(doc.Unison.SubmitterKey) + "]\n")
+		}
+	}
+
 	for _, line := range doc.Lines {
 		if line.TimeMs < 0 {
 			b.WriteString(line.Text)
@@ -27,24 +45,59 @@ func Serialize(doc *Document) string {
 		b.WriteString(line.Text)
 		b.WriteByte('\n')
 		if len(line.Words) > 0 {
-			b.WriteByte('<')
-			for i, w := range line.Words {
-				if i > 0 {
-					b.WriteByte('|')
-				}
-				b.WriteString(w.Text)
-				fmt.Fprintf(&b, ":%.3f:%.3f", float64(w.StartMs)/1000, float64(w.EndMs)/1000)
-			}
+			writeWordBlock(&b, "<", line.Words)
+		}
+		if line.Agent != "" {
+			b.WriteString("<agent:")
+			b.WriteString(sanitizeInlineVal(line.Agent))
 			b.WriteString(">\n")
 		}
+		if line.Background != nil && line.Background.Text != "" {
+			b.WriteString("<bg:")
+			b.WriteString(sanitizeInlineVal(line.Background.Text))
+			b.WriteString(">\n")
+			if len(line.Background.Words) > 0 {
+				writeWordBlock(&b, "<bgw:", line.Background.Words)
+			}
+		}
 		if line.Translation != "" {
-			b.WriteString(formatTime(line.TimeMs))
-			b.WriteString(line.Translation)
-			b.WriteByte('\n')
+			if line.TranslationLang != "" {
+				b.WriteString("<tr:")
+				b.WriteString(sanitizeInlineVal(line.TranslationLang))
+				b.WriteByte(':')
+				b.WriteString(sanitizeInlineVal(line.Translation))
+				b.WriteString(">\n")
+			} else {
+				b.WriteString(formatTime(line.TimeMs))
+				b.WriteString(line.Translation)
+				b.WriteByte('\n')
+			}
 		}
 	}
 
 	return strings.TrimSpace(b.String())
+}
+
+func writeWordBlock(b *strings.Builder, prefix string, words []Word) {
+	b.WriteString(prefix)
+	for i, w := range words {
+		if i > 0 {
+			b.WriteByte('|')
+		}
+		b.WriteString(w.Text)
+		fmt.Fprintf(b, ":%.3f:%.3f", float64(w.StartMs)/1000, float64(w.EndMs)/1000)
+	}
+	b.WriteString(">\n")
+}
+
+func sanitizeHeaderVal(s string) string {
+	s = strings.NewReplacer("\r", " ", "\n", " ", "]", ")").Replace(s)
+	return strings.TrimSpace(s)
+}
+
+func sanitizeInlineVal(s string) string {
+	s = strings.NewReplacer("\r", " ", "\n", " ", ">", "").Replace(s)
+	return strings.TrimSpace(s)
 }
 
 // formatTime is the `[mm:ss.cc]` prefix the parser and every LRC reader know.
@@ -78,14 +131,23 @@ func Quality(raw string) int {
 }
 
 // hasWords reports whether string carries word timing: a continuation block
-// `<text:startSec:endSec|...>` or an inline rich sync with `<mm:ss.xx>` tags.
+// `<text:startSec:endSec|...>` (or `<bgw:...>`) or an inline rich sync with `<mm:ss.xx>` tags.
 func hasWords(src string) bool {
-	if wordBlockLine.MatchString(src) {
-		return true
+	for _, line := range strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n") {
+		raw := strings.TrimSpace(line)
+		if raw == "" {
+			continue
+		}
+		if strings.HasPrefix(raw, "<agent:") || strings.HasPrefix(raw, "<bg:") || strings.HasPrefix(raw, "<tr:") {
+			continue
+		}
+		if strings.HasPrefix(raw, "<bgw:") || wordBlockLine.MatchString(raw) {
+			return true
+		}
+		if strings.ContainsRune(raw, '<') && wordTagTime.MatchString(raw) {
+			return true
+		}
 	}
 
-	if !strings.ContainsRune(src, '<') {
-		return false
-	}
-	return wordTagTime.MatchString(strings.TrimSpace(src))
+	return false
 }

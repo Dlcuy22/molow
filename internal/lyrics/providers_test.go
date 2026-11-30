@@ -24,6 +24,12 @@ func testClient(t *testing.T) *http.Client {
 // where the production default carries one.
 func swapEndpoints(m map[string]string) func() {
 	saved := providersEnd
+	if m != nil {
+		providersEnd.unison = ""
+	}
+	if base, ok := m["unison"]; ok {
+		providersEnd.unison = base + "/lyrics"
+	}
 	if base, ok := m["betterlyrics"]; ok {
 		providersEnd.betterLyrics = base + "/getLyrics"
 	}
@@ -221,6 +227,7 @@ func TestFetchSkipsDisabledProviders(t *testing.T) {
 	}))
 	t.Cleanup(every.Close)
 	restore := swapEndpoints(map[string]string{
+		"unison":       every.URL,
 		"betterlyrics": every.URL,
 		"lyricsplus":   every.URL,
 		"kugou":        every.URL,
@@ -230,9 +237,48 @@ func TestFetchSkipsDisabledProviders(t *testing.T) {
 
 	if _, _, err := Fetch(context.Background(), testClient(t),
 		TrackMeta{Title: "Song", Artist: "Artist"}, map[string]bool{
-			"betterlyrics": false, "lyricsplus": false, "kugou": false, "lrclib": false,
+			"unison": false, "betterlyrics": false, "lyricsplus": false, "kugou": false, "lrclib": false,
 		}, nil); err == nil {
 		t.Fatal("the chain must miss with everything disabled")
+	}
+}
+
+func TestFetchUnisonTTMLAndAttribution(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("v") != "fNiVZZSg3r4" {
+			t.Fatalf("unexpected v param: %q", r.URL.RawQuery)
+		}
+		ttml := `<tt xml:lang="id"><head><metadata><ttm:agent xml:id="v1" type="person"/><ttm:agent xml:id="v2" type="person"/></metadata></head><body><div>` +
+			`<p begin="0:30.626" end="0:34.429" ttm:agent="v1"><span begin="0:30.626" end="0:30.894">Lu</span><span begin="0:30.894" end="0:31.134">pa</span><span ttm:role="x-bg"><span begin="0:33.896" end="0:34.158">(Ra</span><span begin="0:34.158" end="0:34.429">sa)</span></span></p>` +
+			`<p begin="0:35.000" end="0:36.000" ttm:agent="v2"><span begin="0:35.000" end="0:36.000">Halo</span></p>` +
+			`</div></body></tt>`
+		_, _ = w.Write([]byte(`{"success":true,"data":{"videoId":"fNiVZZSg3r4","format":"ttml","language":"id","lyrics":` + strconv.Quote(ttml) + `,"submitter":{"displayName":"Alice","keyId":"key123"}}}`))
+	}))
+	defer srv.Close()
+	restore := swapEndpoints(map[string]string{"unison": srv.URL})
+	defer restore()
+
+	raw, source, err := Fetch(context.Background(), testClient(t), TrackMeta{VideoID: "fNiVZZSg3r4", Title: "Song", Artist: "Artist"}, nil, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if source != "unison" || Quality(raw) != 3 {
+		t.Fatalf("source=%q quality=%d", source, Quality(raw))
+	}
+	tagged := TagProvider(raw, source)
+	lines, synced, err := Parse(tagged)
+	if err != nil || !synced || len(lines) != 2 {
+		t.Fatalf("parse: lines=%+v synced=%v err=%v", lines, synced, err)
+	}
+	if lines[0].Text != "Lupa" || lines[0].Agent != "v1" || lines[1].Agent != "v2" {
+		t.Fatalf("unexpected lines: %+v", lines)
+	}
+	if lines[0].Background == nil || lines[0].Background.Text != "(Rasa)" || len(lines[0].Background.Words) != 2 {
+		t.Fatalf("unexpected bg: %+v", lines[0].Background)
+	}
+	prov, lang, credit := ParseMeta(tagged)
+	if prov != "unison" || lang != "id" || credit == nil || credit.VideoID != "fNiVZZSg3r4" || credit.Submitter != "Alice" || credit.SubmitterKey != "key123" {
+		t.Fatalf("meta = (%q, %q, %+v)", prov, lang, credit)
 	}
 }
 

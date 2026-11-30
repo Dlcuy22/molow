@@ -155,22 +155,30 @@ export function instrumentalNoteProgress(
  * end of the sheet.
  */
 export function nextClockWakeMs(
-  lines: readonly { timeMs: number; words?: readonly { startMs: number; endMs: number }[] }[],
+  lines: readonly {
+    timeMs: number;
+    words?: readonly { startMs: number; endMs: number }[];
+    background?: { words?: readonly { startMs: number; endMs: number }[] };
+  }[],
   active: number,
   t: number,
 ): number | null {
   let nextMs = Infinity;
-  const words = lines[active]?.words;
-  if (words) {
-    for (let i = 0; i < words.length; i++) {
-      const w = words[i];
+  const scanWords = (ws: readonly { startMs: number; endMs: number }[] | undefined) => {
+    if (!ws) return false;
+    for (let i = 0; i < ws.length; i++) {
+      const w = ws[i];
       if (w.startMs <= t && t < w.endMs) {
-        return 0;
+        return true;
       }
       if (w.startMs > t && w.startMs - t < nextMs) {
         nextMs = w.startMs - t;
       }
     }
+    return false;
+  };
+  if (scanWords(lines[active]?.words) || scanWords(lines[active]?.background?.words)) {
+    return 0;
   }
   for (let i = active + 1; i < lines.length; i++) {
     const timeMs = lines[i].timeMs;
@@ -191,6 +199,7 @@ export interface LyricProviderInfo {
 }
 
 const LYRIC_PROVIDERS: Record<string, LyricProviderInfo> = {
+  unison: { name: "Unison", url: "https://unison.betterlyrics.org" },
   petitlyrics: { name: "PetitLyrics", url: "https://petitlyrics.com" },
   betterlyrics: { name: "BetterLyrics", url: "https://betterlyrics.org" },
   lyricsplus: { name: "LyricsPlus", url: "https://github.com/ibratabian17/LyricsPlus" },

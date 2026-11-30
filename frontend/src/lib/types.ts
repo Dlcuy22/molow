@@ -133,12 +133,26 @@ export interface LyricWord {
   endMs: number;
 }
 
+export interface LyricBackground {
+  text: string;
+  words?: LyricWord[];
+}
+
+export interface UnisonCredit {
+  videoId?: string;
+  submitter?: string;
+  submitterKey?: string;
+}
+
 export interface LyricLine {
   timeMs: number;
   text: string;
   translation: string;
+  translationLang?: string;
   romanized?: string;
   words?: LyricWord[];
+  agent?: string;
+  background?: LyricBackground;
 }
 
 export interface Lyrics {
@@ -146,6 +160,8 @@ export interface Lyrics {
   synced: boolean;
   source: string;
   provider?: string;
+  language?: string;
+  unison?: UnisonCredit;
 }
 
 /** Accent is one ranked colour from the cover, as the album player needs it. */

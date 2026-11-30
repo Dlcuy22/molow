@@ -644,10 +644,10 @@ func TestLoadAppSettingsNormalizesTheLyricsGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	lyrics := loadAppSettings(quietLog, "loaded").Playback.Lyrics
-	if len(lyrics.Providers) != 5 {
-		t.Fatalf("providers = %v, want the five chain names", lyrics.Providers)
+	if len(lyrics.Providers) != 6 {
+		t.Fatalf("providers = %v, want the six chain names", lyrics.Providers)
 	}
-	for _, name := range []string{"betterlyrics", "lyricsplus", "kugou", "lrclib"} {
+	for _, name := range []string{"unison", "petitlyrics", "betterlyrics", "lyricsplus", "kugou", "lrclib"} {
 		if !lyrics.Providers[name] {
 			t.Fatalf("provider %q = off, want the all-on default", name)
 		}

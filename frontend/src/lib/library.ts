@@ -23,7 +23,7 @@ import type {
   Shelf as GenShelf,
   Track as GenTrack,
 } from "../../bindings/github.com/dlcuy22/molow/internal/library/models";
-import type { Album, Artist, LibraryInfo, Page, Playlist, Shelf, Track } from "./types";
+import type { Album, Artist, LibraryInfo, Lyrics, Page, Playlist, Shelf, Track } from "./types";
 import { connectActivity, upsertActivity } from "./activity";
 import { sessionState } from "./store";
 import { showToast } from "./toast";
@@ -1273,4 +1273,12 @@ export async function loadLyrics(path: string) {
   } catch {
     return null;
   }
+}
+
+export async function translateLyrics(path: string): Promise<Lyrics | null> {
+  if (path === "") {
+    return null;
+  }
+  const doc = await PlayerService.TranslateLyrics(path);
+  return doc?.synced ? (doc as Lyrics) : null;
 }

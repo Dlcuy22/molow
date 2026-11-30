@@ -18,15 +18,31 @@ import (
 	"strings"
 )
 
+// Background holds background vocals (`x-bg`) attached to a lyric line.
+type Background struct {
+	Text  string `json:"text"`
+	Words []Word `json:"words,omitempty"`
+}
+
+// UnisonCredit identifies the Unison song record and submitter for attribution.
+type UnisonCredit struct {
+	VideoID      string `json:"videoId,omitempty"`
+	Submitter    string `json:"submitter,omitempty"`
+	SubmitterKey string `json:"submitterKey,omitempty"`
+}
+
 // Line is one lyric line and its optional translation, keyed by timestamp.
 // Words holds per-word timing when word-synced; Romanized is derived at read
 // time when romanization is enabled and is never persisted on disk.
 type Line struct {
-	TimeMs      int64  `json:"timeMs"`
-	Text        string `json:"text"`
-	Translation string `json:"translation"`
-	Romanized   string `json:"romanized,omitempty"`
-	Words       []Word `json:"words,omitempty"`
+	TimeMs          int64       `json:"timeMs"`
+	Text            string      `json:"text"`
+	Translation     string      `json:"translation"`
+	TranslationLang string      `json:"translationLang,omitempty"`
+	Romanized       string      `json:"romanized,omitempty"`
+	Words           []Word      `json:"words,omitempty"`
+	Agent           string      `json:"agent,omitempty"`
+	Background      *Background `json:"background,omitempty"`
 }
 
 // Word is one sung segment of a line. End always falls back to the next word,
@@ -42,10 +58,12 @@ type Word struct {
 // file, which the player shows without following the position. Provider names
 // the upstream provider when known (e.g. "petitlyrics", "betterlyrics").
 type Document struct {
-	Lines    []Line `json:"lines"`
-	Synced   bool   `json:"synced"`
-	Source   string `json:"source"`
-	Provider string `json:"provider,omitempty"`
+	Lines    []Line        `json:"lines"`
+	Synced   bool          `json:"synced"`
+	Source   string        `json:"source"`
+	Provider string        `json:"provider,omitempty"`
+	Language string        `json:"language,omitempty"`
+	Unison   *UnisonCredit `json:"unison,omitempty"`
 }
 
 // Load finds the lyric file for mediaPath and parses it. A missing file is
@@ -59,18 +77,25 @@ func Load(mediaPath string, extraDirs ...string) (*Document, error) {
 		return nil, nil
 	}
 
-	lines, synced, provider, err := parse(main)
+	lines, synced, provider, lang, unison, err := parse(main)
 	if err != nil {
 		return nil, err
 	}
 	if translation != "" {
-		if extra, _, _, err := parse(translation); err == nil {
+		if extra, _, _, _, _, err := parse(translation); err == nil {
 			mergeTranslation(lines, extra)
 		}
 	}
 	lines = pairDuplicateTimes(lines)
 
-	return &Document{Lines: lines, Synced: synced, Source: main, Provider: provider}, nil
+	return &Document{
+		Lines:    lines,
+		Synced:   synced,
+		Source:   main,
+		Provider: provider,
+		Language: lang,
+		Unison:   unison,
+	}, nil
 }
 
 // LoadRef is the local-file lookup for a reference the music folders do not
@@ -83,13 +108,20 @@ func LoadRef(id string, dirs []string) (*Document, error) {
 		return nil, nil
 	}
 
-	lines, synced, provider, err := parse(main)
+	lines, synced, provider, lang, unison, err := parse(main)
 	if err != nil {
 		return nil, err
 	}
 	lines = pairDuplicateTimes(lines)
 
-	return &Document{Lines: lines, Synced: synced, Source: main, Provider: provider}, nil
+	return &Document{
+		Lines:    lines,
+		Synced:   synced,
+		Source:   main,
+		Provider: provider,
+		Language: lang,
+		Unison:   unison,
+	}, nil
 }
 
 // Write stores raw lyric text at path, atomically. Sidecar writes go through
@@ -151,9 +183,13 @@ var (
 	wordBlockLine = regexp.MustCompile(`(?m)^<[^>\[\]]*[:|][^>\[\]]*>$`)
 )
 
-// providerTagPrefix is the LRC metadata header written on fetched sidecars so
-// restarts and per-provider adjustments remember which provider supplied them.
-const providerTagPrefix = "[re:molow/"
+const (
+	providerTagPrefix         = "[re:molow/"
+	langTagPrefix             = "[lang:"
+	unisonVideoTagPrefix      = "[unison-video:"
+	unisonSubmitterTagPrefix  = "[unison-submitter:"
+	unisonSubmitterKeyPrefix  = "[unison-submitter-key:"
+)
 
 // TagProvider prepends the provider metadata tag to a fetched LRC sheet.
 func TagProvider(raw, provider string) string {
@@ -169,32 +205,56 @@ func TagProvider(raw, provider string) string {
 	return providerTagPrefix + provider + "]\n" + raw
 }
 
+// ParseMeta reads provider, language, and Unison attribution metadata tags from src.
+func ParseMeta(src string) (provider, lang string, unison *UnisonCredit) {
+	var credit UnisonCredit
+	hasUnison := false
+	for _, line := range strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n") {
+		raw := strings.TrimSpace(line)
+		if !strings.HasPrefix(raw, "[") || !strings.HasSuffix(raw, "]") {
+			continue
+		}
+		inner := raw[1 : len(raw)-1]
+		switch {
+		case len(raw) > len(providerTagPrefix)+1 && strings.EqualFold(raw[:len(providerTagPrefix)], providerTagPrefix):
+			provider = strings.ToLower(strings.TrimSpace(raw[len(providerTagPrefix) : len(raw)-1]))
+		case len(raw) > len(langTagPrefix)+1 && strings.EqualFold(raw[:len(langTagPrefix)], langTagPrefix):
+			lang = strings.TrimSpace(inner[len("lang:"):])
+		case len(raw) > len(unisonVideoTagPrefix)+1 && strings.EqualFold(raw[:len(unisonVideoTagPrefix)], unisonVideoTagPrefix):
+			credit.VideoID = strings.TrimSpace(inner[len("unison-video:"):])
+			hasUnison = hasUnison || credit.VideoID != ""
+		case len(raw) > len(unisonSubmitterTagPrefix)+1 && strings.EqualFold(raw[:len(unisonSubmitterTagPrefix)], unisonSubmitterTagPrefix):
+			credit.Submitter = strings.TrimSpace(inner[len("unison-submitter:"):])
+			hasUnison = hasUnison || credit.Submitter != ""
+		case len(raw) > len(unisonSubmitterKeyPrefix)+1 && strings.EqualFold(raw[:len(unisonSubmitterKeyPrefix)], unisonSubmitterKeyPrefix):
+			credit.SubmitterKey = strings.TrimSpace(inner[len("unison-submitter-key:"):])
+			hasUnison = hasUnison || credit.SubmitterKey != ""
+		}
+	}
+	if provider == "" && looksLikePetitLyrics(src) {
+		provider = "petitlyrics"
+	}
+	if hasUnison {
+		unison = &credit
+	}
+
+	return provider, lang, unison
+}
+
 // parse reads the lyric file at path. It is the disk half of Parse.
-func parse(path string) ([]Line, bool, string, error) {
+func parse(path string) ([]Line, bool, string, string, *UnisonCredit, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, false, "", err
+		return nil, false, "", "", nil, err
 	}
 	src := string(raw)
 	lines, synced, err := Parse(src)
 	if err != nil {
-		return nil, false, "", err
+		return nil, false, "", "", nil, err
 	}
+	provider, lang, unison := ParseMeta(src)
 
-	return lines, synced, parseProvider(src), nil
-}
-
-// parseProvider returns the provider recorded in src, or infers "petitlyrics"
-// for legacy untagged sidecars written before provider headers existed.
-func parseProvider(src string) string {
-	if p := parseExplicitProvider(src); p != "" {
-		return p
-	}
-	if looksLikePetitLyrics(src) {
-		return "petitlyrics"
-	}
-
-	return ""
+	return lines, synced, provider, lang, unison, nil
 }
 
 func parseExplicitProvider(src string) string {
@@ -214,13 +274,20 @@ func parseExplicitProvider(src string) string {
 	return ""
 }
 
+func isContinuationTag(raw string) bool {
+	return strings.HasPrefix(raw, "<agent:") ||
+		strings.HasPrefix(raw, "<bg:") ||
+		strings.HasPrefix(raw, "<bgw:") ||
+		strings.HasPrefix(raw, "<tr:")
+}
+
 // looksLikePetitLyrics identifies legacy untagged PetitLyrics word-block LRC
 // files: petitToLRC trims trailing decimal zeros ("1.7", "34"), whereas every
 // other word-synced serializer formats fixed 3-decimal seconds ("1.700").
 func looksLikePetitLyrics(src string) bool {
 	for _, block := range strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n") {
 		raw := strings.TrimSpace(block)
-		if !wordBlockLine.MatchString(raw) {
+		if isContinuationTag(raw) || !wordBlockLine.MatchString(raw) {
 			continue
 		}
 		for _, seg := range strings.Split(strings.TrimSuffix(strings.TrimPrefix(raw, "<"), ">"), "|") {
@@ -267,15 +334,53 @@ func Parse(src string) ([]Line, bool, error) {
 		}
 		locs := timestamp.FindAllStringSubmatchIndex(raw, -1)
 		if len(locs) == 0 {
-			// Metadata such as [ar:Artist] and a genuinely untimed line both
-			// land here; a leading bracket with a colon is always metadata.
-			if strings.HasPrefix(raw, "[") && strings.Contains(raw[:min(len(raw), 6)], ":") {
+			// Metadata such as [ar:Artist], [lang:en], [unison-video:...] and a
+			// genuinely untimed line both land here; a bracketed [key:value] line
+			// without a timestamp is metadata.
+			if strings.HasPrefix(raw, "[") && strings.HasSuffix(raw, "]") && strings.Contains(raw, ":") {
 				continue
 			}
-			// A word block, `<word:start:end|...>`, belongs to the timestamped
-			// line above it. Inline rich sync, `<mm:ss.xx>word ...`, carries
-			// its own time tags.
+			// Continuation lines attach metadata/words to the line above, and
+			// inline rich sync `<mm:ss.xx>word ...` carries its own time tags.
 			switch {
+			case strings.HasPrefix(raw, "<agent:") && strings.HasSuffix(raw, ">") && len(out) > 0:
+				agent := strings.TrimSpace(raw[len("<agent:") : len(raw)-1])
+				if agent != "" {
+					out[len(out)-1].Agent = agent
+				}
+				continue
+			case strings.HasPrefix(raw, "<bg:") && strings.HasSuffix(raw, ">") && len(out) > 0:
+				bgText := strings.TrimSpace(raw[len("<bg:") : len(raw)-1])
+				if bgText != "" {
+					i := len(out) - 1
+					if out[i].Background == nil {
+						out[i].Background = &Background{}
+					}
+					out[i].Background.Text = bgText
+				}
+				continue
+			case strings.HasPrefix(raw, "<bgw:") && strings.HasSuffix(raw, ">") && len(out) > 0:
+				payload := raw[len("<bgw:") : len(raw)-1]
+				if words, ok := parseWordBlock("<" + payload + ">"); ok {
+					i := len(out) - 1
+					if out[i].Background == nil {
+						out[i].Background = &Background{}
+					}
+					out[i].Background.Words = words
+				}
+				continue
+			case strings.HasPrefix(raw, "<tr:") && strings.HasSuffix(raw, ">") && len(out) > 0:
+				payload := raw[len("<tr:") : len(raw)-1]
+				if sep := strings.IndexByte(payload, ':'); sep >= 0 {
+					lang := strings.TrimSpace(payload[:sep])
+					trText := strings.TrimSpace(payload[sep+1:])
+					if trText != "" {
+						i := len(out) - 1
+						out[i].TranslationLang = lang
+						out[i].Translation = trText
+					}
+				}
+				continue
 			case wordBlockLine.MatchString(raw) && len(out) > 0:
 				words, ok := parseWordBlock(raw)
 				if ok {
@@ -456,21 +561,27 @@ func setWordEnds(lines []Line) {
 		nextLine[i] = next
 	}
 	for i := range lines {
-		ws := lines[i].Words
-		for j := range ws {
-			if ws[j].EndMs > ws[j].StartMs || ws[j].EndMs < 0 {
-				continue
-			}
-			if j+1 < len(ws) {
-				ws[j].EndMs = ws[j+1].StartMs
-				continue
-			}
-			if nextLine[i] > ws[j].StartMs {
-				ws[j].EndMs = nextLine[i]
-				continue
-			}
-			ws[j].EndMs = ws[j].StartMs + 500
+		fillWordSliceEnds(lines[i].Words, nextLine[i])
+		if lines[i].Background != nil {
+			fillWordSliceEnds(lines[i].Background.Words, nextLine[i])
 		}
+	}
+}
+
+func fillWordSliceEnds(ws []Word, nextLineMs int64) {
+	for j := range ws {
+		if ws[j].EndMs > ws[j].StartMs || ws[j].EndMs < 0 {
+			continue
+		}
+		if j+1 < len(ws) {
+			ws[j].EndMs = ws[j+1].StartMs
+			continue
+		}
+		if nextLineMs > ws[j].StartMs {
+			ws[j].EndMs = nextLineMs
+			continue
+		}
+		ws[j].EndMs = ws[j].StartMs + 500
 	}
 }
 

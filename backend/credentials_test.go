@@ -81,8 +81,11 @@ func isolateConfig(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("XDG_CACHE_HOME", dir)
+	t.Setenv("XDG_DATA_HOME", dir)
 	t.Setenv("HOME", dir)
 	t.Setenv("AppData", dir)
+	t.Setenv("LocalAppData", dir)
 	setKeyStoreForTest(t, newMemKeyStore())
 	return dir
 }

@@ -9,6 +9,7 @@ import (
 // TestClearLyricsCacheRemovesOnlyTopLevelSidecars pins the safe scope: the
 // folder is user-chosen, so a nested sheet and an unrelated file must survive.
 func TestClearLyricsCacheRemovesOnlyTopLevelSidecars(t *testing.T) {
+	isolateConfig(t)
 	dir := t.TempDir()
 	nested := filepath.Join(dir, "keep")
 	if err := os.Mkdir(nested, 0o755); err != nil {

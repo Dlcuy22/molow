@@ -902,7 +902,7 @@
               {/if}
               {#if translateVisible && line.translation}
                 <p
-                  class="text-[clamp(22px,2.1vw,34px)] font-semibold leading-[1.4]"
+                  class="text-[clamp(15px,1.45vw,24px)] font-semibold leading-[1.4]"
                   class:opacity-[0.65]={i === active}
                   class:opacity-20={i !== active}
                 >

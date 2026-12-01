@@ -13,6 +13,7 @@
   import { commands, spectrumConfig, appSettings, sessionState } from "../lib/store";
   import { formatTime } from "../lib/format";
   import { cycleRepeatMode, repeatLabel } from "../lib/repeat";
+  import { computeSyncAction, estimateAudioMs, videoStreamUrl } from "../lib/video-sync";
   import RepeatIcon from "../lib/ui/RepeatIcon.svelte";
   import ShuffleIcon from "../lib/ui/ShuffleIcon.svelte";
   import {
@@ -97,6 +98,79 @@
     $appSettings.general.bgGenerator === "gradient" ? "gradient" : "image",
   );
   const bgShader = $derived($appSettings.general.bgShader ?? false);
+  const videoQuality = $derived($appSettings.playback.videoQuality || "480p");
+  const videoSrc = $derived(open ? videoStreamUrl(snap.path, videoQuality) : null);
+
+  let videoEl = $state<HTMLVideoElement | null>(null);
+  let videoReady = $state(false);
+  let videoWaiting = $state(false);
+  let videoFailed = $state(false);
+  let videoDims = $state<{ width: number; height: number } | null>(null);
+  let snapAtMs = $state(performance.now());
+  let lastVideoSeekAtMs = 0;
+
+  const videoActive = $derived(Boolean(videoSrc && videoReady && !videoFailed));
+  const videoLoading = $derived(Boolean(videoSrc && !videoFailed && (!videoReady || videoWaiting)));
+  const isPortraitVideo = $derived(videoDims !== null && videoDims.height > videoDims.width);
+  const videoAspect = $derived(
+    videoDims ? `${videoDims.width} / ${videoDims.height}` : "1 / 1",
+  );
+
+  $effect.pre(() => {
+    void snap.position;
+    void snap.state;
+    void snap.path;
+    snapAtMs = performance.now();
+  });
+
+  $effect.pre(() => {
+    void videoSrc;
+    videoReady = false;
+    videoWaiting = false;
+    videoFailed = false;
+    videoDims = null;
+    lastVideoSeekAtMs = 0;
+  });
+
+  function syncVideo() {
+    if (!videoEl || !videoReady || videoFailed || !open || !videoSrc) return;
+    const nowMs = performance.now();
+    const playing = snap.state === "playing";
+    const audioMs = estimateAudioMs(snap.position, snapAtMs, nowMs, playing);
+    const action = computeSyncAction(audioMs, videoEl.currentTime || 0, playing);
+
+    if (action.kind === "seek") {
+      if (!videoEl.seeking && videoEl.readyState >= 1 && nowMs - lastVideoSeekAtMs >= 1500) {
+        lastVideoSeekAtMs = nowMs;
+        videoEl.playbackRate = 1;
+        videoEl.currentTime = action.targetSec;
+      }
+    } else if (videoEl.playbackRate !== action.playbackRate) {
+      videoEl.playbackRate = action.playbackRate;
+    }
+
+    if (playing) {
+      if (videoEl.paused && videoEl.readyState >= 2) {
+        void videoEl.play().catch(() => {});
+      }
+    } else if (!videoEl.paused) {
+      videoEl.pause();
+    }
+  }
+
+  $effect(() => {
+    void snap.position;
+    void snap.state;
+    void videoReady;
+    void open;
+    syncVideo();
+  });
+
+  $effect(() => {
+    if (!open || !videoActive || snap.state !== "playing") return;
+    const id = setInterval(syncVideo, 120);
+    return () => clearInterval(id);
+  });
 
   const lines = $derived(lyrics?.lines ?? []);
   const providerCredit = $derived(lyricProviderInfo(lyrics?.provider));
@@ -694,7 +768,70 @@
     class="player-stage absolute left-1/2 top-1/2 w-[clamp(240px,min(28.2vw,50vh),520px)]"
     style="transform: translate3d({playerStageX}, -50%, 0)"
   >
-      <Cover id={heldCoverId} alt={snap.album} size={520} radius={16} fill class="w-full" />
+      {#if !videoActive}
+        <div class="relative w-full">
+          <Cover id={heldCoverId} alt={snap.album} size={520} radius={16} fill class="w-full" />
+          {#if videoLoading}
+            <div
+              class="pointer-events-none absolute inset-0 grid place-items-center rounded-[16px] bg-black/35"
+              aria-hidden="true"
+            >
+              <LoadingSpinner size={28} label="Loading video" />
+            </div>
+          {/if}
+        </div>
+      {/if}
+      {#if videoSrc && !videoFailed}
+        <div
+          class={videoActive
+            ? isPortraitVideo
+              ? "relative mx-auto h-[clamp(240px,min(28.2vw,50vh),520px)] max-w-full overflow-hidden bg-black/40"
+              : "relative w-full overflow-hidden bg-black/40"
+            : "pointer-events-none absolute h-px w-px overflow-hidden opacity-0"}
+          style:aspect-ratio={videoActive ? videoAspect : undefined}
+        >
+          <video
+            bind:this={videoEl}
+            src={videoSrc}
+            muted
+            playsinline
+            preload="auto"
+            class="h-full w-full object-contain"
+            onloadedmetadata={() => {
+              if (videoEl && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+                videoDims = { width: videoEl.videoWidth, height: videoEl.videoHeight };
+              }
+            }}
+            oncanplay={() => {
+              videoReady = true;
+              videoWaiting = false;
+              syncVideo();
+            }}
+            onplaying={() => {
+              videoWaiting = false;
+            }}
+            onwaiting={() => {
+              videoWaiting = true;
+            }}
+            onseeked={() => {
+              videoWaiting = false;
+            }}
+            onerror={() => {
+              videoFailed = true;
+              videoReady = false;
+              videoWaiting = false;
+            }}
+          ></video>
+          {#if videoActive && videoWaiting}
+            <div
+              class="pointer-events-none absolute inset-0 grid place-items-center bg-black/35"
+              aria-hidden="true"
+            >
+              <LoadingSpinner size={28} label="Buffering video" />
+            </div>
+          {/if}
+        </div>
+      {/if}
 
       <Marquee
         text={snap.title || "Nothing playing"}

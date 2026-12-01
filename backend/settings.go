@@ -70,6 +70,7 @@ type PlaybackSettings struct {
 	QueueCoverBars           bool              `json:"queueCoverBars"`
 	QueueCoverBarsAccuracy   string            `json:"queueCoverBarsAccuracy"`
 	DisableEffectsLevelMeter bool              `json:"disableEffectsLevelMeter"`
+	VideoQuality             string            `json:"videoQuality"`
 	Lyrics                   LyricsSettings    `json:"lyrics"`
 }
 
@@ -179,6 +180,7 @@ func defaultAppSettings() AppSettings {
 			QueueCoverBars:           true,
 			QueueCoverBarsAccuracy:   "partial",
 			DisableEffectsLevelMeter: true,
+			VideoQuality:             "480p",
 			Lyrics:                   defaultLyricsSettings(),
 		},
 		Stream: StreamSettings{
@@ -361,6 +363,12 @@ func normalizeAppSettings(s AppSettings, present *settingsFieldPresence) AppSett
 	case "partial", "accurate":
 	default:
 		s.Playback.QueueCoverBarsAccuracy = def.Playback.QueueCoverBarsAccuracy
+	}
+
+	switch s.Playback.VideoQuality {
+	case "off", "360p", "480p", "720p", "1080p":
+	default:
+		s.Playback.VideoQuality = def.Playback.VideoQuality
 	}
 
 	s.Playback.Lyrics = normalizeLyricsSettings(s.Playback.Lyrics, def.Playback.Lyrics)

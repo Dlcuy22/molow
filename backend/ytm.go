@@ -438,6 +438,7 @@ type ytmProvider struct {
 	clientResolver func(ref string) (*ytm.Client, error)
 	defaultClient  func() *ytm.Client
 	resolve        func(context.Context, string) (*ytm.Streams, error)
+	resolveVideo   func(context.Context, string, ytm.StreamOptions) (*ytm.Streams, error)
 	search         func(context.Context, string, string, bool) (*ytm.SearchResults, error)
 	loadArtist     func(context.Context, string) (*ytm.Artist, error)
 	loadPlaylist   func(context.Context, string, *ytm.BuiltInContinuation) (*ytm.Playlist, error)
@@ -465,6 +466,7 @@ type ytmProvider struct {
 // new search would be talking to two sessions at once.
 type ytmCalls struct {
 	resolve      func(context.Context, string) (*ytm.Streams, error)
+	resolveVideo func(context.Context, string, ytm.StreamOptions) (*ytm.Streams, error)
 	search       func(context.Context, string, string, bool) (*ytm.SearchResults, error)
 	loadArtist   func(context.Context, string) (*ytm.Artist, error)
 	loadPlaylist func(context.Context, string, *ytm.BuiltInContinuation) (*ytm.Playlist, error)
@@ -481,8 +483,9 @@ func callsFromClient(client *ytm.Client, log *slog.Logger) ytmCalls {
 		client.SetLogger(log)
 	}
 	return ytmCalls{
-		resolve:    client.GetStream,
-		search:     client.Search,
+		resolve:      client.GetStream,
+		resolveVideo: client.GetStreamWithOptions,
+		search:       client.Search,
 		loadArtist: client.LoadArtist,
 		loadPlaylist: func(ctx context.Context, id string, cont *ytm.BuiltInContinuation) (*ytm.Playlist, error) {
 			return client.LoadPlaylist(ctx, id, cont, nil, nil, false)
@@ -496,6 +499,9 @@ func callsFromClient(client *ytm.Client, log *slog.Logger) ytmCalls {
 func overlayCalls(base, over ytmCalls) ytmCalls {
 	if over.resolve != nil {
 		base.resolve = over.resolve
+	}
+	if over.resolveVideo != nil {
+		base.resolveVideo = over.resolveVideo
 	}
 	if over.search != nil {
 		base.search = over.search
@@ -521,6 +527,7 @@ func overlayCalls(base, over ytmCalls) ytmCalls {
 func (p *ytmProvider) overridesLocked() ytmCalls {
 	return ytmCalls{
 		resolve:      p.resolve,
+		resolveVideo: p.resolveVideo,
 		search:       p.search,
 		loadArtist:   p.loadArtist,
 		loadPlaylist: p.loadPlaylist,
@@ -540,6 +547,9 @@ func callsWithPublicSurface(authedClient, publicClient *ytm.Client, log *slog.Lo
 		pub := callsFromClient(publicClient, log)
 		if pub.resolve != nil {
 			base.resolve = pub.resolve
+		}
+		if pub.resolveVideo != nil {
+			base.resolveVideo = pub.resolveVideo
 		}
 		if pub.loadArtist != nil {
 			base.loadArtist = pub.loadArtist

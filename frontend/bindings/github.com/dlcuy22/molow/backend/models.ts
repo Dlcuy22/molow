@@ -333,6 +333,7 @@ export interface PlaybackSettings {
     "queueCoverBars": boolean;
     "queueCoverBarsAccuracy": string;
     "disableEffectsLevelMeter": boolean;
+    "videoQuality": string;
     "lyrics": LyricsSettings;
 }
 

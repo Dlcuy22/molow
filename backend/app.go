@@ -100,7 +100,7 @@ func Run(assets embed.FS) {
 		},
 		Assets: application.AssetOptions{
 			Handler:    application.AssetFileServerFS(assets),
-			Middleware: service.artworkMiddleware(),
+			Middleware: service.assetMiddleware(),
 		},
 		Linux: application.LinuxOptions{
 			// The Wayland app_id is the desktop entry's identity: KDE and

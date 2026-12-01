@@ -116,6 +116,7 @@ export const appSettings = writable<AppSettings>({
     queueCoverBars: true,
     queueCoverBarsAccuracy: "partial",
     disableEffectsLevelMeter: false,
+    videoQuality: "480p",
     lyrics: {
       providers: { unison: true, petitlyrics: true, betterlyrics: true, lyricsplus: true, kugou: true, lrclib: true },
       petitLyricsDelayMs: 0,

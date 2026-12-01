@@ -111,6 +111,10 @@ type PlayerService struct {
 	// tracks owns the size-bounded on-disk LRU cache for streamed online tracks.
 	tracks *trackcache.Store
 
+	// videoCache caches resolved H.264 video stream URLs for /video/ range proxying.
+	videoCacheMu sync.Mutex
+	videoCache   *videoFormatCache
+
 	// spectrumMu guards the runner, which the tick goroutine reads and
 	// ConfigureSpectrum replaces. It also guards the last emitted frame, so
 	// the pump can suppress repeats without a second lock.

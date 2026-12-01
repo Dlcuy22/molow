@@ -287,6 +287,13 @@
     });
   }
 
+  function setVideoQuality(quality: string) {
+    commands.setAppSettings({
+      ...$appSettings,
+      playback: { ...$appSettings.playback, videoQuality: quality },
+    });
+  }
+
   // setLyrics updates one field of the lyric-provider group: a toggle, the
   // save location, or the YouTube Music cache folder.
   function setLyrics(patch: Partial<LyricsSettings>) {
@@ -426,6 +433,9 @@
   );
   const playerToolsVisibility = $derived(
     $appSettings.playback.playerToolsVisibility === "hover" ? "hover" : "stay",
+  );
+  const videoQuality = $derived(
+    $appSettings.playback.videoQuality || "480p",
   );
   const bgGenerator = $derived(
     $appSettings.general.bgGenerator === "gradient" ? "gradient" : "image",
@@ -667,6 +677,27 @@
                         { value: "hover", label: "Appear on hover" },
                       ]}
                       onchange={(v) => setPlayerToolsVisibility(v)}
+                    />
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow
+                  label="Video quality"
+                  description="Replace album cover with the track's video in fullscreen player when available."
+                >
+                  {#snippet control()}
+                    <Picker
+                      label={null}
+                      ariaLabel="Video quality"
+                      value={videoQuality}
+                      options={[
+                        { value: "off", label: "Off" },
+                        { value: "360p", label: "360p" },
+                        { value: "480p", label: "480p" },
+                        { value: "720p", label: "720p" },
+                        { value: "1080p", label: "1080p" },
+                      ]}
+                      onchange={(v) => setVideoQuality(v)}
                     />
                   {/snippet}
                 </SettingRow>

@@ -25,7 +25,7 @@ import type {
 } from "../../bindings/github.com/dlcuy22/molow/internal/library/models";
 import type { Album, Artist, LibraryInfo, Lyrics, Page, Playlist, Shelf, Track } from "./types";
 import { connectActivity, upsertActivity } from "./activity";
-import { sessionState } from "./store";
+import { appSettings, sessionState } from "./store";
 import { showToast } from "./toast";
 
 export const libraries = writable<LibraryInfo[]>([]);
@@ -810,13 +810,24 @@ export async function rescanLibrary(id = get(libraryId)): Promise<boolean> {
   }
 }
 
-/** playTrack starts one catalogue row. */
+/** playTrack starts or queues one catalogue row according to YTM track preference. */
 export async function playTrack(track: Track): Promise<void> {
   if (track.ref === "") {
     return;
   }
+  const action = track.ref.startsWith("ytm:")
+    ? get(appSettings).general.ytmTrackAction || "play"
+    : "clear";
+  if (action === "next") {
+    await queueNext([track.ref]);
+    return;
+  }
   try {
-    await PlayerService.PlayRefs([track.ref]);
+    if (action === "play") {
+      await PlayerService.QueueAndPlayRefs([track.ref]);
+    } else {
+      await PlayerService.PlayRefs([track.ref]);
+    }
   } catch {
     // Surfaced by the snapshot error line.
   }

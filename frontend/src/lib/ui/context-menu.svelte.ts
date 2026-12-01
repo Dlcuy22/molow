@@ -5,7 +5,7 @@ import type { Component } from "svelte";
 import type { IconComponentProps, IconWeight } from "phosphor-svelte";
 import type { Album, Playlist, Track } from "../types";
 
-export type MenuKind = "track" | "library" | "catalogue" | "playlist";
+export type MenuKind = "track" | "library" | "catalogue" | "playlist" | "queueTrack" | "upNextTrack" | "queueEmpty";
 
 export interface MenuTarget {
   kind: MenuKind;
@@ -17,6 +17,8 @@ export interface MenuTarget {
   track?: Track;
   playlist?: Playlist;
   album?: Album;
+  queueIndex?: number;
+  liked?: boolean;
 }
 
 export interface MenuSubmenu {
@@ -47,6 +49,38 @@ export interface MenuItem {
   /** Nested menu opened on hover or keyboard right-arrow / activate. */
   submenu?: MenuSubmenu;
   run?: () => void;
+}
+
+type ContainsTarget = {
+  contains(other: unknown): boolean;
+};
+
+function hasContains(value: unknown): value is ContainsTarget {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "contains" in value &&
+    typeof (value as ContainsTarget).contains === "function"
+  );
+}
+
+/**
+ * Dismiss an open menu only on scrolls that can shift its anchor (or page-level
+ * scrolls), ignoring unrelated sibling scroll containers like auto-scrolling lyrics.
+ */
+export function shouldDismissMenuOnScroll(
+  target: EventTarget | ContainsTarget | null,
+  menuEl: ContainsTarget | null,
+  submenuEl: ContainsTarget | null,
+  anchor: { isConnected?: boolean } | null,
+): boolean {
+  if (target && (menuEl?.contains(target) || submenuEl?.contains(target))) {
+    return false;
+  }
+  if (anchor?.isConnected && hasContains(target) && !target.contains(anchor)) {
+    return false;
+  }
+  return true;
 }
 
 export function filterSubmenuItems(items: MenuItem[], query: string): MenuItem[] {

@@ -474,3 +474,56 @@ describe("menuItemsFor library", () => {
     expect(labels(items)).toEqual(["Open", "Edit", "Refresh library", "Make default", "Sign in", "Remove from Molow"]);
   });
 });
+
+describe("queue and up next context menus", () => {
+  it("builds Like and Remove for a queued track", () => {
+    const likedCalls: string[] = [];
+    const removedIndices: number[] = [];
+    const items = menuItemsFor(
+      { kind: "queueTrack", id: "ytm:abc", label: "Song A", libraryId: "", queueIndex: 2, liked: true },
+      deps({
+        likeQueueTrack: (ref) => likedCalls.push(ref),
+        removeQueueTrack: (i) => removedIndices.push(i),
+      }),
+    );
+
+    expect(labels(items)).toEqual(["Like", "Remove"]);
+    expect(items[0].checked).toBe(true);
+    expect(items[1].danger).toBe(true);
+    items[0].run?.();
+    items[1].run?.();
+    expect(likedCalls).toEqual(["ytm:abc"]);
+    expect(removedIndices).toEqual([2]);
+  });
+
+  it("builds Add to next, Add to Queue, and Remove for an Up Next track", () => {
+    const calls: string[] = [];
+    const items = menuItemsFor(
+      { kind: "upNextTrack", id: "ytm:mix1", label: "Mix 1", libraryId: "", queueIndex: 1 },
+      deps({
+        insertNextUpNext: (i) => calls.push(`next:${i}`),
+        appendUpNext: (i) => calls.push(`queue:${i}`),
+        removeUpNext: (i) => calls.push(`remove:${i}`),
+      }),
+    );
+
+    expect(labels(items)).toEqual(["Add to next", "Add to Queue", "Remove"]);
+    items[0].run?.();
+    items[1].run?.();
+    items[3].run?.();
+    expect(calls).toEqual(["next:1", "queue:1", "remove:1"]);
+  });
+
+  it("builds Clear queue for blank area of queue panel", () => {
+    let cleared = false;
+    const items = menuItemsFor(
+      { kind: "queueEmpty", id: "queue", label: "Queue", libraryId: "" },
+      deps({ clearQueue: () => { cleared = true; } }),
+    );
+
+    expect(labels(items)).toEqual(["Clear queue"]);
+    expect(items[0].danger).toBe(true);
+    items[0].run?.();
+    expect(cleared).toBe(true);
+  });
+});

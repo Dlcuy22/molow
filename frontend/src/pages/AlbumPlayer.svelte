@@ -3,6 +3,9 @@
   import { fade } from "svelte/transition";
   import { Browser } from "@wailsio/runtime";
   import CaretDown from "phosphor-svelte/lib/CaretDown";
+  import CornersIn from "phosphor-svelte/lib/CornersIn";
+  import CornersOut from "phosphor-svelte/lib/CornersOut";
+  import Heart from "phosphor-svelte/lib/Heart";
   import MusicNote from "phosphor-svelte/lib/MusicNote";
   import Pause from "phosphor-svelte/lib/Pause";
   import Play from "phosphor-svelte/lib/Play";
@@ -48,10 +51,14 @@
     translateLoading = false,
     stops = [],
     open = true,
+    liked = false,
     lyricsVisible = $bindable(true),
     queueVisible = $bindable(false),
+    videoFullscreen = $bindable(false),
+    videoAvailable = $bindable(false),
     onclose = () => {},
     onseek = (_ms: number) => {},
+    onlike = () => {},
     onopenArtist,
     oneffects = () => {},
     onsettings = () => {},
@@ -62,16 +69,23 @@
     translateLoading?: boolean;
     stops?: string[];
     open?: boolean;
+    liked?: boolean;
     lyricsVisible?: boolean;
     queueVisible?: boolean;
+    videoFullscreen?: boolean;
+    videoAvailable?: boolean;
     onclose?: () => void;
     onseek?: (ms: number) => void;
+    onlike?: () => void;
     onopenArtist?: (path: string, artist: string, artistId: string) => void;
     oneffects?: () => void;
     onsettings?: () => void;
   } = $props();
 
   const queue = $derived(snap.queue ?? []);
+  const upNext = $derived(snap.upNext ?? []);
+  const autoMixDisabled = $derived(snap.autoMixDisabled ?? false);
+  const autoMixLoading = $derived(snap.autoMixLoading ?? false);
   const duration = $derived(snap.duration > 0 ? snap.duration : 0);
   const position = $derived(snap.position);
   const remaining = $derived(duration > 0 ? Math.max(0, duration - position) : 0);
@@ -115,6 +129,68 @@
   const videoAspect = $derived(
     videoDims ? `${videoDims.width} / ${videoDims.height}` : "1 / 1",
   );
+
+  $effect.pre(() => {
+    videoAvailable = videoActive;
+  });
+
+  $effect(() => {
+    if (videoFullscreen && (!open || !videoSrc || videoFailed)) {
+      videoFullscreen = false;
+    }
+  });
+
+  // Ease the video seamlessly between its stage box and full-sheet size using
+  // FLIP over the visible object-contain dimensions so aspect ratio stays true.
+  let prevVideoFullscreen = untrack(() => videoFullscreen);
+  let prevVideoRect: DOMRect | null = null;
+  $effect.pre(() => {
+    const nextFs = videoFullscreen;
+    if (nextFs === prevVideoFullscreen) return;
+    prevVideoRect =
+      videoEl && videoEl.isConnected && videoEl.videoWidth > 0 && videoEl.videoHeight > 0
+        ? videoEl.getBoundingClientRect()
+        : null;
+  });
+  $effect(() => {
+    const nextFs = videoFullscreen;
+    if (nextFs === prevVideoFullscreen) return;
+    prevVideoFullscreen = nextFs;
+    const fromRect = prevVideoRect;
+    prevVideoRect = null;
+    const el = videoEl;
+    if (
+      !fromRect ||
+      !el ||
+      !el.isConnected ||
+      el.videoWidth <= 0 ||
+      el.videoHeight <= 0 ||
+      (typeof window !== "undefined" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches) ||
+      typeof el.animate !== "function"
+    ) {
+      return;
+    }
+    const toRect = el.getBoundingClientRect();
+    if (toRect.width <= 0 || toRect.height <= 0) return;
+
+    const aspect = el.videoWidth / el.videoHeight;
+    const containedWidth = (r: DOMRect) => Math.min(r.width, r.height * aspect);
+    const fromW = containedWidth(fromRect);
+    const toW = containedWidth(toRect);
+    if (fromW <= 0 || toW <= 0) return;
+
+    const dx = fromRect.left + fromRect.width / 2 - (toRect.left + toRect.width / 2);
+    const dy = fromRect.top + fromRect.height / 2 - (toRect.top + toRect.height / 2);
+    const scale = fromW / toW;
+    el.animate(
+      [
+        { transform: `translate3d(${dx}px, ${dy}px, 0) scale(${scale})` },
+        { transform: "translate3d(0, 0, 0) scale(1)" },
+      ],
+      { duration: 420, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+    );
+  });
 
   $effect.pre(() => {
     void snap.position;
@@ -755,40 +831,76 @@
     ></div>
   {/if}
 
-  <button
-    class="dock-btn dock-chip absolute right-[13px] top-[13px] z-20 grid size-8 place-items-center rounded-md text-fg transition-colors"
-    aria-label="Close the full player"
-    title="Close"
-    onclick={onclose}
-  >
-    <CaretDown size="18" weight="bold" />
-  </button>
+  <div
+    class="video-fs-backdrop pointer-events-none absolute inset-0 bg-black {videoFullscreen ? 'opacity-100' : 'opacity-0'}"
+    aria-hidden="true"
+  ></div>
 
   <div
-    class="player-stage absolute left-1/2 top-1/2 w-[clamp(240px,min(28.2vw,50vh),520px)]"
-    style="transform: translate3d({playerStageX}, -50%, 0)"
+    class="absolute right-[13px] top-[13px] z-20 flex items-center gap-1.5 {videoFullscreen
+      ? `transition-opacity duration-200 ${cursorIdle ? 'pointer-events-none opacity-0' : 'opacity-100'}`
+      : ''}"
+  >
+    {#if videoFullscreen}
+      <button
+        type="button"
+        class="dock-btn dock-chip grid size-8 place-items-center rounded-md text-fg transition-colors"
+        aria-label="Exit fullscreen"
+        title="Exit fullscreen (F)"
+        onclick={() => (videoFullscreen = false)}
+      >
+        <CornersIn size="18" weight="bold" />
+      </button>
+    {/if}
+    <button
+      class="dock-btn dock-chip grid size-8 place-items-center rounded-md text-fg transition-colors"
+      aria-label="Close the full player"
+      title="Close"
+      onclick={onclose}
+    >
+      <CaretDown size="18" weight="bold" />
+    </button>
+  </div>
+
+  <div
+    class={videoFullscreen
+      ? "absolute inset-0 z-10"
+      : "player-stage absolute left-1/2 top-1/2 w-[clamp(240px,min(28.2vw,50vh),520px)]"}
+    style={videoFullscreen ? undefined : `transform: translate3d(${playerStageX}, -50%, 0)`}
   >
       {#if !videoActive}
-        <div class="relative w-full">
-          <Cover id={heldCoverId} alt={snap.album} size={520} radius={16} fill class="w-full" />
-          {#if videoLoading}
-            <div
-              class="pointer-events-none absolute inset-0 grid place-items-center rounded-[16px] bg-black/35"
-              aria-hidden="true"
-            >
-              <LoadingSpinner size={28} label="Loading video" />
-            </div>
-          {/if}
-        </div>
+        {#if videoFullscreen}
+          <div class="grid h-full w-full place-items-center" aria-hidden={!videoLoading}>
+            {#if videoLoading}
+              <LoadingSpinner size={32} label="Loading video" />
+            {/if}
+          </div>
+        {:else}
+          <div class="relative w-full">
+            <Cover id={heldCoverId} alt={snap.album} size={520} radius={16} fill class="w-full" />
+            {#if videoLoading}
+              <div
+                class="pointer-events-none absolute inset-0 grid place-items-center rounded-[16px] bg-black/35"
+                aria-hidden="true"
+              >
+                <LoadingSpinner size={28} label="Loading video" />
+              </div>
+            {/if}
+          </div>
+        {/if}
       {/if}
       {#if videoSrc && !videoFailed}
         <div
-          class={videoActive
-            ? isPortraitVideo
-              ? "relative mx-auto h-[clamp(240px,min(28.2vw,50vh),520px)] max-w-full overflow-hidden bg-black/40"
-              : "relative w-full overflow-hidden bg-black/40"
-            : "pointer-events-none absolute h-px w-px overflow-hidden opacity-0"}
-          style:aspect-ratio={videoActive ? videoAspect : undefined}
+          class={videoFullscreen
+            ? videoActive
+              ? "absolute inset-0 overflow-hidden"
+              : "pointer-events-none absolute h-px w-px overflow-hidden opacity-0"
+            : videoActive
+              ? isPortraitVideo
+                ? "group relative mx-auto h-[clamp(240px,min(28.2vw,50vh),520px)] max-w-full overflow-hidden bg-black/40"
+                : "group relative w-full overflow-hidden bg-black/40"
+              : "pointer-events-none absolute h-px w-px overflow-hidden opacity-0"}
+          style:aspect-ratio={!videoFullscreen && videoActive ? videoAspect : undefined}
         >
           <video
             bind:this={videoEl}
@@ -797,6 +909,11 @@
             playsinline
             preload="auto"
             class="h-full w-full object-contain"
+            ondblclick={() => {
+              if (videoActive) {
+                videoFullscreen = !videoFullscreen;
+              }
+            }}
             onloadedmetadata={() => {
               if (videoEl && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
                 videoDims = { width: videoEl.videoWidth, height: videoEl.videoHeight };
@@ -830,13 +947,45 @@
               <LoadingSpinner size={28} label="Buffering video" />
             </div>
           {/if}
+          {#if videoActive && !videoFullscreen}
+            <button
+              type="button"
+              class="dock-btn dock-chip absolute right-2 bottom-2 z-10 grid size-8 place-items-center rounded-md bg-black/55 text-fg opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+              aria-label="Fullscreen video"
+              title="Fullscreen (F)"
+              onclick={() => (videoFullscreen = true)}
+            >
+              <CornersOut size="16" weight="bold" />
+            </button>
+          {/if}
         </div>
       {/if}
 
-      <Marquee
-        text={snap.title || "Nothing playing"}
-        class="mt-[clamp(10px,1.2vh,16px)] font-display text-[clamp(20px,1.55vw,28px)] font-[600] leading-tight"
-      />
+      <div
+        class={videoFullscreen
+          ? `absolute bottom-0 left-0 z-10 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-6 pt-16 pb-5 transition-[opacity,right] duration-200 ${queueVisible ? 'right-[var(--queue-pane-w)]' : 'right-0'} ${cursorIdle ? 'pointer-events-none opacity-0' : 'opacity-100'}`
+          : ""}
+      >
+      <div class="{videoFullscreen ? '' : 'mt-[clamp(10px,1.2vh,16px)]'} flex items-center gap-2">
+        <div class="min-w-0 flex-1">
+          <Marquee
+            text={snap.title || "Nothing playing"}
+            class="font-display text-[clamp(20px,1.55vw,28px)] font-[600] leading-tight"
+          />
+        </div>
+        <button
+          type="button"
+          class="dock-btn dock-chip grid size-[1.7em] shrink-0 place-items-center rounded-md text-[clamp(18px,1.45vw,22px)] text-fg transition-[color,opacity,background-color] hover:opacity-100 disabled:text-disabled disabled:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          class:opacity-65={!liked}
+          disabled={snap.path === ""}
+          aria-label={liked ? "Unlike" : "Like"}
+          title={liked ? "Unlike" : "Like"}
+          aria-pressed={liked}
+          onclick={onlike}
+        >
+          <Heart size="1em" weight={liked ? "fill" : "regular"} />
+        </button>
+      </div>
       {#if onopenArtist && snap.path.startsWith("ytm:") && snap.artist}
         <button
           type="button"
@@ -913,12 +1062,13 @@
           <RepeatIcon mode={snap.repeat} size="1em" />
         </button>
       </div>
+      </div>
     </div>
 
   <div
-    class="lyrics-pane absolute inset-y-0 left-[44%] right-0 {lyricsPaneHidden ? 'pointer-events-none opacity-0' : 'opacity-100'}"
+    class="lyrics-pane absolute inset-y-0 left-[44%] right-0 {lyricsPaneHidden || videoFullscreen ? 'pointer-events-none opacity-0' : 'opacity-100'}"
     class:queue-open={queueVisible}
-    aria-hidden={lyricsPaneHidden}
+    aria-hidden={lyricsPaneHidden || videoFullscreen}
   >
     <!-- A scroll container: the touch and key handlers exist to detect the
          user taking over the scroll, not to change the page. -->
@@ -1083,7 +1233,7 @@
 
   <!-- The visualizer: full runs across the bottom of the sheet, minimal keeps
        the strip under the art column. -->
-  {#if $spectrumConfig.enabled}
+  {#if $spectrumConfig.enabled && !videoFullscreen}
     {#if visualizerFull}
       <div class="pointer-events-none absolute inset-x-0 bottom-0">
         <Spectrum height={72} opacity={0.5} chrome={false} />
@@ -1098,33 +1248,77 @@
     {/if}
   {/if}
 
+  {#if videoFullscreen && lyricsVisible && active >= 0 && lines[active] && lines[active].text !== instrumentalMark}
+    {@const activeLine = lines[active]}
+    {@const activeTiers = lyricTiers(activeLine)}
+    <div
+      class="pointer-events-none absolute left-0 z-10 flex justify-center px-6 transition-[bottom,right,opacity] duration-200 ease-out {queueVisible
+        ? 'right-[var(--queue-pane-w)]'
+        : 'right-0'} {cursorIdle ? 'bottom-5' : 'bottom-[clamp(132px,19vh,168px)]'}"
+      aria-live="off"
+    >
+      <div
+        class="max-w-[min(92%,680px)] rounded-lg bg-black/45 px-3.5 py-1.5 text-center backdrop-blur-[6px]"
+      >
+        <p class="font-jp text-[clamp(13px,1.2vw,17px)] font-medium leading-[1.35] text-fg">
+          {@render tier(activeTiers[0].text, activeTiers[0].words, true)}
+        </p>
+        {#if activeTiers[1]}
+          <p class="mt-0.5 font-jp text-[clamp(11px,0.95vw,13px)] font-normal italic leading-[1.3] text-fg/75">
+            {@render tier(activeTiers[1].text, activeTiers[1].words, sweepBoth)}
+          </p>
+        {/if}
+        {#if translateVisible && activeLine.translation}
+          <p class="mt-0.5 text-[clamp(11px,0.95vw,13px)] font-medium leading-[1.3] text-fg/75">
+            {activeLine.translation}
+          </p>
+        {/if}
+      </div>
+    </div>
+  {/if}
+
   <AlbumPlayerQueue
     open={queueVisible}
     rows={queue}
+    {upNext}
+    {autoMixDisabled}
+    {autoMixLoading}
     playing={snap.state === "playing"}
+    {liked}
     showCoverBars={queueCoverBars}
     useSpectrumBars={queueUseSpectrum}
     accent={queueAccent}
     fadeBottom={visualizerFull}
+    translucentBg={videoFullscreen}
     onplay={(i) => commands.playIndex(i)}
+    onplayUpNext={(i) => commands.playUpNext(i)}
+    ontoggleAutoMix={(disabled) => commands.setAutoMixDisabled(disabled)}
     onopenArtist={openQueueArtist}
   />
 
-  <AlbumPlayerTools
-    bind:lyricsActive={lyricsVisible}
-    bind:queueActive={queueVisible}
-    translateActive={$sessionState.translateLyrics ?? false}
-    {translateLoading}
-    visibility={playerToolsVisibility}
-    ontranslatechange={(on) => commands.setTranslateLyrics(on)}
-    {oneffects}
-    {onsettings}
-  />
+  <div
+    class="transition-opacity duration-200 {videoFullscreen && cursorIdle ? 'pointer-events-none opacity-0' : 'opacity-100'}"
+  >
+    <AlbumPlayerTools
+      bind:lyricsActive={lyricsVisible}
+      bind:queueActive={queueVisible}
+      translateActive={$sessionState.translateLyrics ?? false}
+      {translateLoading}
+      visibility={playerToolsVisibility}
+      ontranslatechange={(on) => commands.setTranslateLyrics(on)}
+      {oneffects}
+      {onsettings}
+    />
+  </div>
 </div>
 
 <style>
   .album-sheet {
     --queue-pane-w: clamp(256px, 21vw, 310px);
+  }
+
+  .video-fs-backdrop {
+    transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .player-stage {
@@ -1145,6 +1339,7 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
+    .video-fs-backdrop,
     .player-stage,
     .lyrics-pane {
       transition: none;

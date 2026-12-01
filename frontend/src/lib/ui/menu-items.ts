@@ -1,10 +1,12 @@
 // Catalogue rows omit Rename and Delete because neither is reversible without
 // modifying or removing audio files on disk.
 
+import Heart from "phosphor-svelte/lib/Heart";
 import ListPlusIcon from "phosphor-svelte/lib/ListPlusIcon";
 import MusicNotesPlusIcon from "phosphor-svelte/lib/MusicNotesPlusIcon";
 import QueueIcon from "phosphor-svelte/lib/QueueIcon";
 import RowsPlusBottomIcon from "phosphor-svelte/lib/RowsPlusBottomIcon";
+import Trash from "phosphor-svelte/lib/Trash";
 import { FLAG_LIKEABLE, FLAG_PLAYABLE, type Album, type Playlist, type Track } from "../types";
 import type { LibraryAuthStatus } from "../auth";
 import type { MenuItem, MenuTarget } from "./context-menu.svelte";
@@ -39,6 +41,12 @@ export interface MenuDeps {
   togglePin?: (libraryId: string, kind: "album" | "playlist", id: string) => void;
   isDefaultLibrary?: (libraryId: string) => boolean;
   setDefaultLibrary?: (libraryId: string) => void;
+  likeQueueTrack?: (ref: string) => void;
+  removeQueueTrack?: (index: number) => void;
+  insertNextUpNext?: (index: number) => void;
+  appendUpNext?: (index: number) => void;
+  removeUpNext?: (index: number) => void;
+  clearQueue?: () => void;
 }
 
 function isBuiltInLiked(list: Playlist): boolean {
@@ -282,6 +290,85 @@ function libraryItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
   return items;
 }
 
+function queueTrackItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
+  const liked = target.liked === true;
+  return [
+    {
+      kind: "item",
+      label: "Like",
+      icon: Heart,
+      weight: liked ? "fill" : "regular",
+      checked: target.liked,
+      run: () => deps.likeQueueTrack?.(target.id),
+    },
+    {
+      kind: "item",
+      label: "Remove",
+      icon: Trash,
+      weight: "bold",
+      danger: true,
+      run: () => {
+        if (target.queueIndex !== undefined) {
+          deps.removeQueueTrack?.(target.queueIndex);
+        }
+      },
+    },
+  ];
+}
+
+function upNextTrackItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
+  return [
+    {
+      kind: "item",
+      label: "Add to next",
+      icon: RowsPlusBottomIcon,
+      weight: "bold",
+      run: () => {
+        if (target.queueIndex !== undefined) {
+          deps.insertNextUpNext?.(target.queueIndex);
+        }
+      },
+    },
+    {
+      kind: "item",
+      label: "Add to Queue",
+      icon: QueueIcon,
+      weight: "bold",
+      run: () => {
+        if (target.queueIndex !== undefined) {
+          deps.appendUpNext?.(target.queueIndex);
+        }
+      },
+    },
+    { kind: "separator" },
+    {
+      kind: "item",
+      label: "Remove",
+      icon: Trash,
+      weight: "bold",
+      danger: true,
+      run: () => {
+        if (target.queueIndex !== undefined) {
+          deps.removeUpNext?.(target.queueIndex);
+        }
+      },
+    },
+  ];
+}
+
+function queueEmptyItems(deps: MenuDeps): MenuItem[] {
+  return [
+    {
+      kind: "item",
+      label: "Clear queue",
+      icon: Trash,
+      weight: "bold",
+      danger: true,
+      run: () => deps.clearQueue?.(),
+    },
+  ];
+}
+
 export function menuItemsFor(target: MenuTarget, deps: MenuDeps): MenuItem[] {
   switch (target.kind) {
     case "track":
@@ -292,5 +379,11 @@ export function menuItemsFor(target: MenuTarget, deps: MenuDeps): MenuItem[] {
       return playlistItems(target, deps);
     case "library":
       return libraryItems(target, deps);
+    case "queueTrack":
+      return queueTrackItems(target, deps);
+    case "upNextTrack":
+      return upNextTrackItems(target, deps);
+    case "queueEmpty":
+      return queueEmptyItems(deps);
   }
 }

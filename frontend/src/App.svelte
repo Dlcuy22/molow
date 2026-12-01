@@ -501,6 +501,17 @@
     });
   }
 
+  function likeQueueTrack(ref: string) {
+    if (ref === "") {
+      return;
+    }
+    if (ref === snap.path) {
+      toggleLike();
+      return;
+    }
+    void likeRef(ref);
+  }
+
   function showPlayer() {
     clearTimeout(playerTimer);
     clearTimeout(coverTimer);
@@ -534,6 +545,7 @@
     clearTimeout(coverTimer);
     playerCovered = false;
     playerOpen = false;
+    playerVideoFullscreen = false;
     clearTimeout(playerTimer);
     playerTimer = setTimeout(() => {
       if (!playerOpen) {
@@ -796,6 +808,12 @@
     isDefaultLibrary: (id) =>
       Boolean($sessionState.defaultLibraryId && $sessionState.defaultLibraryId === id),
     setDefaultLibrary: (id) => commands.setDefaultLibraryId(id),
+    likeQueueTrack,
+    removeQueueTrack: (index) => void commands.removeQueue(index),
+    insertNextUpNext: (index) => void commands.insertNextUpNext(index),
+    appendUpNext: (index) => void commands.appendUpNext(index),
+    removeUpNext: (index) => void commands.removeUpNext(index),
+    clearQueue: () => void commands.clearQueue(),
     removeLibrary: (id) => {
       const name = $libraries.find((l) => l.id === id)?.name ?? "this library";
       confirming = {
@@ -851,6 +869,8 @@
   let shortcutsOpen = $state(false);
   let playerLyricsOpen = $state(true);
   let playerQueueOpen = $state(false);
+  let playerVideoFullscreen = $state(false);
+  let playerVideoActive = $state(false);
 
   function hasBlockingModalOpen(): boolean {
     return (
@@ -1027,6 +1047,12 @@
         void Window.ToggleFullscreen();
 
         return;
+      case "video-fullscreen":
+        if (playerOpen && (playerVideoFullscreen || playerVideoActive)) {
+          playerVideoFullscreen = !playerVideoFullscreen;
+        }
+
+        return;
     }
   }
 
@@ -1079,6 +1105,8 @@
       settingsOpen = false;
     } else if (paletteOpen) {
       closePalette();
+    } else if (playerOpen && playerVideoFullscreen) {
+      playerVideoFullscreen = false;
     } else if (playerOpen) {
       closePlayer();
     } else if (searchOpen) {
@@ -1178,7 +1206,7 @@
             if (video.track) {
               void playTrack(video.track);
             } else if (video.id) {
-              void playRefs([`ytm:${video.id}`]);
+              void commands.chooseYTM(video.id);
             }
           }}
           onopenArtist={(artist) => void openYtmArtistById(artist.id)}
@@ -1348,10 +1376,14 @@
     {translateLoading}
     stops={accents}
     open={playerOpen}
+    {liked}
     bind:lyricsVisible={playerLyricsOpen}
     bind:queueVisible={playerQueueOpen}
+    bind:videoFullscreen={playerVideoFullscreen}
+    bind:videoAvailable={playerVideoActive}
     onclose={closePlayer}
     onseek={(ms) => commands.seek(ms)}
+    onlike={toggleLike}
     onopenArtist={openYtmArtistFromTrack}
     oneffects={() => void commands.openEffectWindow()}
     onsettings={() => {

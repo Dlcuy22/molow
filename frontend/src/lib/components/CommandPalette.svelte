@@ -3,7 +3,7 @@
   import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
   import MusicNote from "phosphor-svelte/lib/MusicNote";
   import Pause from "phosphor-svelte/lib/Pause";
-  import { commands, previewConfig, searchYTM } from "../store";
+  import { appSettings, commands, previewConfig, searchYTM } from "../store";
   import { artUrl, ytmSearchArtUrl } from "../artwork";
   import { importYTM, libraries, libraryId } from "../library";
   import { matchQueue, hasTags, isPlaylistKind, playlistIDFromQuery, ytmKindLabel, ytmPlaylistResult, ytmResultRow, ytmSubtitle } from "../search";
@@ -494,13 +494,12 @@
 
         return;
       }
-      // Enter queues the track to play next; Shift+Enter adds it to the end
-      // without touching what is playing. Neither replaces the queue, so
-      // starting a search does not throw away what is already there.
+      // Enter runs the configured YTM track action; Shift+Enter adds to the end
+      // without touching playback.
       if (append) {
         commands.appendYTM(row.ytm.videoId);
       } else {
-        commands.insertNextYTM(row.ytm.videoId);
+        commands.chooseYTM(row.ytm.videoId);
       }
     } else {
       commands.playIndex(row.index);

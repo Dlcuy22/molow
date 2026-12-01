@@ -109,6 +109,10 @@
     },
     { keys: [{ kbd: "F11" }], action: [{ text: "Toggle fullscreen" }] },
     {
+      keys: [{ kbd: "f" }, { text: " / " }, { kbd: "F" }],
+      action: [{ text: "Toggle video fullscreen in Album Player" }],
+    },
+    {
       keys: [{ kbd: `${mod}+E` }],
       action: [{ text: "Open Equalizer / Effects" }],
     },

@@ -23,7 +23,8 @@ export type ShortcutAction =
   | "album-player"
   | "seek-forward"
   | "seek-back"
-  | "fullscreen";
+  | "fullscreen"
+  | "video-fullscreen";
 
 /** ShortcutKeyEvent is the slice of KeyboardEvent the shortcut layer reads. A
  *  plain object works, so a test drives the keymap without constructing an
@@ -141,6 +142,8 @@ export function matchShortcut(e: ShortcutKeyEvent): ShortcutAction | null {
       return "lyrics";
     case "t":
       return "translate";
+    case "f":
+      return "video-fullscreen";
   }
 
   return null;

@@ -92,7 +92,7 @@ export function computeVirtualRange(
   }
   const firstVisible = Math.max(0, Math.floor(scrollTop / rowStep));
   const visibleCount = Math.max(1, Math.ceil(viewportHeight / rowStep));
-  const start = Math.max(0, firstVisible - overscan);
+  const start = Math.max(0, Math.min(total, firstVisible - overscan));
   const end = Math.min(total, firstVisible + visibleCount + overscan);
   return {
     start,

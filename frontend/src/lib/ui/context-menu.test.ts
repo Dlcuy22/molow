@@ -4,7 +4,11 @@ import ListPlusIcon from "phosphor-svelte/lib/ListPlusIcon";
 import Play from "phosphor-svelte/lib/Play";
 import Trash from "phosphor-svelte/lib/Trash";
 import ContextMenu from "./ContextMenu.svelte";
-import { filterSubmenuItems, type MenuTarget } from "./context-menu.svelte";
+import {
+  filterSubmenuItems,
+  shouldDismissMenuOnScroll,
+  type MenuTarget,
+} from "./context-menu.svelte";
 
 const target: MenuTarget = {
   kind: "track",
@@ -131,5 +135,48 @@ describe("filterSubmenuItems", () => {
     expect(filterSubmenuItems(rows, "VIBES").map((r) => r.label)).toEqual(["Dream vibes"]);
     expect(filterSubmenuItems(rows, "night").map((r) => r.label)).toEqual(["WHITE NIGHT"]);
     expect(filterSubmenuItems(rows, "missing")).toEqual([]);
+  });
+});
+
+describe("shouldDismissMenuOnScroll", () => {
+  function makeNode(children: object[] = [], connected = true) {
+    return {
+      isConnected: connected,
+      contains(other: unknown) {
+        return other === this || children.includes(other as object);
+      },
+    };
+  }
+
+  it("ignores scrolling inside the menu or submenu", () => {
+    const inner = makeNode();
+    const menuEl = makeNode([inner]);
+    const submenuEl = makeNode();
+    const anchor = makeNode();
+    const doc = makeNode([anchor, menuEl, submenuEl]);
+
+    expect(shouldDismissMenuOnScroll(menuEl, menuEl, submenuEl, anchor)).toBe(false);
+    expect(shouldDismissMenuOnScroll(inner, menuEl, submenuEl, anchor)).toBe(false);
+    expect(shouldDismissMenuOnScroll(submenuEl, menuEl, submenuEl, anchor)).toBe(false);
+    expect(shouldDismissMenuOnScroll(doc, menuEl, submenuEl, anchor)).toBe(true);
+  });
+
+  it("ignores unrelated sibling scroll containers such as auto-scrolling lyrics", () => {
+    const anchor = makeNode();
+    const lyricsScroll = makeNode();
+    const queueScroll = makeNode([anchor]);
+    const menuEl = makeNode();
+
+    expect(shouldDismissMenuOnScroll(lyricsScroll, menuEl, null, anchor)).toBe(false);
+    expect(shouldDismissMenuOnScroll(queueScroll, menuEl, null, anchor)).toBe(true);
+  });
+
+  it("dismisses when anchor is absent/disconnected or target has no containment (window)", () => {
+    const disconnectedAnchor = makeNode([], false);
+    const otherScroll = makeNode();
+    const menuEl = makeNode();
+
+    expect(shouldDismissMenuOnScroll(otherScroll, menuEl, null, disconnectedAnchor)).toBe(true);
+    expect(shouldDismissMenuOnScroll(null, menuEl, null, makeNode())).toBe(true);
   });
 });

@@ -154,6 +154,43 @@ describe("AlbumPlayerQueue", () => {
 
     expect(body).not.toContain("<aside");
   });
+
+  it("renders Up Next section with Enable auto mix toggle checked by default under the last track", () => {
+    const { body } = render(AlbumPlayerQueue, {
+      props: {
+        open: true,
+        rows: [row({ index: 0, path: "ytm:seed", title: "Seed Track", active: true })],
+        upNext: [
+          row({ index: 0, path: "ytm:mix1", title: "Mix Track One", artist: "Mix Artist" }),
+        ],
+        autoMixDisabled: false,
+      },
+    });
+
+    expect(body).toContain(">Up Next</h3>");
+    expect(body).toContain("Enable auto mix");
+    expect(body).toMatch(/<input\b[^>]*\schecked(?=[=\s/>])/);
+    expect(body).toContain("Mix Track One");
+    expect(body.indexOf("Seed Track")).toBeLessThan(body.indexOf("Up Next"));
+    expect(body.indexOf("Up Next")).toBeLessThan(body.indexOf("Enable auto mix"));
+    expect(body.indexOf("Enable auto mix")).toBeLessThan(body.indexOf("Mix Track One"));
+  });
+
+  it("hides Up Next tracks while keeping the unchecked toggle when Auto Mix is disabled", () => {
+    const { body } = render(AlbumPlayerQueue, {
+      props: {
+        open: true,
+        rows: [row({ index: 0, path: "ytm:seed", title: "Seed Track", active: true })],
+        upNext: [row({ index: 0, path: "ytm:mix1", title: "Hidden Mix Track" })],
+        autoMixDisabled: true,
+      },
+    });
+
+    expect(body).toContain(">Up Next</h3>");
+    expect(body).toContain("Enable auto mix");
+    expect(body).not.toMatch(/<input\b[^>]*\schecked(?=[=\s/>])/);
+    expect(body).not.toContain("Hidden Mix Track");
+  });
 });
 
 describe("computeVirtualRange", () => {
@@ -188,6 +225,12 @@ describe("computeVirtualRange", () => {
     expect(mid.end).toBe(30);
     expect(mid.topPad).toBe(15 * QUEUE_ROW_STEP);
     expect(mid.bottomPad).toBe(70 * QUEUE_ROW_STEP);
+
+    const pastEnd = computeVirtualRange(10, 5000, 400);
+    expect(pastEnd.start).toBe(10);
+    expect(pastEnd.end).toBe(10);
+    expect(pastEnd.topPad).toBe(10 * QUEUE_ROW_STEP);
+    expect(pastEnd.bottomPad).toBe(0);
   });
 });
 

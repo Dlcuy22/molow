@@ -64,6 +64,9 @@ export const EMPTY: Snapshot = {
   channels: 2,
   error: "",
   preview: { active: false, path: "", position: 0, duration: 0, loop: false },
+  upNext: [],
+  autoMixDisabled: false,
+  autoMixLoading: false,
 };
 
 export const player = writable<Snapshot>(EMPTY);
@@ -132,7 +135,7 @@ export const appSettings = writable<AppSettings>({
     },
   },
   stream: { trackCacheMaxMb: 512 },
-  general: { bgGenerator: "image", bgShader: false, visualizerEnabled: true, visualizerStyle: "minimal", visualizerDelayMs: 25, logLevel: "info", logFileEnabled: false, logFile: "" },
+  general: { bgGenerator: "image", bgShader: false, visualizerEnabled: true, visualizerStyle: "minimal", visualizerDelayMs: 25, logLevel: "info", logFileEnabled: false, logFile: "", ytmTrackAction: "play" },
   discord: { enabled: false },
 });
 
@@ -147,6 +150,7 @@ export const sessionState = writable<SessionState>({
   pins: [],
   defaultLibraryId: "",
   translateLyrics: false,
+  autoMixDisabled: false,
 });
 
 // The effect window is the same bundle as the main window, so it is told apart
@@ -401,8 +405,15 @@ export function sameQueueRows(
  */
 export function applySnapshot(snap: Snapshot): void {
   const prevQueue = lastServerSnap?.queue;
+  const prevUpNext = lastServerSnap?.upNext;
+  const nextUpNext = snap.upNext ?? [];
   if (prevQueue && sameQueueRows(prevQueue, snap.queue)) {
     snap = { ...snap, queue: prevQueue };
+  }
+  if (prevUpNext && sameQueueRows(prevUpNext, nextUpNext)) {
+    snap = { ...snap, upNext: prevUpNext };
+  } else if (snap.upNext !== nextUpNext) {
+    snap = { ...snap, upNext: nextUpNext };
   }
   lastServerSnap = snap;
   let effective = snap;
@@ -625,6 +636,11 @@ export const commands = {
     return invoke(PlayerService.Prev());
   },
   moveQueue: (from: number, to: number) => invoke(PlayerService.MoveQueue(from, to)),
+  removeQueue: (index: number) => invoke(PlayerService.RemoveQueue(index)),
+  clearQueue: () => {
+    clearOptimisticPlay();
+    return invoke(PlayerService.ClearQueue());
+  },
   shuffle: (on: boolean) =>
     runOptimisticMode(
       on,
@@ -696,6 +712,41 @@ export const commands = {
   setTranslateLyrics: (on: boolean) => {
     sessionState.update((s) => ({ ...s, translateLyrics: on }));
     PlayerService.SetTranslateLyrics(on).catch(() => {});
+  },
+  setAutoMixDisabled: (disabled: boolean) => {
+    sessionState.update((s) => ({ ...s, autoMixDisabled: disabled }));
+    player.update((s) => ({
+      ...s,
+      autoMixDisabled: disabled,
+      upNext: disabled ? [] : s.upNext,
+      autoMixLoading: disabled ? false : s.autoMixLoading,
+    }));
+    return invoke(PlayerService.SetAutoMixDisabled(disabled));
+  },
+  playUpNext: (index: number) => {
+    clearOptimisticPlay();
+    return invoke(PlayerService.PlayUpNext(index));
+  },
+  insertNextUpNext: (index: number) => invoke(PlayerService.InsertNextUpNext(index)),
+  appendUpNext: (index: number) => invoke(PlayerService.AppendUpNext(index)),
+  removeUpNext: (index: number) => invoke(PlayerService.RemoveUpNext(index)),
+  playYTMNow: (videoID: string) => {
+    clearOptimisticPlay();
+    return invoke(PlayerService.PlayYTMNow(videoID));
+  },
+  queueAndPlayYTM: (videoID: string) => {
+    clearOptimisticPlay();
+    return invoke(PlayerService.QueueAndPlayYTM(videoID));
+  },
+  chooseYTM: (videoID: string) => {
+    const action = get(appSettings).general.ytmTrackAction || "play";
+    if (action === "clear") {
+      return commands.playYTMNow(videoID);
+    }
+    if (action === "next") {
+      return commands.insertNextYTM(videoID);
+    }
+    return commands.queueAndPlayYTM(videoID);
   },
   playIndex: (i: number) => {
     clearOptimisticPlay();

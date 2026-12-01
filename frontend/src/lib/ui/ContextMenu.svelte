@@ -8,6 +8,7 @@
     closeContextMenu,
     contextMenu,
     filterSubmenuItems,
+    shouldDismissMenuOnScroll,
     type MenuItem,
     type MenuTarget,
   } from "./context-menu.svelte";
@@ -115,8 +116,7 @@
       closeContextMenu(false);
     };
     const onScroll = (e: Event) => {
-      const node = e.target as Node | null;
-      if (node && (el?.contains(node) || submenuEl?.contains(node))) {
+      if (!shouldDismissMenuOnScroll(e.target, el, submenuEl, contextMenu.anchor)) {
         return;
       }
       closeContextMenu(false);

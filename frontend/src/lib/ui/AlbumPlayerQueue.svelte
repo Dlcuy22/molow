@@ -6,26 +6,42 @@
   import Marquee from "./Marquee.svelte";
   import OverlayScrollbar from "./OverlayScrollbar.svelte";
   import { computeVirtualRange, rowScrollTopForCenter, type VirtualRange } from "./album-player-queue";
+  import { contextMenu, openContextMenu } from "./context-menu.svelte";
+  import { isLiked } from "../library";
 
   let {
     open = false,
     rows = [],
+    upNext = [],
+    autoMixDisabled = false,
+    autoMixLoading = false,
     playing = false,
+    liked = false,
     showCoverBars = true,
     useSpectrumBars = false,
     accent = "",
     fadeBottom = false,
+    translucentBg = false,
     onplay = (_index: number) => {},
+    onplayUpNext = (_index: number) => {},
+    ontoggleAutoMix = (_disabled: boolean) => {},
     onopenArtist,
   }: {
     open?: boolean;
     rows?: QueueRow[];
+    upNext?: QueueRow[];
+    autoMixDisabled?: boolean;
+    autoMixLoading?: boolean;
     playing?: boolean;
+    liked?: boolean;
     showCoverBars?: boolean;
     useSpectrumBars?: boolean;
     accent?: string;
     fadeBottom?: boolean;
+    translucentBg?: boolean;
     onplay?: (index: number) => void;
+    onplayUpNext?: (index: number) => void;
+    ontoggleAutoMix?: (disabled: boolean) => void;
     onopenArtist?: (path: string, artist: string) => void;
   } = $props();
 
@@ -133,13 +149,16 @@
       }
       return;
     }
+    if (untrack(() => contextMenu.open)) {
+      return;
+    }
     const list = listEl;
     const idx = activeIndex;
     if (!list) {
       return;
     }
     const rafId = requestAnimationFrame(() => {
-      if (!list.isConnected) {
+      if (!list.isConnected || contextMenu.open) {
         return;
       }
       const top = rowScrollTopForCenter(idx, total, list.clientHeight);
@@ -157,17 +176,51 @@
 
     return () => cancelAnimationFrame(rafId);
   });
+
+  function openRowMenu(e: MouseEvent, row: QueueRow, kind: "queueTrack" | "upNextTrack") {
+    const label = row.title || row.name || row.path;
+    openContextMenu(e, {
+      kind,
+      id: row.path,
+      label,
+      libraryId: "",
+      queueIndex: row.index,
+      liked: kind === "queueTrack" && row.active ? liked : undefined,
+    });
+    if (kind === "queueTrack" && !row.active) {
+      const target = contextMenu.target;
+      void isLiked(row.path).then((on) => {
+        if (contextMenu.open && contextMenu.target === target) {
+          contextMenu.target = { ...target!, liked: on };
+        }
+      });
+    }
+  }
+
+  function openBlankMenu(e: MouseEvent) {
+    if (rows.length === 0 && upNext.length === 0) {
+      return;
+    }
+    openContextMenu(e, {
+      kind: "queueEmpty",
+      id: "queue",
+      label: "Queue",
+      libraryId: "",
+    });
+  }
 </script>
 
 {#if rendered}
   <aside
     class="queue-pane absolute inset-y-0 right-0 z-10 flex flex-col pt-[54px] pb-[72px] pl-3 pr-3"
     class:queue-pane-animating={animating}
+    class:queue-pane-backdrop={translucentBg}
     class:pointer-events-none={!shown}
     style="transform: translate3d({shown ? '0' : '100%'}, 0, 0); opacity: {shown ? 1 : 0};"
     aria-label="Queue"
     aria-hidden={!open}
     inert={!open}
+    oncontextmenu={openBlankMenu}
     ontransitionend={(e) => {
       if (e.target === e.currentTarget && e.propertyName === "transform") {
         animating = false;
@@ -188,81 +241,125 @@
         {#if rows.length === 0}
           <p class="px-2 pt-2 text-[12px] text-fg/50">Nothing in the queue.</p>
         {:else}
+          {#snippet trackRow(row: QueueRow, allowActive: boolean, handleClick: () => void, menuKind: "queueTrack" | "upNextTrack")}
+            {@const label = row.title || row.name}
+            {@const isActive = allowActive && row.active}
+            <button
+              type="button"
+              class="flex h-[52px] w-full shrink-0 cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left transition-colors hover:bg-fg/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {isActive
+                ? 'bg-fg/[0.08]'
+                : ''}"
+              aria-current={isActive ? "true" : undefined}
+              onclick={handleClick}
+              oncontextmenu={(e) => openRowMenu(e, row, menuKind)}
+            >
+              <span class="relative shrink-0">
+                <Cover id={row.coverId} path={row.path} size={40} radius={6} />
+                {#if isActive && showCoverBars}
+                  <span
+                    class="absolute inset-0 grid place-items-center rounded-[6px] text-white"
+                    aria-hidden="true"
+                  >
+                    {#if playing}
+                      <CoverBars {playing} useSpectrum={useSpectrumBars} />
+                    {/if}
+                  </span>
+                {/if}
+              </span>
+
+              <span class="min-w-0 flex-1">
+                <span
+                  class="block {isActive ? 'text-fg' : 'text-fg/92'}"
+                  style={isActive && accent ? `color: ${accent}` : undefined}
+                >
+                  {#if isActive}
+                    <Marquee
+                      text={label}
+                      class="font-display text-[13px] font-semibold leading-tight"
+                    />
+                  {:else}
+                    <span
+                      class="block truncate font-display text-[13px] font-semibold leading-tight"
+                      title={label}
+                    >
+                      {label}
+                    </span>
+                  {/if}
+                </span>
+                {#if onopenArtist && row.path.startsWith("ytm:") && row.artist}
+                  <span
+                    role="link"
+                    tabindex="0"
+                    class="mt-0.5 block w-fit max-w-full cursor-pointer truncate text-[11px] leading-tight text-fg/55 transition-colors hover:text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      onopenArtist(row.path, row.artist);
+                    }}
+                    onkeydown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onopenArtist(row.path, row.artist);
+                      }
+                    }}
+                  >
+                    {row.artist}
+                  </span>
+                {:else}
+                  <span class="mt-0.5 block truncate text-[11px] leading-tight text-fg/55">
+                    {row.artist}
+                  </span>
+                {/if}
+              </span>
+            </button>
+          {/snippet}
+
           <div
             class="flex flex-col gap-0.5"
             style="padding-top: {range.topPad}px; padding-bottom: {range.bottomPad}px;"
           >
             {#each visibleRows as row (row.index + ":" + row.path)}
-              {@const label = row.title || row.name}
-              <button
-                type="button"
-                class="flex h-[52px] w-full shrink-0 cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left transition-colors hover:bg-fg/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {row.active
-                  ? 'bg-fg/[0.08]'
-                  : ''}"
-                aria-current={row.active ? "true" : undefined}
-                onclick={() => onplay(row.index)}
-              >
-                <span class="relative shrink-0">
-                  <Cover id={row.coverId} path={row.path} size={40} radius={6} />
-                  {#if row.active && showCoverBars}
-                    <span
-                      class="absolute inset-0 grid place-items-center rounded-[6px] text-white"
-                      aria-hidden="true"
-                    >
-                      {#if playing}
-                        <CoverBars {playing} useSpectrum={useSpectrumBars} />
-                      {/if}
-                    </span>
-                  {/if}
-                </span>
-
-                <span class="min-w-0 flex-1">
-                  <span
-                    class="block {row.active ? 'text-fg' : 'text-fg/92'}"
-                    style={row.active && accent ? `color: ${accent}` : undefined}
-                  >
-                    {#if row.active}
-                      <Marquee
-                        text={label}
-                        class="font-display text-[13px] font-semibold leading-tight"
-                      />
-                    {:else}
-                      <span
-                        class="block truncate font-display text-[13px] font-semibold leading-tight"
-                        title={label}
-                      >
-                        {label}
-                      </span>
-                    {/if}
-                  </span>
-                  {#if onopenArtist && row.path.startsWith("ytm:") && row.artist}
-                    <span
-                      role="link"
-                      tabindex="0"
-                      class="mt-0.5 block w-fit max-w-full cursor-pointer truncate text-[11px] leading-tight text-fg/55 transition-colors hover:text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                      onclick={(e) => {
-                        e.stopPropagation();
-                        onopenArtist(row.path, row.artist);
-                      }}
-                      onkeydown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          onopenArtist(row.path, row.artist);
-                        }
-                      }}
-                    >
-                      {row.artist}
-                    </span>
-                  {:else}
-                    <span class="mt-0.5 block truncate text-[11px] leading-tight text-fg/55">
-                      {row.artist}
-                    </span>
-                  {/if}
-                </span>
-              </button>
+              {@render trackRow(row, true, () => onplay(row.index), "queueTrack")}
             {/each}
           </div>
+
+          <section class="mt-4 flex flex-col gap-1.5" aria-label="Up Next">
+            <h3 class="px-2 font-display text-[17px] font-bold tracking-tight text-fg">
+              Up Next
+            </h3>
+            <label
+              class="flex cursor-pointer items-center justify-between gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-fg/[0.06]"
+              oncontextmenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+            >
+              <span class="text-[12px] font-medium text-fg/75">Enable auto mix</span>
+              <span class="relative inline-flex shrink-0 items-center">
+                <input
+                  type="checkbox"
+                  class="peer h-4 w-7 cursor-pointer appearance-none rounded-full bg-fg/20 transition-colors checked:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                  checked={!autoMixDisabled}
+                  onchange={(e) => ontoggleAutoMix(!e.currentTarget.checked)}
+                />
+                <span
+                  class="pointer-events-none absolute left-0.5 size-3 rounded-full bg-fg transition-transform peer-checked:translate-x-3"
+                  aria-hidden="true"
+                ></span>
+              </span>
+            </label>
+            {#if !autoMixDisabled}
+              {#if upNext.length > 0}
+                <div class="flex flex-col gap-0.5 pt-0.5">
+                  {#each upNext as row (row.index + ":" + row.path)}
+                    {@render trackRow(row, false, () => onplayUpNext(row.index), "upNextTrack")}
+                  {/each}
+                </div>
+              {:else if autoMixLoading}
+                <p class="px-2 py-1.5 text-[12px] text-fg/50">Loading suggestions...</p>
+              {/if}
+            {/if}
+          </section>
         {/if}
       </div>
 
@@ -270,7 +367,7 @@
         target={listEl}
         controlsId="album-player-queue-list"
         label="Queue scroll"
-        contentKey={rows.length}
+        contentKey={`${rows.length}:${upNext.length}:${autoMixDisabled}`}
       />
     </div>
   </aside>
@@ -281,7 +378,15 @@
     width: var(--queue-pane-w, clamp(256px, 21vw, 310px));
     transition:
       transform 250ms cubic-bezier(0.2, 0.9, 0.2, 1),
-      opacity 250ms cubic-bezier(0.2, 0.9, 0.2, 1);
+      opacity 250ms cubic-bezier(0.2, 0.9, 0.2, 1),
+      background-color 300ms ease-out;
+  }
+
+  .queue-pane-backdrop {
+    background: rgba(0, 0, 0, 0.42);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-left: 1px solid rgba(255, 255, 255, 0.08);
   }
 
   .queue-pane-animating {

@@ -186,6 +186,13 @@
     });
   }
 
+  function setYtmTrackAction(action: string) {
+    commands.setAppSettings({
+      ...$appSettings,
+      general: { ...$appSettings.general, ytmTrackAction: action },
+    });
+  }
+
   // The clear empties the file in place, so it never goes away. The freed
   // size answers like the lyrics cache clear does. Each press is its own
   // answer, so it gets its own card.
@@ -790,8 +797,8 @@
                         <Slider
                           label="Delay"
                           value={petitLyricsDelayMs}
-                          min={-2000}
-                          max={2000}
+                          min={-10000}
+                          max={10000}
                           step={50}
                           unit="ms"
                           disabled={!petitLyricsOn}
@@ -1377,6 +1384,29 @@
                       busyLabel="Clearing"
                       disabled={!$appSettings.general.logFileEnabled}
                       onclick={clearLogFile}
+                    />
+                  {/snippet}
+                </SettingRow>
+              </div>
+            </SettingGroup>
+
+            <SettingGroup label="YouTube Music" description={null}>
+              <div class="divide-y divide-line">
+                <SettingRow
+                  label="When choosing a track from YouTube Music"
+                  description="Add to next leaves the current track playing; Play immediately skips to it while keeping the queue; Clear queue and play replaces the queue."
+                >
+                  {#snippet control()}
+                    <Picker
+                      label={null}
+                      ariaLabel="When choosing a track from YouTube Music"
+                      value={$appSettings.general.ytmTrackAction || "play"}
+                      options={[
+                        { value: "next", label: "Add to next" },
+                        { value: "play", label: "Play immediately" },
+                        { value: "clear", label: "Clear queue and play" },
+                      ]}
+                      onchange={setYtmTrackAction}
                     />
                   {/snippet}
                 </SettingRow>

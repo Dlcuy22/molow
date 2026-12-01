@@ -86,6 +86,7 @@
   import ImportSongDialog from "./lib/ui/ImportSongDialog.svelte";
   import RenameDialog from "./lib/ui/RenameDialog.svelte";
   import ConfirmDialog from "./lib/ui/ConfirmDialog.svelte";
+  import ErrorModal, { isBotCheckError } from "./lib/ui/ErrorModal.svelte";
   import ShortcutsModal from "./lib/ui/ShortcutsModal.svelte";
   import {
     authDialog,
@@ -131,6 +132,20 @@
   onMount(connectLibrary);
   onMount(() => {
     void loadConnectedLibraries();
+  });
+
+  let ipFlagErrorOpen = $state(false);
+  let lastBotErrorSeen = "";
+  $effect(() => {
+    const err = $player.error ?? "";
+    if (err === "") {
+      lastBotErrorSeen = "";
+      return;
+    }
+    if (err !== lastBotErrorSeen && isBotCheckError(err)) {
+      lastBotErrorSeen = err;
+      ipFlagErrorOpen = true;
+    }
   });
 
   const snap = $derived($player);
@@ -842,6 +857,7 @@
       paletteOpen ||
       settingsOpen ||
       shortcutsOpen ||
+      ipFlagErrorOpen ||
       $authDialog !== null ||
       $signOutDialog !== null ||
       $importSongModal !== null ||
@@ -1055,6 +1071,8 @@
       creatingPlaylist = null;
     } else if (confirming !== null) {
       confirming = null;
+    } else if (ipFlagErrorOpen) {
+      ipFlagErrorOpen = false;
     } else if (shortcutsOpen) {
       shortcutsOpen = false;
     } else if (settingsOpen) {
@@ -1459,4 +1477,8 @@
 
 {#if shortcutsOpen}
   <ShortcutsModal {isMac} onclose={() => (shortcutsOpen = false)} />
+{/if}
+
+{#if ipFlagErrorOpen}
+  <ErrorModal onclose={() => (ipFlagErrorOpen = false)} />
 {/if}

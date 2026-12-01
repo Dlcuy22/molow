@@ -4,7 +4,7 @@ go 1.27.1
 
 require (
 	github.com/dlcuy22/molo v1.2.0
-	github.com/dlcuy22/ytm-go v1.8.0
+	github.com/dlcuy22/ytm-go v1.8.1
 	github.com/ebitengine/purego v0.11.2
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/go-ole/go-ole v1.3.0

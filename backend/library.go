@@ -1323,6 +1323,7 @@ func (s *PlayerService) LibraryArtistTracks(id, artist string) ([]library.Track,
 // PlayRefs replaces the queue with refs and starts the first. It is the library
 // "play this album" action; playing one row passes a single ref.
 func (s *PlayerService) PlayRefs(refs []string) error {
+	s.autoMix.resetMix()
 	return s.command(func() error { return s.player.PlayQueue(refs) })
 }
 
@@ -1340,6 +1341,35 @@ func (s *PlayerService) QueueRefsNext(refs []string) error {
 		}
 
 		return s.player.InsertQueueAndPlay(0, refs)
+	})
+}
+
+// QueueAndPlayRefs inserts refs after the active track without clearing the
+// queue and starts playing the first inserted entry immediately.
+func (s *PlayerService) QueueAndPlayRefs(refs []string) error {
+	return s.queueAndPlayRefs(refs)
+}
+
+func (s *PlayerService) queueAndPlayRefs(refs []string) error {
+	refs = queuedRefs(refs)
+	if len(refs) == 0 {
+		return nil
+	}
+
+	return s.command(func() error {
+		snap := s.player.Snapshot()
+		if snap.QueueIndex >= 0 && (snap.State == molo.Playing || snap.State == molo.Paused) {
+			if err := s.player.InsertQueue(snap.QueueIndex+1, refs); err != nil {
+				return err
+			}
+			return s.player.Next()
+		}
+
+		at := 0
+		if snap.QueueIndex >= 0 {
+			at = snap.QueueIndex + 1
+		}
+		return s.player.InsertQueueAndPlay(at, refs)
 	})
 }
 

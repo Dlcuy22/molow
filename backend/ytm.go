@@ -443,6 +443,7 @@ type ytmProvider struct {
 	loadArtist     func(context.Context, string) (*ytm.Artist, error)
 	loadPlaylist   func(context.Context, string, *ytm.BuiltInContinuation) (*ytm.Playlist, error)
 	loadMix        func(context.Context, string, *ytm.BuiltInContinuation) (*ytm.Playlist, error)
+	songRadio      func(context.Context, string, *string, []ytm.RadioBuilderModifier) (*ytm.RadioData, error)
 	loadSong       func(context.Context, string) (*ytm.Song, error)
 	lyrics         func(context.Context, string) (*ytm.Lyrics, error)
 
@@ -471,6 +472,7 @@ type ytmCalls struct {
 	loadArtist   func(context.Context, string) (*ytm.Artist, error)
 	loadPlaylist func(context.Context, string, *ytm.BuiltInContinuation) (*ytm.Playlist, error)
 	loadMix      func(context.Context, string, *ytm.BuiltInContinuation) (*ytm.Playlist, error)
+	songRadio    func(context.Context, string, *string, []ytm.RadioBuilderModifier) (*ytm.RadioData, error)
 	loadSong     func(context.Context, string) (*ytm.Song, error)
 	lyrics       func(context.Context, string) (*ytm.Lyrics, error)
 }
@@ -490,9 +492,10 @@ func callsFromClient(client *ytm.Client, log *slog.Logger) ytmCalls {
 		loadPlaylist: func(ctx context.Context, id string, cont *ytm.BuiltInContinuation) (*ytm.Playlist, error) {
 			return client.LoadPlaylist(ctx, id, cont, nil, nil, false)
 		},
-		loadMix:  client.GetMix,
-		loadSong: client.LoadSong,
-		lyrics:   client.GetSongLyricsTimed,
+		loadMix:   client.GetMix,
+		songRadio: client.GetSongRadio,
+		loadSong:  client.LoadSong,
+		lyrics:    client.GetSongLyricsTimed,
 	}
 }
 
@@ -515,6 +518,9 @@ func overlayCalls(base, over ytmCalls) ytmCalls {
 	if over.loadMix != nil {
 		base.loadMix = over.loadMix
 	}
+	if over.songRadio != nil {
+		base.songRadio = over.songRadio
+	}
 	if over.loadSong != nil {
 		base.loadSong = over.loadSong
 	}
@@ -532,6 +538,7 @@ func (p *ytmProvider) overridesLocked() ytmCalls {
 		loadArtist:   p.loadArtist,
 		loadPlaylist: p.loadPlaylist,
 		loadMix:      p.loadMix,
+		songRadio:    p.songRadio,
 		loadSong:     p.loadSong,
 		lyrics:       p.lyrics,
 	}
@@ -1163,6 +1170,34 @@ func (p *ytmProvider) playlistWith(ctx context.Context, id string, calls ytmCall
 	}
 
 	return out, name, nil
+}
+
+// songRadioPage loads one page of YouTube Music's song radio ("RDAMVM") for
+// seedRef, honoring seedRef's owning library session when present.
+func (p *ytmProvider) songRadioPage(ctx context.Context, seedRef string, continuation *string) ([]YTMResult, string, error) {
+	if p == nil {
+		return nil, "", fmt.Errorf("ytm: song radio unavailable")
+	}
+	id := ytmID(seedRef)
+	if id == "" {
+		return nil, "", fmt.Errorf("ytm: %q carries no track id", seedRef)
+	}
+	calls, err := p.callsFor(seedRef)
+	if err != nil {
+		return nil, "", err
+	}
+	if calls.songRadio == nil {
+		return nil, "", fmt.Errorf("ytm: song radio unavailable")
+	}
+	data, err := calls.songRadio(ctx, id, continuation, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	if data == nil {
+		return nil, "", nil
+	}
+
+	return ytmSongsToResults(data.Items, ""), data.Continuation, nil
 }
 
 // trackFor merges the catalogue metadata already cached for a reference with
@@ -2156,9 +2191,20 @@ func ytmPlaylistResults(p *ytm.Playlist) []YTMResult {
 	if p == nil {
 		return nil
 	}
-	out := make([]YTMResult, 0, len(p.Items))
-	seen := make(map[string]struct{}, len(p.Items))
-	for _, it := range p.Items {
+	fallbackAlbum := ""
+	if p.Type == ytm.PlaylistTypeAlbum {
+		// An album's tracks often carry no per-track album credit; the
+		// playlist name is the album, which is a fact, not a guess.
+		fallbackAlbum = strings.TrimSpace(p.Name)
+	}
+
+	return ytmSongsToResults(p.Items, fallbackAlbum)
+}
+
+func ytmSongsToResults(items []ytm.Song, fallbackAlbum string) []YTMResult {
+	out := make([]YTMResult, 0, len(items))
+	seen := make(map[string]struct{}, len(items))
+	for _, it := range items {
 		id := ytm.CleanSongID(it.ID)
 		if id == "" {
 			continue
@@ -2168,10 +2214,8 @@ func ytmPlaylistResults(p *ytm.Playlist) []YTMResult {
 		}
 		seen[id] = struct{}{}
 		album := ytmAlbum(it.Album)
-		if album == "" && p.Type == ytm.PlaylistTypeAlbum {
-			// An album's tracks often carry no per-track album credit; the
-			// playlist name is the album, which is a fact, not a guess.
-			album = strings.TrimSpace(p.Name)
+		if album == "" {
+			album = fallbackAlbum
 		}
 		out = append(out, YTMResult{
 			VideoID:    id,

@@ -219,6 +219,11 @@ type PlayerService struct {
 	// cached outcome.
 	lyrics lyricsState
 
+	// autoMix holds staged YouTube Music Song Radio ("Up Next") recommendations
+	// outside the engine queue so adding tracks next or last is not blocked by
+	// queued recommendations. Only the HEAD enters the queue when exhausted.
+	autoMix autoMixState
+
 	log *slog.Logger
 }
 
@@ -383,6 +388,7 @@ func (s *PlayerService) ServiceStartup(_ context.Context, _ application.ServiceO
 	// plays, and the width waits for the frontend's read. A missing or bad
 	// document costs nothing; the defaults apply.
 	s.state = loadSessionState(s.logger())
+	s.autoMix.setDisabled(s.state.AutoMixDisabled)
 	if s.state.Volume > 0 {
 		s.player.SetVolume(s.state.Volume)
 	}
@@ -503,6 +509,9 @@ func (s *PlayerService) pumpEvents() {
 			snap := s.Snapshot()
 			// Start lyric prefetch before emitting so Lyrics() joins an active job instead of racing it.
 			s.syncLyrics(snap)
+			s.noteAutoMixEvent(ev, snap)
+			snap = s.Snapshot()
+			s.syncAutoMix(snap)
 			s.syncPlaybackObserver(snap)
 			s.emit(eventSnapshot, snap)
 			s.syncPresence(snap)
@@ -512,6 +521,7 @@ func (s *PlayerService) pumpEvents() {
 			// UI show a first "Ready" and recover if a push was ever missed.
 			snap := s.Snapshot()
 			s.syncLyrics(snap)
+			s.syncAutoMix(snap)
 			s.syncPlaybackObserver(snap)
 			s.emit(eventSnapshot, snap)
 			s.syncPresence(snap)
@@ -892,32 +902,36 @@ func (s *PlayerService) Snapshot() Snapshot {
 
 	rows := s.queueRows(queue, snap.QueueIndex)
 	title, artist, album, coverID := s.snapshotMeta(snap, rows)
+	upNext, autoMixDisabled, autoMixLoading := s.autoMix.snapshot()
 
 	return Snapshot{
-		State:       stateName(snap.State),
-		Path:        snap.Path,
-		Title:       title,
-		Artist:      artist,
-		Album:       album,
-		ArtistID:    s.currentArtistID(snap.Path),
-		CoverID:     coverID,
-		CoverMime:   snap.Meta.Tags.CoverMIME,
-		Codec:       snap.Meta.Codec,
-		Container:   snap.Meta.Container,
-		Position:    snap.Position.Milliseconds(),
-		Duration:    snap.Duration.Milliseconds(),
-		Volume:      snap.Volume,
-		Queue:       rows,
-		QueueIdx:    snap.QueueIndex,
-		Shuffled:    s.player.Shuffled(),
-		Repeat:      repeatName(snap.Repeat),
-		Decoder:     snap.Decoder,
-		DecoderPref: s.player.Settings().Decoder,
-		Backend:     snap.Backend,
-		SampleRate:  snap.Format.Rate,
-		Channels:    snap.Format.Ch,
-		Error:       lastErr,
-		Preview:     preview,
+		State:           stateName(snap.State),
+		Path:            snap.Path,
+		Title:           title,
+		Artist:          artist,
+		Album:           album,
+		ArtistID:        s.currentArtistID(snap.Path),
+		CoverID:         coverID,
+		CoverMime:       snap.Meta.Tags.CoverMIME,
+		Codec:           snap.Meta.Codec,
+		Container:       snap.Meta.Container,
+		Position:        snap.Position.Milliseconds(),
+		Duration:        snap.Duration.Milliseconds(),
+		Volume:          snap.Volume,
+		Queue:           rows,
+		QueueIdx:        snap.QueueIndex,
+		Shuffled:        s.player.Shuffled(),
+		Repeat:          repeatName(snap.Repeat),
+		Decoder:         snap.Decoder,
+		DecoderPref:     s.player.Settings().Decoder,
+		Backend:         snap.Backend,
+		SampleRate:      snap.Format.Rate,
+		Channels:        snap.Format.Ch,
+		Error:           lastErr,
+		Preview:         preview,
+		UpNext:          upNext,
+		AutoMixDisabled: autoMixDisabled,
+		AutoMixLoading:  autoMixLoading,
 	}
 }
 
@@ -1041,6 +1055,11 @@ func (s *PlayerService) syncIndex(queue []string) {
 func (s *PlayerService) syncYTM(queue []string) {
 	current := make(map[string]struct{}, len(queue))
 	for _, ref := range queue {
+		if isYTMRef(ref) {
+			current[ref] = struct{}{}
+		}
+	}
+	for _, ref := range s.autoMix.protectedRefs() {
 		if isYTMRef(ref) {
 			current[ref] = struct{}{}
 		}
@@ -1274,6 +1293,17 @@ func (s *PlayerService) InsertNextYTM(videoID string) error {
 	})
 }
 
+// QueueAndPlayYTM inserts a YouTube Music track after the current one (keeping
+// the existing queue) and starts playing it immediately.
+func (s *PlayerService) QueueAndPlayYTM(videoID string) error {
+	ref := ytmRef(videoID)
+	if ref == ytmRefPrefix {
+		return fmt.Errorf("ytm: no track id")
+	}
+
+	return s.queueAndPlayRefs([]string{ref})
+}
+
 // AppendYTM adds a YouTube Music track to the end of the queue without starting
 // it, which is what Shift+Enter on a search result means. A live track is left
 // alone; an empty queue simply gains its first entry.
@@ -1286,6 +1316,18 @@ func (s *PlayerService) AppendYTM(videoID string) error {
 	return s.command(func() error {
 		return s.player.InsertQueue(len(s.player.Queue()), []string{ref})
 	})
+}
+
+// PlayYTMNow replaces the queue with a single YouTube Music track and plays it
+// immediately, skipping any currently sounding track.
+func (s *PlayerService) PlayYTMNow(videoID string) error {
+	ref := ytmRef(videoID)
+	if ref == ytmRefPrefix {
+		return fmt.Errorf("ytm: no track id")
+	}
+	s.autoMix.resetMix()
+
+	return s.command(func() error { return s.player.PlayQueue([]string{ref}) })
 }
 
 // AddYTMPlaylist resolves a YouTube Music playlist, mix or album and adds its
@@ -1333,6 +1375,7 @@ func (s *PlayerService) AddYTMPlaylist(input string) error {
 	return s.command(func() error {
 		existing := s.player.Queue()
 		if len(existing) == 0 {
+			s.autoMix.resetMix()
 			return s.player.PlayQueue(refs)
 		}
 
@@ -1459,6 +1502,7 @@ func (s *PlayerService) ConfigureSpectrum(cfg SpectrumConfig) error {
 
 // PlayIndex starts queue row index.
 func (s *PlayerService) PlayIndex(index int) error {
+	s.autoMix.clearPendingEOF()
 	return s.command(func() error { return s.player.PlayIndex(index) })
 }
 
@@ -1533,6 +1577,7 @@ func (s *PlayerService) LoadPaths(paths []string) error {
 
 		existing := s.player.Queue()
 		if len(existing) == 0 {
+			s.autoMix.resetMix()
 			return s.player.PlayQueue(queue)
 		}
 
@@ -1805,13 +1850,28 @@ func (s *PlayerService) SetPaused(paused bool) error {
 	return nil
 }
 
-func (s *PlayerService) Next() error { return s.command(func() error { return s.player.Next() }) }
+func (s *PlayerService) Next() error { return s.nextWithAutoMix() }
 
-func (s *PlayerService) Prev() error { return s.command(func() error { return s.player.Prev() }) }
+func (s *PlayerService) Prev() error {
+	s.autoMix.clearPendingEOF()
+	return s.command(func() error { return s.player.Prev() })
+}
 
 // MoveQueue moves a queue entry, keeping the playing track by identity.
 func (s *PlayerService) MoveQueue(from, to int) error {
 	return s.command(func() error { return s.player.MoveQueue(from, to) })
+}
+
+// RemoveQueue drops one entry from the engine queue.
+func (s *PlayerService) RemoveQueue(index int) error {
+	s.autoMix.clearPendingEOF()
+	return s.command(func() error { return s.player.RemoveQueue(index) })
+}
+
+// ClearQueue clears both the engine queue and staged Up Next recommendations.
+func (s *PlayerService) ClearQueue() error {
+	s.autoMix.resetMix()
+	return s.command(func() error { return s.player.ClearQueue() })
 }
 
 // SetShuffle turns baked shuffle on or off. On, the queue is reordered once and
@@ -1865,7 +1925,10 @@ func repeatName(m molo.RepeatMode) string {
 }
 
 // Stop ends playback but keeps the queue, so a later play reuses it.
-func (s *PlayerService) Stop() error { return s.command(func() error { return s.player.Stop() }) }
+func (s *PlayerService) Stop() error {
+	s.autoMix.clearPendingEOF()
+	return s.command(func() error { return s.player.Stop() })
+}
 
 // SeekTo repositions the current track. Milliseconds keep the bound signature
 // plain; the facade takes a time.Duration. It is named SeekTo rather than Seek
@@ -1968,6 +2031,12 @@ type Snapshot struct {
 	// Preview is the palette's audition state, so the palette can draw the
 	// previewing row and its progress from the same payload as everything else.
 	Preview PreviewState `json:"preview"`
+
+	// UpNext holds staged Auto Mix suggestions that remain outside the queue
+	// until playback exhausts the real queue or the user selects one.
+	UpNext          []QueueRow `json:"upNext"`
+	AutoMixDisabled bool       `json:"autoMixDisabled"`
+	AutoMixLoading  bool       `json:"autoMixLoading"`
 }
 
 // Options is the static chooser data.
@@ -2025,6 +2094,8 @@ func (s *PlayerService) command(fn func() error) error {
 	s.clearError()
 	snap := s.Snapshot()
 	s.syncLyrics(snap)
+	s.syncAutoMix(snap)
+	snap.UpNext, snap.AutoMixDisabled, snap.AutoMixLoading = s.autoMix.snapshot()
 	s.emit(eventSnapshot, snap)
 	s.syncPresence(snap)
 

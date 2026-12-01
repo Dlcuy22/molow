@@ -34,6 +34,7 @@ type SessionState struct {
 	Pins            []Pin   `json:"pins"`
 	DefaultLibrary  string  `json:"defaultLibraryId"`
 	TranslateLyrics bool    `json:"translateLyrics"`
+	AutoMixDisabled bool    `json:"autoMixDisabled"`
 }
 
 // statePath resolves where the state document lives: beside the settings

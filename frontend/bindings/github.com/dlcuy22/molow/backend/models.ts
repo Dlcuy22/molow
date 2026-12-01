@@ -193,6 +193,7 @@ export interface GeneralSettings {
     "logLevel": string;
     "logFileEnabled": boolean;
     "logFile": string;
+    "ytmTrackAction": string;
 }
 
 /**
@@ -409,6 +410,7 @@ export interface SessionState {
     "pins": Pin[] | null;
     "defaultLibraryId": string;
     "translateLyrics": boolean;
+    "autoMixDisabled": boolean;
 }
 
 /**
@@ -489,6 +491,14 @@ export interface Snapshot {
      * previewing row and its progress from the same payload as everything else.
      */
     "preview": PreviewState;
+
+    /**
+     * UpNext holds staged Auto Mix suggestions that remain outside the queue
+     * until playback exhausts the real queue or the user selects one.
+     */
+    "upNext": QueueRow[] | null;
+    "autoMixDisabled": boolean;
+    "autoMixLoading": boolean;
 }
 
 /**

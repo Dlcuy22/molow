@@ -140,6 +140,7 @@ type GeneralSettings struct {
 	LogLevel          string `json:"logLevel"`
 	LogFileEnabled    bool   `json:"logFileEnabled"`
 	LogFile           string `json:"logFile"`
+	YTMTrackAction    string `json:"ytmTrackAction"`
 }
 
 // DiscordSettings carries the Discord Rich Presence toggle. Enabled is the
@@ -192,6 +193,7 @@ func defaultAppSettings() AppSettings {
 			VisualizerEnabled: true,
 			VisualizerStyle:   "minimal",
 			LogLevel:          "info",
+			YTMTrackAction:    "play",
 			// A small compensation by default: even a plain wired setup plays
 			// a few tens of milliseconds after the tap, so 25 ms lands the bars
 			// with the sound out of the box and the user only raises it for a
@@ -425,6 +427,11 @@ func normalizeAppSettings(s AppSettings, present *settingsFieldPresence) AppSett
 	// A pasted path often carries a trailing space from a copy, which would
 	// otherwise name a file that is not the one the user asked for.
 	s.General.LogFile = strings.TrimSpace(s.General.LogFile)
+	switch s.General.YTMTrackAction {
+	case "next", "play", "clear":
+	default:
+		s.General.YTMTrackAction = def.General.YTMTrackAction
+	}
 
 	return s
 }
@@ -471,8 +478,8 @@ func clampVisualizerDelayMs(ms int) int {
 }
 
 const (
-	minPetitLyricsDelayMs = -2000
-	maxPetitLyricsDelayMs = 2000
+	minPetitLyricsDelayMs = -10000
+	maxPetitLyricsDelayMs = 10000
 )
 
 func clampPetitLyricsDelayMs(ms int) int {

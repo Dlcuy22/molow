@@ -525,6 +525,42 @@ func TestYTMQueueCommandsQueueTheReference(t *testing.T) {
 	if err := svc.AppendYTM(""); err == nil {
 		t.Fatal("AppendYTM with no id must fail")
 	}
+
+	// QueueAndPlayYTM starts when idle and splices + advances when live, preserving queue.
+	fp = newFakePlayer()
+	svc = newPlayerService()
+	svc.player = fp
+	if err := svc.QueueAndPlayYTM("abc123"); err != nil {
+		t.Fatalf("QueueAndPlayYTM idle: %v", err)
+	}
+	if got := fp.callsSnapshot(); len(got) == 0 || got[len(got)-1] != "insertAndPlay:ytm:abc123" {
+		t.Fatalf("QueueAndPlayYTM idle calls = %v, want insertAndPlay:ytm:abc123", got)
+	}
+
+	fp = newFakePlayer()
+	if err := fp.PlayQueue([]string{"/m/a.opus", "/m/b.opus"}); err != nil {
+		t.Fatalf("PlayQueue: %v", err)
+	}
+	if err := fp.Play("/m/a.opus"); err != nil {
+		t.Fatalf("Play: %v", err)
+	}
+	fp.resetCalls()
+	svc = newPlayerService()
+	svc.player = fp
+	if err := svc.QueueAndPlayYTM("abc123"); err != nil {
+		t.Fatalf("QueueAndPlayYTM live: %v", err)
+	}
+	wantCalls := []string{"insert:ytm:abc123", "next"}
+	if got := fp.callsSnapshot(); len(got) != 2 || got[0] != wantCalls[0] || got[1] != wantCalls[1] {
+		t.Fatalf("QueueAndPlayYTM live calls = %v, want %v", got, wantCalls)
+	}
+	wantQueue := []string{"/m/a.opus", "ytm:abc123", "/m/b.opus"}
+	if got := fp.Queue(); len(got) != 3 || got[0] != wantQueue[0] || got[1] != wantQueue[1] || got[2] != wantQueue[2] {
+		t.Fatalf("QueueAndPlayYTM queue = %v, want %v", got, wantQueue)
+	}
+	if err := svc.QueueAndPlayYTM(""); err == nil {
+		t.Fatal("QueueAndPlayYTM with no id must fail")
+	}
 }
 
 // TestYTMPlaylistIDParsesURLAndBareID pins the input shapes the palette can hand

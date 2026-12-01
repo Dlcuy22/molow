@@ -78,6 +78,14 @@ export function AppSettings(): $CancellablePromise<$models.AppSettings> {
 }
 
 /**
+ * AppendUpNext pops one Up Next track at index and appends it to the end of
+ * the queue without interrupting playback.
+ */
+export function AppendUpNext(index: number): $CancellablePromise<void> {
+    return $Call.ByID(2419953017, index);
+}
+
+/**
  * AppendYTM adds a YouTube Music track to the end of the queue without starting
  * it, which is what Shift+Enter on a search result means. A live track is left
  * alone; an empty queue simply gains its first entry.
@@ -136,6 +144,13 @@ export function ClearLogFile(): $CancellablePromise<$models.LogFileClear> {
  */
 export function ClearLyricsCache(): $CancellablePromise<$models.LyricsCacheClear> {
     return $Call.ByID(3833223240);
+}
+
+/**
+ * ClearQueue clears both the engine queue and staged Up Next recommendations.
+ */
+export function ClearQueue(): $CancellablePromise<void> {
+    return $Call.ByID(3719528281);
 }
 
 /**
@@ -337,6 +352,14 @@ export function ImportYTMSong(libraryID: string, hit: $models.YTMResult, to: $mo
 }
 
 /**
+ * InsertNextUpNext pops one Up Next track at index and inserts it right after
+ * the active queue track (or starts playback if stopped/idle).
+ */
+export function InsertNextUpNext(index: number): $CancellablePromise<void> {
+    return $Call.ByID(2001549145, index);
+}
+
+/**
  * InsertNextYTM queues a YouTube Music track to play after the current one,
  * which is what Enter on a search result means. With a track already sounding
  * the queue is spliced after it, so that track keeps playing; with nothing
@@ -510,6 +533,22 @@ export function PlayRefs(refs: string[] | null): $CancellablePromise<void> {
     return $Call.ByID(2761232937, refs);
 }
 
+/**
+ * PlayUpNext promotes one Up Next track at index into the end of the queue and
+ * starts it without affecting any tracks the user queued before playback ends.
+ */
+export function PlayUpNext(index: number): $CancellablePromise<void> {
+    return $Call.ByID(4246347287, index);
+}
+
+/**
+ * PlayYTMNow replaces the queue with a single YouTube Music track and plays it
+ * immediately, skipping any currently sounding track.
+ */
+export function PlayYTMNow(videoID: string): $CancellablePromise<void> {
+    return $Call.ByID(3180142463, videoID);
+}
+
 export function Playlists(libraryID: string): $CancellablePromise<library$0.Playlist[] | null> {
     return $Call.ByID(1904090572, libraryID);
 }
@@ -545,6 +584,22 @@ export function PreviewStart(path: string): $CancellablePromise<void> {
  */
 export function PreviewStop(): $CancellablePromise<void> {
     return $Call.ByID(4057083419);
+}
+
+/**
+ * QueueAndPlayRefs inserts refs after the active track without clearing the
+ * queue and starts playing the first inserted entry immediately.
+ */
+export function QueueAndPlayRefs(refs: string[] | null): $CancellablePromise<void> {
+    return $Call.ByID(1713582861, refs);
+}
+
+/**
+ * QueueAndPlayYTM inserts a YouTube Music track after the current one (keeping
+ * the existing queue) and starts playing it immediately.
+ */
+export function QueueAndPlayYTM(videoID: string): $CancellablePromise<void> {
+    return $Call.ByID(3697219305, videoID);
 }
 
 /**
@@ -610,6 +665,20 @@ export function RemoveFromPlaylist(libraryID: string, playlistID: string, refs: 
 
 export function RemoveLibrary(id: string): $CancellablePromise<void> {
     return $Call.ByID(2918659700, id);
+}
+
+/**
+ * RemoveQueue drops one entry from the engine queue.
+ */
+export function RemoveQueue(index: number): $CancellablePromise<void> {
+    return $Call.ByID(776929700, index);
+}
+
+/**
+ * RemoveUpNext removes one track at index from staged Up Next suggestions.
+ */
+export function RemoveUpNext(index: number): $CancellablePromise<void> {
+    return $Call.ByID(3366325541, index);
 }
 
 /**
@@ -702,6 +771,14 @@ export function SetAlbumPlayerQueueOpen(open: boolean): $CancellablePromise<void
  */
 export function SetAppSettings(next: $models.AppSettings): $CancellablePromise<$models.AppSettings> {
     return $Call.ByID(3117611519, next);
+}
+
+/**
+ * SetAutoMixDisabled persists the Disable Auto Mix preference and clears or
+ * re-seeds staged Up Next suggestions immediately.
+ */
+export function SetAutoMixDisabled(disabled: boolean): $CancellablePromise<void> {
+    return $Call.ByID(409433418, disabled);
 }
 
 /**

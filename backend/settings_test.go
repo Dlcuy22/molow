@@ -810,3 +810,42 @@ func TestTrackCacheSettingsAndClear(t *testing.T) {
 		t.Fatalf("ClearTrackCache = %+v, want {Files:1 Bytes:6}", cleared)
 	}
 }
+
+func TestYTMTrackActionSettingNormalizesAndPersists(t *testing.T) {
+	isolateConfig(t)
+
+	if got := defaultAppSettings().General.YTMTrackAction; got != "play" {
+		t.Fatalf("default ytmTrackAction = %q, want play", got)
+	}
+
+	p, err := settingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(`{"version":1,"general":{"ytmTrackAction":"bogus"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadAppSettings(quietLog, "loaded").General.YTMTrackAction; got != "play" {
+		t.Fatalf("bogus ytmTrackAction = %q, want play", got)
+	}
+
+	svc := newPlayerService()
+	svc.player = newFakePlayer()
+	for _, want := range []string{"next", "clear"} {
+		next := defaultAppSettings()
+		next.General.YTMTrackAction = want
+		saved, err := svc.SetAppSettings(next)
+		if err != nil {
+			t.Fatalf("SetAppSettings(%q): %v", want, err)
+		}
+		if saved.General.YTMTrackAction != want {
+			t.Fatalf("saved ytmTrackAction = %q, want %s", saved.General.YTMTrackAction, want)
+		}
+		if got := loadAppSettings(quietLog, "loaded").General.YTMTrackAction; got != want {
+			t.Fatalf("reloaded ytmTrackAction = %q, want %s", got, want)
+		}
+	}
+}

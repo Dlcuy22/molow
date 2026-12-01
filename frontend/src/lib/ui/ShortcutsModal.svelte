@@ -91,7 +91,27 @@
       keys: [{ kbd: "v" }, { text: " / " }, { kbd: "V" }],
       action: [{ text: "Toggle visualizer" }],
     },
+    {
+      keys: [{ kbd: "q" }, { text: " / " }, { kbd: "Q" }],
+      action: [{ text: "Toggle queue" }],
+    },
+    {
+      keys: [{ kbd: "c" }, { text: " / " }, { kbd: "C" }],
+      action: [{ text: "Toggle lyrics in Album Player" }],
+    },
+    {
+      keys: [{ kbd: "t" }, { text: " / " }, { kbd: "T" }],
+      action: [{ text: "Toggle lyrics translation" }],
+    },
+    {
+      keys: [{ kbd: "a/A" }],
+      action: [{ text: "Open / close Album Player" }],
+    },
     { keys: [{ kbd: "F11" }], action: [{ text: "Toggle fullscreen" }] },
+    {
+      keys: [{ kbd: `${mod}+E` }],
+      action: [{ text: "Open Equalizer / Effects" }],
+    },
     {
       keys: [{ kbd: `${mod}+P` }],
       action: [{ text: "Open / close queue search palette" }],

@@ -17,6 +17,10 @@ export type ShortcutAction =
   | "visualizer"
   | "mute"
   | "repeat"
+  | "queue"
+  | "lyrics"
+  | "translate"
+  | "album-player"
   | "seek-forward"
   | "seek-back"
   | "fullscreen";
@@ -119,6 +123,8 @@ export function matchShortcut(e: ShortcutKeyEvent): ShortcutAction | null {
   }
 
   switch (e.key.toLowerCase()) {
+    case "a":
+      return "album-player";
     case "n":
       return "next";
     case "s":
@@ -129,6 +135,12 @@ export function matchShortcut(e: ShortcutKeyEvent): ShortcutAction | null {
       return "mute";
     case "l":
       return "repeat";
+    case "q":
+      return "queue";
+    case "c":
+      return "lyrics";
+    case "t":
+      return "translate";
   }
 
   return null;
@@ -206,6 +218,7 @@ export interface ShortcutContext {
   ownsKey(key: string): boolean;
   openSettings(): void;
   openShortcuts(): void;
+  openEffects(): void;
   openPalette(source: "queue" | "ytm", preview: boolean): void;
   closePaletteOrSwitch(source: "queue" | "ytm"): void;
   action(a: ShortcutAction): void;
@@ -310,6 +323,12 @@ function handleModalChord(e: KeydownEventLike, ctx: ShortcutContext): boolean {
   if (!e.altKey && key === "i") {
     e.preventDefault();
     ctx.openSettings();
+
+    return true;
+  }
+  if (!e.altKey && key === "e") {
+    e.preventDefault();
+    ctx.openEffects();
 
     return true;
   }

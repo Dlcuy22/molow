@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import Play from "phosphor-svelte/lib/Play";
   import PushPin from "phosphor-svelte/lib/PushPin";
   import { fly } from "svelte/transition";
@@ -93,6 +94,24 @@
   }
 
   const separator = (i: number) => i < rows.length - 1;
+
+  onMount(() => {
+    const activeIndex = rows.findIndex((r) => r.active);
+    const list = listEl;
+    if (activeIndex < 0 || !list) {
+      return;
+    }
+    const rafId = requestAnimationFrame(() => {
+      if (!list.isConnected) {
+        return;
+      }
+      const activeTop = activeIndex * GAP;
+      const maxScroll = Math.max(0, list.scrollHeight - list.clientHeight);
+      const centered = activeTop - Math.max(0, (list.clientHeight - ROW) / 2);
+      list.scrollTop = Math.max(0, Math.min(maxScroll, centered));
+    });
+    return () => cancelAnimationFrame(rafId);
+  });
 </script>
 
 <div

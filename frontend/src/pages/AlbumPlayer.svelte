@@ -47,6 +47,8 @@
     translateLoading = false,
     stops = [],
     open = true,
+    lyricsVisible = $bindable(true),
+    queueVisible = $bindable(false),
     onclose = () => {},
     onseek = (_ms: number) => {},
     onopenArtist,
@@ -59,6 +61,8 @@
     translateLoading?: boolean;
     stops?: string[];
     open?: boolean;
+    lyricsVisible?: boolean;
+    queueVisible?: boolean;
     onclose?: () => void;
     onseek?: (ms: number) => void;
     onopenArtist?: (path: string, artist: string, artistId: string) => void;
@@ -407,9 +411,6 @@
       ? instrumentalNoteProgress(lines, active, clockTime, instrumentalMark)
       : 0,
   );
-
-  let lyricsVisible = $state(true);
-  let queueVisible = $state(false);
 
   const queueCoverBars = $derived($appSettings.playback.queueCoverBars ?? true);
   const queueUseSpectrum = $derived(

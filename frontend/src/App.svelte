@@ -834,6 +834,8 @@
   const shortcutLabel = isMac ? "⌘P" : "Ctrl P";
   let settingsOpen = $state(false);
   let shortcutsOpen = $state(false);
+  let playerLyricsOpen = $state(true);
+  let playerQueueOpen = $state(false);
 
   function hasBlockingModalOpen(): boolean {
     return (
@@ -979,6 +981,32 @@
         toggleRepeat();
 
         return;
+      case "queue":
+        if (playerOpen) {
+          playerQueueOpen = !playerQueueOpen;
+        } else {
+          toggleQueue();
+        }
+
+        return;
+      case "lyrics":
+        if (playerOpen) {
+          playerLyricsOpen = !playerLyricsOpen;
+        }
+
+        return;
+      case "translate":
+        commands.setTranslateLyrics(!($sessionState.translateLyrics ?? false));
+
+        return;
+      case "album-player":
+        if (playerOpen) {
+          closePlayer();
+        } else {
+          openPlayer();
+        }
+
+        return;
       case "fullscreen":
         void Window.ToggleFullscreen();
 
@@ -996,6 +1024,7 @@
       ownsKey: (k) => shouldIgnoreTarget(document.activeElement, k),
       openSettings: () => (settingsOpen = !settingsOpen),
       openShortcuts: () => (shortcutsOpen = !shortcutsOpen),
+      openEffects: () => void commands.openEffectWindow(),
       openPalette,
       closePaletteOrSwitch,
       action,
@@ -1301,6 +1330,8 @@
     {translateLoading}
     stops={accents}
     open={playerOpen}
+    bind:lyricsVisible={playerLyricsOpen}
+    bind:queueVisible={playerQueueOpen}
     onclose={closePlayer}
     onseek={(ms) => commands.seek(ms)}
     onopenArtist={openYtmArtistFromTrack}

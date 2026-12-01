@@ -84,6 +84,11 @@ describe("matchShortcut", () => {
     expect(matchShortcut(key({ key: "s" }))).toBe("shuffle");
     expect(matchShortcut(key({ key: "v" }))).toBe("visualizer");
     expect(matchShortcut(key({ key: "m" }))).toBe("mute");
+    expect(matchShortcut(key({ key: "q" }))).toBe("queue");
+    expect(matchShortcut(key({ key: "c" }))).toBe("lyrics");
+    expect(matchShortcut(key({ key: "t" }))).toBe("translate");
+    expect(matchShortcut(key({ key: "A", shiftKey: true }))).toBe("album-player");
+    expect(matchShortcut(key({ key: "a" }))).toBeNull();
     expect(matchShortcut(key({ key: "F11" }))).toBe("fullscreen");
     expect(matchShortcut(key({ code: "F11" }))).toBe("fullscreen");
     expect(matchShortcut(key({ key: "F11", shiftKey: true }))).toBeNull();
@@ -108,7 +113,7 @@ describe("matchShortcut", () => {
   });
 
   it("is null for a key it does not own", () => {
-    expect(matchShortcut(key({ key: "q" }))).toBeNull();
+    expect(matchShortcut(key({ key: "z" }))).toBeNull();
     expect(matchShortcut(key({ key: "Escape" }))).toBeNull();
     expect(matchShortcut(key({ key: "Enter" }))).toBeNull();
   });
@@ -179,6 +184,7 @@ function context(over: Partial<ShortcutContext> = {}): ShortcutContext {
     ownsKey: () => false,
     openSettings: () => {},
     openShortcuts: () => {},
+    openEffects: () => {},
     openPalette: () => {},
     closePaletteOrSwitch: () => {},
     action: () => {},
@@ -237,7 +243,7 @@ describe("shortcutFor gating", () => {
   });
 
   it("still matches a key its own table does not know", () => {
-    expect(shortcutFor(key({ key: "q" }), context(), focused)).toBeNull();
+    expect(shortcutFor(key({ key: "z" }), context(), focused)).toBeNull();
   });
 });
 
@@ -264,6 +270,7 @@ interface Calls {
   ctx: ShortcutContext;
   settings: number;
   shortcuts: number;
+  effects: number;
   palettes: { source: string; preview: boolean }[];
   closes: string[];
   actions: string[];
@@ -273,6 +280,7 @@ function recording(over: Partial<ShortcutContext> = {}): Calls {
   const calls: Calls = {
     settings: 0,
     shortcuts: 0,
+    effects: 0,
     palettes: [],
     closes: [],
     actions: [],
@@ -287,6 +295,9 @@ function recording(over: Partial<ShortcutContext> = {}): Calls {
     },
     openShortcuts: () => {
       calls.shortcuts += 1;
+    },
+    openEffects: () => {
+      calls.effects += 1;
     },
     openPalette: (source, preview) => {
       calls.palettes.push({ source, preview });
@@ -337,7 +348,7 @@ describe("handleKeydown dispatch", () => {
 
   it("does nothing and does not prevent the default for an unbound key", () => {
     const calls = recording();
-    const { e, prevented } = press({ key: "q" });
+    const { e, prevented } = press({ key: "z" });
 
     expect(handleKeydown(e, calls.ctx, focused)).toBe(false);
     expect(calls.actions).toEqual([]);
@@ -406,6 +417,15 @@ describe("handleKeydown dispatch", () => {
 
     expect(handleKeydown(e, calls.ctx, focused)).toBe(true);
     expect(calls.shortcuts).toBe(1);
+    expect(prevented()).toBe(true);
+  });
+
+  it("opens the equalizer window on Ctrl+E", () => {
+    const calls = recording();
+    const { e, prevented } = press({ key: "e", ctrlKey: true });
+
+    expect(handleKeydown(e, calls.ctx, focused)).toBe(true);
+    expect(calls.effects).toBe(1);
     expect(prevented()).toBe(true);
   });
 

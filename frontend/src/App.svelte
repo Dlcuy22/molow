@@ -86,6 +86,7 @@
   import ImportSongDialog from "./lib/ui/ImportSongDialog.svelte";
   import RenameDialog from "./lib/ui/RenameDialog.svelte";
   import ConfirmDialog from "./lib/ui/ConfirmDialog.svelte";
+  import ShortcutsModal from "./lib/ui/ShortcutsModal.svelte";
   import {
     authDialog,
     closeAuthDialog,
@@ -832,6 +833,22 @@
   const isMac = /mac/i.test(navigator.platform || navigator.userAgent);
   const shortcutLabel = isMac ? "⌘P" : "Ctrl P";
   let settingsOpen = $state(false);
+  let shortcutsOpen = $state(false);
+
+  function hasBlockingModalOpen(): boolean {
+    return (
+      paletteOpen ||
+      settingsOpen ||
+      shortcutsOpen ||
+      $authDialog !== null ||
+      $signOutDialog !== null ||
+      $importSongModal !== null ||
+      libraryDialog !== null ||
+      renaming !== null ||
+      creatingPlaylist !== null ||
+      confirming !== null
+    );
+  }
 
   function openPalette(
     source: "queue" | "ytm",
@@ -886,8 +903,8 @@
     });
   }
 
-  function toggleRepeat(want: Exclude<RepeatMode, "off">) {
-    const mode = nextRepeatTarget(repeatIntent, snap.repeat, want);
+  function toggleRepeat() {
+    const mode = nextRepeatTarget(repeatIntent, snap.repeat);
     repeatIntent = mode;
     commands.setRepeat(mode);
   }
@@ -958,12 +975,8 @@
 
         return;
       }
-      case "repeat-all":
-        toggleRepeat("all");
-
-        return;
-      case "repeat-one":
-        toggleRepeat("one");
+      case "repeat":
+        toggleRepeat();
 
         return;
       case "fullscreen":
@@ -978,19 +991,11 @@
       // The album player sheet is not a modal to the keyboard: it is the
       // playback view, so the playback keys belong to it. Only the surfaces
       // that actually take the keyboard (the palette, settings) gate it.
-      isModalOpen: () =>
-        paletteOpen ||
-        settingsOpen ||
-        $authDialog !== null ||
-        $signOutDialog !== null ||
-        $importSongModal !== null ||
-        libraryDialog !== null ||
-        renaming !== null ||
-        creatingPlaylist !== null ||
-        confirming !== null,
+      isModalOpen: hasBlockingModalOpen,
       isPaletteOpen: () => paletteOpen,
       ownsKey: (k) => shouldIgnoreTarget(document.activeElement, k),
       openSettings: () => (settingsOpen = !settingsOpen),
+      openShortcuts: () => (shortcutsOpen = !shortcutsOpen),
       openPalette,
       closePaletteOrSwitch,
       action,
@@ -1021,6 +1026,8 @@
       creatingPlaylist = null;
     } else if (confirming !== null) {
       confirming = null;
+    } else if (shortcutsOpen) {
+      shortcutsOpen = false;
     } else if (settingsOpen) {
       settingsOpen = false;
     } else if (paletteOpen) {
@@ -1417,4 +1424,8 @@
     }}
     oncancel={() => (confirming = null)}
   />
+{/if}
+
+{#if shortcutsOpen}
+  <ShortcutsModal {isMac} onclose={() => (shortcutsOpen = false)} />
 {/if}

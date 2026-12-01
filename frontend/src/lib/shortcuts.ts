@@ -16,8 +16,7 @@ export type ShortcutAction =
   | "shuffle"
   | "visualizer"
   | "mute"
-  | "repeat-all"
-  | "repeat-one"
+  | "repeat"
   | "seek-forward"
   | "seek-back"
   | "fullscreen";
@@ -82,10 +81,6 @@ export function matchShortcut(e: ShortcutKeyEvent): ShortcutAction | null {
       return "volume-up";
     case "ArrowDown":
       return "volume-down";
-    case "L":
-      // Uppercase is the shifted key. It is matched before the lowercase pass
-      // below so `L` cannot be read as repeat-all.
-      return "repeat-one";
     case "F11":
       if (!e.shiftKey) {
         return "fullscreen";
@@ -133,7 +128,7 @@ export function matchShortcut(e: ShortcutKeyEvent): ShortcutAction | null {
     case "m":
       return "mute";
     case "l":
-      return "repeat-all";
+      return "repeat";
   }
 
   return null;
@@ -210,6 +205,7 @@ export interface ShortcutContext {
    *  a text field claims everything, a slider only its arrows. */
   ownsKey(key: string): boolean;
   openSettings(): void;
+  openShortcuts(): void;
   openPalette(source: "queue" | "ytm", preview: boolean): void;
   closePaletteOrSwitch(source: "queue" | "ytm"): void;
   action(a: ShortcutAction): void;
@@ -314,6 +310,12 @@ function handleModalChord(e: KeydownEventLike, ctx: ShortcutContext): boolean {
   if (!e.altKey && key === "i") {
     e.preventDefault();
     ctx.openSettings();
+
+    return true;
+  }
+  if (!e.altKey && (e.key === "/" || e.code === "Slash")) {
+    e.preventDefault();
+    ctx.openShortcuts();
 
     return true;
   }

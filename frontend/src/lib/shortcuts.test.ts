@@ -96,9 +96,9 @@ describe("matchShortcut", () => {
     expect(matchShortcut(key({ code: "Space" }))).toBe("play-pause");
   });
 
-  it("splits repeat by case: l is all, L is one", () => {
-    expect(matchShortcut(key({ key: "l" }))).toBe("repeat-all");
-    expect(matchShortcut(key({ key: "L", shiftKey: true }))).toBe("repeat-one");
+  it("maps l and L to the same repeat cycle action", () => {
+    expect(matchShortcut(key({ key: "l" }))).toBe("repeat");
+    expect(matchShortcut(key({ key: "L", shiftKey: true }))).toBe("repeat");
   });
 
   it("does not reject the shifted forms", () => {
@@ -178,6 +178,7 @@ function context(over: Partial<ShortcutContext> = {}): ShortcutContext {
     isPaletteOpen: () => false,
     ownsKey: () => false,
     openSettings: () => {},
+    openShortcuts: () => {},
     openPalette: () => {},
     closePaletteOrSwitch: () => {},
     action: () => {},
@@ -262,6 +263,7 @@ function press(over: Partial<ShortcutGateEvent>): {
 interface Calls {
   ctx: ShortcutContext;
   settings: number;
+  shortcuts: number;
   palettes: { source: string; preview: boolean }[];
   closes: string[];
   actions: string[];
@@ -270,6 +272,7 @@ interface Calls {
 function recording(over: Partial<ShortcutContext> = {}): Calls {
   const calls: Calls = {
     settings: 0,
+    shortcuts: 0,
     palettes: [],
     closes: [],
     actions: [],
@@ -281,6 +284,9 @@ function recording(over: Partial<ShortcutContext> = {}): Calls {
     ownsKey: () => false,
     openSettings: () => {
       calls.settings += 1;
+    },
+    openShortcuts: () => {
+      calls.shortcuts += 1;
     },
     openPalette: (source, preview) => {
       calls.palettes.push({ source, preview });
@@ -392,6 +398,15 @@ describe("handleKeydown dispatch", () => {
 
     expect(handleKeydown(e, calls.ctx, focused)).toBe(true);
     expect(calls.palettes).toEqual([{ source: "ytm", preview: false }]);
+  });
+
+  it("toggles the shortcuts modal on Ctrl+/", () => {
+    const calls = recording();
+    const { e, prevented } = press({ key: "/", code: "Slash", ctrlKey: true });
+
+    expect(handleKeydown(e, calls.ctx, focused)).toBe(true);
+    expect(calls.shortcuts).toBe(1);
+    expect(prevented()).toBe(true);
   });
 
   it("routes Ctrl+P through close-or-switch", () => {

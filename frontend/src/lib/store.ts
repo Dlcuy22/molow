@@ -287,12 +287,81 @@ const PLAY_SETTLE_MS = 2000;
 let pendingToggles = 0;
 let optimisticPlayState: "playing" | "paused" | null = null;
 let playSettleTimer: ReturnType<typeof setTimeout> | undefined;
+let pendingRepeats = 0;
+let optimisticRepeat: string | null = null;
+let repeatSettleTimer: ReturnType<typeof setTimeout> | undefined;
+let pendingShuffles = 0;
+let optimisticShuffle: boolean | null = null;
+let shuffleSettleTimer: ReturnType<typeof setTimeout> | undefined;
 let lastServerSnap: Snapshot | null = null;
 
 function clearOptimisticPlay(): void {
   clearTimeout(playSettleTimer);
   playSettleTimer = undefined;
   optimisticPlayState = null;
+}
+
+function clearOptimisticRepeat(): void {
+  clearTimeout(repeatSettleTimer);
+  repeatSettleTimer = undefined;
+  optimisticRepeat = null;
+}
+
+function clearOptimisticShuffle(): void {
+  clearTimeout(shuffleSettleTimer);
+  shuffleSettleTimer = undefined;
+  optimisticShuffle = null;
+}
+
+async function runOptimisticMode<T>(
+  value: T,
+  setOptimistic: (v: T) => void,
+  getOptimistic: () => T | null,
+  incPending: () => void,
+  decPending: () => number,
+  clearTimer: () => void,
+  setTimer: (t: ReturnType<typeof setTimeout> | undefined) => void,
+  clearOptimistic: () => void,
+  applyField: (s: Snapshot, v: T) => Snapshot,
+  readServer: (s: Snapshot) => T,
+  call: () => Promise<void>,
+): Promise<void> {
+  clearTimer();
+  setTimer(undefined);
+  setOptimistic(value);
+  incPending();
+  player.update((s) => applyField(s, value));
+  let failed = false;
+  try {
+    await call();
+  } catch (err) {
+    failed = true;
+    player.update((s) => ({ ...s, error: errorText(err) }));
+  } finally {
+    const pending = decPending();
+    if (pending === 0 && getOptimistic() !== null) {
+      if (failed) {
+        clearOptimistic();
+        if (lastServerSnap) {
+          player.update((s) => applyField(s, readServer(lastServerSnap!)));
+        }
+      } else if (lastServerSnap && readServer(lastServerSnap) === getOptimistic()) {
+        clearOptimistic();
+      } else {
+        setTimer(
+          setTimeout(() => {
+            setTimer(undefined);
+            if (getOptimistic() !== null) {
+              clearOptimistic();
+              if (lastServerSnap) {
+                player.update((s) => applyField(s, readServer(lastServerSnap!)));
+              }
+            }
+          }, PLAY_SETTLE_MS),
+        );
+      }
+    }
+  }
 }
 
 /** Reports whether two QueueRow slices carry identical visible queue state. */
@@ -340,7 +409,21 @@ export function applySnapshot(snap: Snapshot): void {
     if (pendingToggles === 0 && snap.state === optimisticPlayState) {
       clearOptimisticPlay();
     } else {
-      effective = { ...snap, state: optimisticPlayState };
+      effective = { ...effective, state: optimisticPlayState };
+    }
+  }
+  if (optimisticRepeat !== null) {
+    if (pendingRepeats === 0 && snap.repeat === optimisticRepeat) {
+      clearOptimisticRepeat();
+    } else {
+      effective = { ...effective, repeat: optimisticRepeat };
+    }
+  }
+  if (optimisticShuffle !== null) {
+    if (pendingShuffles === 0 && snap.shuffled === optimisticShuffle) {
+      clearOptimisticShuffle();
+    } else {
+      effective = { ...effective, shuffled: optimisticShuffle };
     }
   }
   player.set(effective);
@@ -541,10 +624,54 @@ export const commands = {
     return invoke(PlayerService.Prev());
   },
   moveQueue: (from: number, to: number) => invoke(PlayerService.MoveQueue(from, to)),
-  shuffle: (on: boolean) => invoke(PlayerService.SetShuffle(on)),
+  shuffle: (on: boolean) =>
+    runOptimisticMode(
+      on,
+      (v) => {
+        optimisticShuffle = v;
+      },
+      () => optimisticShuffle,
+      () => {
+        pendingShuffles++;
+      },
+      () => {
+        pendingShuffles = Math.max(0, pendingShuffles - 1);
+        return pendingShuffles;
+      },
+      () => clearTimeout(shuffleSettleTimer),
+      (t) => {
+        shuffleSettleTimer = t;
+      },
+      clearOptimisticShuffle,
+      (s, v) => ({ ...s, shuffled: v }),
+      (snap) => snap.shuffled,
+      () => PlayerService.SetShuffle(on),
+    ),
   // setRepeat updates the engine's repeat mode and persists it to settings.json
   // on the backend so Dock, AlbumPlayer, shortcuts, and OS media controls stay in sync.
-  setRepeat: (mode: string) => invoke(PlayerService.SetRepeat(mode)),
+  setRepeat: (mode: string) =>
+    runOptimisticMode(
+      mode,
+      (v) => {
+        optimisticRepeat = v;
+      },
+      () => optimisticRepeat,
+      () => {
+        pendingRepeats++;
+      },
+      () => {
+        pendingRepeats = Math.max(0, pendingRepeats - 1);
+        return pendingRepeats;
+      },
+      () => clearTimeout(repeatSettleTimer),
+      (t) => {
+        repeatSettleTimer = t;
+      },
+      clearOptimisticRepeat,
+      (s, v) => ({ ...s, repeat: v }),
+      (snap) => snap.repeat,
+      () => PlayerService.SetRepeat(mode),
+    ),
   stop: () => {
     clearOptimisticPlay();
     return invoke(PlayerService.Stop());

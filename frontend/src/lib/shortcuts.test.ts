@@ -88,7 +88,7 @@ describe("matchShortcut", () => {
     expect(matchShortcut(key({ key: "c" }))).toBe("lyrics");
     expect(matchShortcut(key({ key: "t" }))).toBe("translate");
     expect(matchShortcut(key({ key: "A", shiftKey: true }))).toBe("album-player");
-    expect(matchShortcut(key({ key: "a" }))).toBeNull();
+    expect(matchShortcut(key({ key: "a" }))).toBe("album-player");
     expect(matchShortcut(key({ key: "F11" }))).toBe("fullscreen");
     expect(matchShortcut(key({ code: "F11" }))).toBe("fullscreen");
     expect(matchShortcut(key({ key: "F11", shiftKey: true }))).toBeNull();

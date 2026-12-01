@@ -6,15 +6,15 @@
   import MusicNote from "phosphor-svelte/lib/MusicNote";
   import Pause from "phosphor-svelte/lib/Pause";
   import Play from "phosphor-svelte/lib/Play";
-  import Repeat from "phosphor-svelte/lib/Repeat";
-  import RepeatOnce from "phosphor-svelte/lib/RepeatOnce";
-  import Shuffle from "phosphor-svelte/lib/Shuffle";
   import SkipBack from "phosphor-svelte/lib/SkipBack";
   import SkipForward from "phosphor-svelte/lib/SkipForward";
   import type { Snapshot } from "../../bindings/github.com/dlcuy22/molow/backend/models";
   import type { Lyrics, LyricLine, LyricWord } from "../lib/types";
   import { commands, spectrumConfig, appSettings, sessionState } from "../lib/store";
   import { formatTime } from "../lib/format";
+  import { cycleRepeatMode, repeatLabel } from "../lib/repeat";
+  import RepeatIcon from "../lib/ui/RepeatIcon.svelte";
+  import ShuffleIcon from "../lib/ui/ShuffleIcon.svelte";
   import {
     activeLineAt,
     instrumentalNoteProgress,
@@ -726,14 +726,15 @@
 
       <div class="mx-auto mt-[clamp(14px,1.8vh,22px)] flex w-[clamp(240px,22vw,340px)] max-w-full items-center justify-between text-[clamp(24px,2.05vw,32px)]">
         <button
-          class="dock-btn dock-chip -m-[0.22em] grid size-[1.5em] place-items-center rounded-md text-fg transition-colors disabled:text-disabled"
-          class:text-muted={!snap.shuffled}
+          class="dock-btn dock-chip -m-[0.22em] grid size-[1.5em] place-items-center rounded-md text-fg transition-[color,opacity,background-color] hover:opacity-100 disabled:text-disabled disabled:opacity-100"
+          class:opacity-50={!snap.shuffled}
           disabled={queue.length === 0}
           aria-label={snap.shuffled ? "Shuffle on" : "Shuffle off"}
           aria-pressed={snap.shuffled}
+          title={snap.shuffled ? "Shuffle on" : "Shuffle off"}
           onclick={() => commands.shuffle(!snap.shuffled)}
         >
-          <Shuffle size="1em" weight={snap.shuffled ? "fill" : "regular"} />
+          <ShuffleIcon active={snap.shuffled} size="1em" />
         </button>
         <button
           class="dock-btn -m-[0.22em] grid size-[1.5em] place-items-center text-fg transition-colors disabled:text-disabled"
@@ -764,17 +765,14 @@
           <SkipForward size="1em" weight="fill" />
         </button>
         <button
-          class="dock-btn dock-chip -m-[0.22em] grid size-[1.5em] place-items-center rounded-md text-fg transition-colors disabled:text-disabled"
-          class:text-muted={snap.repeat === "off"}
-          aria-label={snap.repeat === "off" ? "Repeat off" : "Repeat on"}
+          class="dock-btn dock-chip -m-[0.22em] grid size-[1.5em] place-items-center rounded-md text-fg transition-[color,opacity,background-color] hover:opacity-100 disabled:text-disabled disabled:opacity-100"
+          class:opacity-50={snap.repeat === "off"}
+          aria-label={repeatLabel(snap.repeat)}
           aria-pressed={snap.repeat !== "off"}
-          onclick={() => commands.setRepeat(snap.repeat === "off" ? "all" : "off")}
+          title={repeatLabel(snap.repeat)}
+          onclick={() => commands.setRepeat(cycleRepeatMode(snap.repeat))}
         >
-          {#if snap.repeat === "one"}
-            <RepeatOnce size="1em" weight="fill" />
-          {:else}
-            <Repeat size="1em" weight={snap.repeat === "all" ? "fill" : "regular"} />
-          {/if}
+          <RepeatIcon mode={snap.repeat} size="1em" />
         </button>
       </div>
     </div>

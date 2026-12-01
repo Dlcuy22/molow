@@ -1,25 +1,31 @@
 import { describe, expect, it } from "vitest";
-import { nextRepeatTarget } from "./repeat";
+import { cycleRepeatMode, nextRepeatTarget, repeatLabel } from "./repeat";
+
+describe("cycleRepeatMode", () => {
+  it("cycles off -> all -> one -> off", () => {
+    expect(cycleRepeatMode("off")).toBe("all");
+    expect(cycleRepeatMode("all")).toBe("one");
+    expect(cycleRepeatMode("one")).toBe("off");
+  });
+});
 
 describe("nextRepeatTarget", () => {
-  it("turns the active mode off", () => {
-    expect(nextRepeatTarget(null, "all", "all")).toBe("off");
-    expect(nextRepeatTarget(null, "one", "one")).toBe("off");
+  it("cycles from the server mode when no intent is pending", () => {
+    expect(nextRepeatTarget(null, "off")).toBe("all");
+    expect(nextRepeatTarget(null, "all")).toBe("one");
+    expect(nextRepeatTarget(null, "one")).toBe("off");
   });
 
-  it("turns a mode on from off or the other mode", () => {
-    expect(nextRepeatTarget(null, "off", "all")).toBe("all");
-    expect(nextRepeatTarget(null, "off", "one")).toBe("one");
-    expect(nextRepeatTarget(null, "one", "all")).toBe("all");
-    expect(nextRepeatTarget(null, "all", "one")).toBe("one");
+  it("cycles from the pending intent inside one snapshot window", () => {
+    expect(nextRepeatTarget("all", "off")).toBe("one");
+    expect(nextRepeatTarget("one", "off")).toBe("off");
   });
+});
 
-  it("counts a pending press as the current mode", () => {
-    // Two presses inside one snapshot window: the server still says off, but
-    // the second press must turn off the mode the first one just asked for.
-    expect(nextRepeatTarget("all", "off", "all")).toBe("off");
-    expect(nextRepeatTarget("one", "off", "one")).toBe("off");
-    // Pressing the other mode while one is in flight is a switch, not an off.
-    expect(nextRepeatTarget("all", "off", "one")).toBe("one");
+describe("repeatLabel", () => {
+  it("describes each repeat mode", () => {
+    expect(repeatLabel("off")).toBe("Repeat off");
+    expect(repeatLabel("all")).toBe("Repeat queue");
+    expect(repeatLabel("one")).toBe("Repeat one");
   });
 });

@@ -9,15 +9,37 @@
 /** RepeatMode is the engine's three repeat states. */
 export type RepeatMode = "off" | "all" | "one";
 
+/** cycleRepeatMode advances repeat through off -> all -> one -> off. */
+export function cycleRepeatMode(current: string): RepeatMode {
+  switch (current) {
+    case "off":
+      return "all";
+    case "all":
+      return "one";
+    default:
+      return "off";
+  }
+}
+
+/** repeatLabel returns the accessible label for the active repeat mode. */
+export function repeatLabel(mode: string): string {
+  switch (mode) {
+    case "all":
+      return "Repeat queue";
+    case "one":
+      return "Repeat one";
+    default:
+      return "Repeat off";
+  }
+}
+
 /**
- * nextRepeatTarget returns the mode the next repeat press should send. Pressing
- * the key for the mode already in force (or already on its way) turns repeat
- * off; pressing it from any other mode switches to that mode.
+ * nextRepeatTarget returns the next mode in the off -> all -> one -> off
+ * cycle, using any in-flight intent when the snapshot has not caught up yet.
  */
 export function nextRepeatTarget(
   intent: RepeatMode | null,
   server: string,
-  want: Exclude<RepeatMode, "off">,
 ): RepeatMode {
-  return (intent ?? server) === want ? "off" : want;
+  return cycleRepeatMode(intent ?? server);
 }

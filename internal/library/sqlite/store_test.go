@@ -1234,3 +1234,71 @@ func TestAddLibraryAccountIDFallback(t *testing.T) {
 		t.Fatalf("legacy AccountID = %q, want UClegacy", legacy.AccountID)
 	}
 }
+
+func TestReconcileLibraryLikesAndPruneOrphanedRemoteTracks(t *testing.T) {
+	s := newTestStore(t)
+
+	for _, id := range []string{"ytm_UCa", "ytmXUCa"} {
+		if _, err := s.AddLibrary(library.Library{ID: id, Kind: library.KindYTM, Name: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Track in deleted playlist with an album, plus a track kept by another playlist, plus a liked track.
+	if _, err := s.UpsertRemoteTrack("ytm_UCa", library.KindYTM, TrackRow{NativeID: "vKeep", Title: "Kept", Album: "Album Keep"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertRemoteTrack("ytm_UCa", library.KindYTM, TrackRow{NativeID: "vOrphan", Title: "Orphan", Album: "Album Deleted"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertRemoteTrack("ytm_UCa", library.KindYTM, TrackRow{NativeID: "vLiked", Title: "LikedOnly", Album: "Album Liked"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertRemoteTrack("ytmXUCa", library.KindYTM, TrackRow{NativeID: "vOther", Title: "Other"}); err != nil {
+		t.Fatal(err)
+	}
+
+	plKeep, err := s.UpsertRemotePlaylist("ytm_UCa", "Keep", "PLkeep", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddToPlaylist(plKeep.ID, []string{"ytm:ytm_UCa:vKeep"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed likes: stale like in ytm_UCa and an underscore-adjacent like in ytmXUCa.
+	for _, ref := range []string{"ytm:ytm_UCa:vOrphan", "ytm:ytm_UCa:vKeep", "ytm:ytmXUCa:vOther"} {
+		if err := s.SetLiked(ref, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := s.ReconcileLibraryLikes("ytm_UCa", []string{"ytm:ytm_UCa:vLiked"}, true); err != nil {
+		t.Fatalf("ReconcileLibraryLikes: %v", err)
+	}
+	if ok, _ := s.Liked("ytm:ytm_UCa:vOrphan"); ok {
+		t.Fatal("stale like on vOrphan should have been removed")
+	}
+	if ok, _ := s.Liked("ytm:ytm_UCa:vLiked"); !ok {
+		t.Fatal("new like on vLiked should be present")
+	}
+	if ok, _ := s.Liked("ytm:ytmXUCa:vOther"); !ok {
+		t.Fatal("ytmXUCa like must not be treated as wildcard match for ytm_UCa")
+	}
+
+	if err := s.PruneOrphanedRemoteTracks("ytm_UCa"); err != nil {
+		t.Fatalf("PruneOrphanedRemoteTracks: %v", err)
+	}
+	albums, _, err := s.Albums("ytm_UCa", 20, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(albums) != 2 {
+		t.Fatalf("albums = %+v, want 2 (Album Keep + Album Liked, without Album Deleted)", albums)
+	}
+	for _, a := range albums {
+		if a.Name == "Album Deleted" {
+			t.Fatalf("deleted playlist album %q survived orphan prune", a.Name)
+		}
+	}
+}

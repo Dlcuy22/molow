@@ -349,6 +349,68 @@ func (s *Store) SetLiked(ref string, liked bool) error {
 	return err
 }
 
+// ReconcileLibraryLikes ensures every ref in refs carries a like and, when
+// pruneMissing is true, removes stale scoped likes for libraryID absent from refs.
+func (s *Store) ReconcileLibraryLikes(libraryID string, refs []string, pruneMissing bool) error {
+	if libraryID == "" {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	now := time.Now().Unix()
+	keep := make(map[string]bool, len(refs))
+	for _, ref := range refs {
+		if ref == "" {
+			continue
+		}
+		keep[ref] = true
+		if _, err := tx.Exec(
+			`INSERT INTO like (ref, created_at) VALUES (?, ?)
+			 ON CONFLICT(ref) DO NOTHING`, ref, now,
+		); err != nil {
+			return err
+		}
+	}
+
+	if pruneMissing {
+		prefix := "ytm:" + libraryID + ":"
+		rows, err := tx.Query(
+			`SELECT ref FROM like WHERE substr(ref, 1, length(?)) = ?`,
+			prefix, prefix,
+		)
+		if err != nil {
+			return err
+		}
+		var drop []string
+		for rows.Next() {
+			var ref string
+			if err := rows.Scan(&ref); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			if !keep[ref] {
+				drop = append(drop, ref)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		_ = rows.Close()
+		for _, ref := range drop {
+			if _, err := tx.Exec(`DELETE FROM like WHERE ref = ?`, ref); err != nil {
+				return err
+			}
+		}
+	}
+
+	return tx.Commit()
+}
+
 // Liked reports whether ref carries a global like.
 func (s *Store) Liked(ref string) (bool, error) {
 	if ref == "" {
@@ -874,6 +936,21 @@ func (s *Store) PruneRemotePlaylists(libraryID string, keepRemoteIDs map[string]
 		}
 	}
 	return nil
+}
+
+// PruneOrphanedRemoteTracks deletes remote track rows in libraryID that have no
+// local track_file, belong to no playlist, and hold no active library like.
+func (s *Store) PruneOrphanedRemoteTracks(libraryID string) error {
+	prefix := "ytm:" + libraryID + ":"
+	_, err := s.db.Exec(
+		`DELETE FROM track
+		 WHERE library_id = ?
+		   AND NOT EXISTS (SELECT 1 FROM track_file tf WHERE tf.track_id = track.id)
+		   AND NOT EXISTS (SELECT 1 FROM playlist_entry pe WHERE pe.track_id = track.id)
+		   AND NOT EXISTS (SELECT 1 FROM like l WHERE l.ref = (? || track.native_id))`,
+		libraryID, prefix,
+	)
+	return err
 }
 
 // SetSyncTime records when a YTM sync scope completed.

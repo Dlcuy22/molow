@@ -88,6 +88,7 @@ func TestYTMLibraryAutoCreationAndHybridSync(t *testing.T) {
 	}
 
 	svc.ytmOpsOverride = func(ops *ytmAccountOps) {
+		ops.loadLikedPlaylist = nil
 		ops.getAccounts = func(context.Context) ([]ytm.Account, error) {
 			return []ytm.Account{{PageID: "UCtest", Name: "Kasaki Nomaraba", ThumbnailURL: thumbSrv.URL + "/avatar.png", IsSelected: true}}, nil
 		}
@@ -244,6 +245,7 @@ func TestYTMOwnershipTombstonesAndLoudErrors(t *testing.T) {
 	remoteForeignPresent := true
 	var unsavedIDs, deletedIDs []string
 	svc.ytmOpsOverride = func(ops *ytmAccountOps) {
+		ops.loadLikedPlaylist = nil
 		ops.getLikedSongs = func(context.Context) ([]ytm.Song, *ytm.BuiltInContinuation, error) {
 			return nil, nil, nil
 		}
@@ -454,6 +456,7 @@ func TestMultiAccountYTMLibraries(t *testing.T) {
 	svc, store := newYTMTestService(t)
 	svc.ytmMgr.probeCredsFn = func(context.Context, *ytm.Client) error { return nil }
 	svc.ytmOpsOverride = func(ops *ytmAccountOps) {
+		ops.loadLikedPlaylist = nil
 		ops.getAccounts = func(context.Context) ([]ytm.Account, error) { return nil, nil }
 		ops.getLikedSongs = func(context.Context) ([]ytm.Song, *ytm.BuiltInContinuation, error) { return nil, nil, nil }
 		ops.getLibraryPlaylists = func(context.Context) ([]ytm.Playlist, *ytm.BuiltInContinuation, error) { return nil, nil, nil }
@@ -562,6 +565,7 @@ func TestReSignInNormalizesBogusYTMAccountIDAndAllowsEmptyRecordedChannel(t *tes
 	svc, store := newYTMTestService(t)
 	svc.ytmMgr.probeCredsFn = func(context.Context, *ytm.Client) error { return nil }
 	svc.ytmOpsOverride = func(ops *ytmAccountOps) {
+		ops.loadLikedPlaylist = nil
 		ops.getAccounts = func(context.Context) ([]ytm.Account, error) { return nil, nil }
 		ops.getLikedSongs = func(context.Context) ([]ytm.Song, *ytm.BuiltInContinuation, error) { return nil, nil, nil }
 		ops.getLibraryPlaylists = func(context.Context) ([]ytm.Playlist, *ytm.BuiltInContinuation, error) { return nil, nil, nil }
@@ -629,6 +633,7 @@ func TestToggleLikeRoutesToActiveYTMLibraryAndUpsertsTrack(t *testing.T) {
 		status ytm.SongLikedStatus
 	}
 	svc.ytmOpsOverride = func(ops *ytmAccountOps) {
+		ops.loadLikedPlaylist = nil
 		ops.getAccounts = func(context.Context) ([]ytm.Account, error) { return nil, nil }
 		ops.getLikedSongs = func(context.Context) ([]ytm.Song, *ytm.BuiltInContinuation, error) { return nil, nil, nil }
 		ops.getLibraryPlaylists = func(context.Context) ([]ytm.Playlist, *ytm.BuiltInContinuation, error) {
@@ -725,5 +730,93 @@ func TestToggleLikeRoutesToActiveYTMLibraryAndUpsertsTrack(t *testing.T) {
 	}
 	if len(remoteCalls) != 3 || remoteCalls[2].status != ytm.SongLikedStatusLiked {
 		t.Fatalf("remoteCalls after scoped like = %+v", remoteCalls)
+	}
+}
+
+func TestYTMSyncLikedMusicOrderLikesReconcileAndOrphanAlbumPrune(t *testing.T) {
+	svc, store := newYTMTestService(t)
+	creds := &Credentials{CookieHeader: "SAPISID=s; SID=id", ChannelID: "UCkasaki", Name: "Kasaki Nomaraba"}
+
+	deletedPlaylistPresent := true
+	lmItems := []YTMResult{
+		{VideoID: "vidPhoenix", Title: "Phoenix EP", Artist: "Zenless Zone Zero", Kind: "Video", Playable: true},
+		{VideoID: "vidAPT", Title: "APT.", Artist: "ROSÉ, Bruno Mars", Album: "rosie", Kind: "Song", Playable: true},
+	}
+
+	svc.ytmOpsOverride = func(ops *ytmAccountOps) {
+		ops.loadLikedPlaylist = func(context.Context) ([]YTMResult, bool, error) {
+			return lmItems, true, nil
+		}
+		// FEmusic_liked_videos omits liked MVs and only returns APT.
+		ops.getLikedSongs = func(context.Context) ([]ytm.Song, *ytm.BuiltInContinuation, error) {
+			return []ytm.Song{{ID: "vidAPT", Name: "APT."}}, nil, nil
+		}
+		ops.getLibraryPlaylists = func(context.Context) ([]ytm.Playlist, *ytm.BuiltInContinuation, error) {
+			pls := []ytm.Playlist{{ID: "LM", Name: "Liked Music"}}
+			if deletedPlaylistPresent {
+				pls = append(pls, ytm.Playlist{ID: "PLcapek", Name: "capek :(", OwnerID: "UCkasaki"})
+			}
+			return pls, nil, nil
+		}
+		ops.loadPlaylist = func(_ context.Context, id string) ([]YTMResult, string, error) {
+			if id == "PLcapek" {
+				return []YTMResult{
+					{VideoID: "vidCapek1", Title: "Stale Song", Artist: "Art", Album: "Capek Album", Kind: "Song", Playable: true},
+				}, "capek :(", nil
+			}
+			return nil, "", nil
+		}
+	}
+
+	libID, err := svc.ensureYTMLibrary(creds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := svc.libs[libID].(*ytmSource)
+	svc.SetActiveLibrary(libID)
+
+	pls, err := src.syncStage1(context.Background())
+	if err != nil {
+		t.Fatalf("syncStage1 #1: %v", err)
+	}
+	if len(pls) != 1 {
+		t.Fatalf("playlists = %+v, want 1", pls)
+	}
+	if err := src.hydratePlaylist(context.Background(), pls[0]); err != nil {
+		t.Fatalf("hydratePlaylist: %v", err)
+	}
+
+	// Verify LM uses loadLikedPlaylist order (Phoenix EP ahead of APT.) and reconciles likes.
+	lm, ok, err := store.PlaylistByRemoteID(libID, "LM")
+	if err != nil || !ok {
+		t.Fatalf("PlaylistByRemoteID(LM) = (%+v, %v, %v)", lm, ok, err)
+	}
+	tracks, err := store.PlaylistTracks(lm.ID, 10, 0)
+	if err != nil || len(tracks) != 2 || tracks[0].NativeID != "vidPhoenix" || tracks[1].NativeID != "vidAPT" {
+		t.Fatalf("Liked Music order = (%+v, %v), want [vidPhoenix, vidAPT]", tracks, err)
+	}
+	if ok, _ := svc.Liked("ytm:vidPhoenix"); !ok {
+		t.Fatal("expected Phoenix EP liked in molow")
+	}
+
+	// Capek Album is present before deletion.
+	albumsBefore, _, err := store.Albums(libID, 20, 0)
+	if err != nil || len(albumsBefore) != 2 {
+		t.Fatalf("albums before delete = (%+v, %v), want 2", albumsBefore, err)
+	}
+
+	// Delete capek :( remotely and unlike APT. on YTM, then sync again.
+	deletedPlaylistPresent = false
+	lmItems = lmItems[:1]
+	if _, err := src.syncStage1(context.Background()); err != nil {
+		t.Fatalf("syncStage1 #2: %v", err)
+	}
+
+	if ok, _ := svc.Liked("ytm:vidAPT"); ok {
+		t.Fatal("APT. unliked on YTM should be unliked in molow after sync")
+	}
+	albumsAfter, _, err := store.Albums(libID, 20, 0)
+	if err != nil || len(albumsAfter) != 0 {
+		t.Fatalf("albums after capek :( deleted + APT. unliked = (%+v, %v), want 0", albumsAfter, err)
 	}
 }

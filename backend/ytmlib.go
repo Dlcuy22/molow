@@ -31,6 +31,7 @@ const (
 
 type ytmAccountOps struct {
 	getAccounts             func(context.Context) ([]ytm.Account, error)
+	loadLikedPlaylist       func(context.Context) ([]YTMResult, bool, error)
 	getLikedSongs           func(context.Context) ([]ytm.Song, *ytm.BuiltInContinuation, error)
 	getLikedSongsCont       func(context.Context, string) ([]ytm.Song, *ytm.BuiltInContinuation, error)
 	getLibraryPlaylists     func(context.Context) ([]ytm.Playlist, *ytm.BuiltInContinuation, error)
@@ -64,6 +65,23 @@ func (s *PlayerService) accountOps(client *ytm.Client) ytmAccountOps {
 		},
 	}
 	if client != nil {
+		ops.loadLikedPlaylist = func(ctx context.Context) ([]YTMResult, bool, error) {
+			p := s.ytmManager().activeProvider()
+			if p == nil {
+				return nil, false, fmt.Errorf("ytm: provider unavailable")
+			}
+			rows, _, complete, err := p.playlistPageWith(ctx, ytmLikedPlaylistRemoteID, callsFromClient(client, s.logger()))
+			if err != nil {
+				if !client.SignedIn() {
+					return nil, false, ytm.ErrSessionExpired
+				}
+				return nil, false, err
+			}
+			if !client.SignedIn() {
+				return nil, false, ytm.ErrSessionExpired
+			}
+			return rows, complete, nil
+		}
 		ops.getAccounts = client.GetAccounts
 		ops.getLikedSongs = client.GetLikedSongs
 		ops.getLikedSongsCont = client.GetLikedSongsContinuation
@@ -723,7 +741,11 @@ func (y *ytmSource) RemoveFromPlaylist(ctx context.Context, playlistID string, r
 			return err
 		}
 	}
-	return y.store.RemoveFromPlaylist(playlistID, refs)
+	if err := y.store.RemoveFromPlaylist(playlistID, refs); err != nil {
+		return err
+	}
+	_ = y.store.PruneOrphanedRemoteTracks(y.id)
+	return nil
 }
 
 func (y *ytmSource) RenamePlaylist(ctx context.Context, playlistID, name string) error {
@@ -785,7 +807,11 @@ func (y *ytmSource) DeletePlaylist(ctx context.Context, playlistID string) error
 		}
 		_ = y.store.AddTombstone(y.id, "playlist:"+pl.RemoteID, time.Now().Unix())
 	}
-	return y.store.DeletePlaylist(y.id, playlistID)
+	if err := y.store.DeletePlaylist(y.id, playlistID); err != nil {
+		return err
+	}
+	_ = y.store.PruneOrphanedRemoteTracks(y.id)
+	return nil
 }
 
 func ytmNextCursor(shown, total int) string {
@@ -985,45 +1011,87 @@ func (y *ytmSource) upsertYTMTrack(row YTMResult, coverID string) (string, error
 }
 
 func (y *ytmSource) syncLikedSongs(ctx context.Context, ops ytmAccountOps) error {
-	var songs []ytm.Song
+	var rows []YTMResult
 	seen := make(map[string]bool)
+	complete := true
 
-	songsPage, cont, err := ops.getLikedSongs(ctx)
-	if err != nil {
-		if errors.Is(err, ytm.ErrSessionExpired) {
-			y.markExpired()
-		}
-		return err
-	}
-	appendPage := func(page []ytm.Song) {
-		for _, s := range page {
-			id := ytm.CleanSongID(s.ID)
+	appendResults := func(items []YTMResult) {
+		for _, r := range items {
+			id := ytm.CleanSongID(r.VideoID)
 			if id == "" || seen[id] {
 				continue
 			}
 			seen[id] = true
-			songs = append(songs, s)
-			if len(songs) >= ytmMaxLikedSongs {
+			r.VideoID = id
+			rows = append(rows, r)
+			if len(rows) >= ytmMaxLikedSongs {
+				complete = false
 				return
 			}
 		}
 	}
-	appendPage(songsPage)
 
-	for page := 1; cont != nil && cont.Token != "" && len(songs) < ytmMaxLikedSongs && page < ytmMaxPlaylistPages; page++ {
-		next, nextCont, err := ops.getLikedSongsCont(ctx, cont.Token)
-		if err != nil {
-			break
+	loadBrowseLiked := func() error {
+		if ops.getLikedSongs == nil {
+			return nil
 		}
-		appendPage(next)
-		cont = nextCont
+		songsPage, cont, err := ops.getLikedSongs(ctx)
+		if err != nil {
+			if errors.Is(err, ytm.ErrSessionExpired) {
+				y.markExpired()
+			}
+			return err
+		}
+		appendSongPage := func(page []ytm.Song) {
+			batch := make([]YTMResult, 0, len(page))
+			for _, s := range page {
+				if r := ytmSongToResult(s); r.VideoID != "" {
+					batch = append(batch, r)
+				}
+			}
+			appendResults(batch)
+		}
+		appendSongPage(songsPage)
+
+		for page := 1; cont != nil && cont.Token != "" && len(rows) < ytmMaxLikedSongs && page < ytmMaxPlaylistPages; page++ {
+			next, nextCont, err := ops.getLikedSongsCont(ctx, cont.Token)
+			if err != nil {
+				complete = false
+				break
+			}
+			appendSongPage(next)
+			cont = nextCont
+		}
+		if cont != nil && cont.Token != "" {
+			complete = false
+		}
+		return nil
 	}
 
-	rows := make([]YTMResult, 0, len(songs))
-	for _, s := range songs {
-		r := ytmSongToResult(s)
-		if r.VideoID != "" {
-			rows = append(rows, r)
+	// Prefer the LM ("VLLM") playlist over FEmusic_liked_videos so liked music
+	// videos stay at the head of Liked Music in exact YouTube Music order.
+	if ops.loadLikedPlaylist != nil {
+		lmRows, lmComplete, err := ops.loadLikedPlaylist(ctx)
+		if err != nil {
+			if errors.Is(err, ytm.ErrSessionExpired) {
+				y.markExpired()
+			}
+			return err
+		}
+		appendResults(lmRows)
+		if !lmComplete {
+			complete = false
+			if len(rows) < ytmMaxLikedSongs {
+				_ = loadBrowseLiked()
+			}
+		} else if len(rows) == 0 {
+			if err := loadBrowseLiked(); err != nil {
+				return err
+			}
+		}
+	} else {
+		if err := loadBrowseLiked(); err != nil {
+			return err
 		}
 	}
 
@@ -1035,7 +1103,9 @@ func (y *ytmSource) syncLikedSongs(ctx context.Context, ops ytmAccountOps) error
 			return err
 		}
 		refs = append(refs, ref)
-		_ = y.store.SetLiked(ref, true)
+	}
+	if err := y.store.ReconcileLibraryLikes(y.id, refs, complete); err != nil {
+		return err
 	}
 
 	lm, err := y.store.UpsertRemotePlaylist(y.id, "Liked Music", ytmLikedPlaylistRemoteID, false)
@@ -1128,6 +1198,7 @@ func (y *ytmSource) syncAccountPlaylists(ctx context.Context, ops ytmAccountOps)
 	if err := y.store.PruneRemotePlaylists(y.id, keep); err != nil {
 		return nil, err
 	}
+	_ = y.store.PruneOrphanedRemoteTracks(y.id)
 	_ = y.store.ReconcileTombstones(y.id, remoteKeys, cutoff)
 	_ = y.store.SetSyncTime(y.id, "playlists", now)
 	return saved, nil
@@ -1306,6 +1377,7 @@ func (y *ytmSource) hydratePlaylist(ctx context.Context, pl library.Playlist) er
 	if err := y.store.ReplacePlaylistEntries(pl.ID, refs); err != nil {
 		return err
 	}
+	_ = y.store.PruneOrphanedRemoteTracks(y.id)
 	if pl.CoverID == "" {
 		y.svc.refreshPlaylistCover(pl.ID)
 	}

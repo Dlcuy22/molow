@@ -1128,6 +1128,11 @@ func (p *ytmProvider) playlist(ctx context.Context, id string) ([]YTMResult, str
 }
 
 func (p *ytmProvider) playlistWith(ctx context.Context, id string, calls ytmCalls) ([]YTMResult, string, error) {
+	out, name, _, err := p.playlistPageWith(ctx, id, calls)
+	return out, name, err
+}
+
+func (p *ytmProvider) playlistPageWith(ctx context.Context, id string, calls ytmCalls) ([]YTMResult, string, bool, error) {
 	var out []YTMResult
 	name := ""
 	seen := make(map[string]struct{})
@@ -1137,13 +1142,18 @@ func (p *ytmProvider) playlistWith(ctx context.Context, id string, calls ytmCall
 		load = calls.loadMix
 	}
 	if load == nil {
-		return nil, "", fmt.Errorf("ytm: playlist loader unavailable")
+		return nil, "", false, fmt.Errorf("ytm: playlist loader unavailable")
 	}
 
+	complete := true
 	for page := 0; page < ytmPlaylistMaxPages; page++ {
 		pl, err := load(ctx, id, cont)
 		if err != nil {
-			return nil, "", err
+			if page > 0 && len(out) > 0 && !errors.Is(err, ytm.ErrSessionExpired) {
+				complete = false
+				break
+			}
+			return nil, "", false, err
 		}
 		if pl == nil {
 			break
@@ -1160,16 +1170,19 @@ func (p *ytmProvider) playlistWith(ctx context.Context, id string, calls ytmCall
 			seen[r.VideoID] = struct{}{}
 			out = append(out, r)
 			if len(out) >= ytmPlaylistMaxTracks {
-				return out, name, nil
+				return out, name, pl.Continuation == nil, nil
 			}
 		}
 		if pl.Continuation == nil {
 			break
 		}
 		cont = pl.Continuation
+		if page+1 == ytmPlaylistMaxPages {
+			complete = false
+		}
 	}
 
-	return out, name, nil
+	return out, name, complete, nil
 }
 
 // songRadioPage loads one page of YouTube Music's song radio ("RDAMVM") for

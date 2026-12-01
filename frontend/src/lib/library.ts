@@ -38,6 +38,7 @@ export const libraryPlaylists = writable<Playlist[]>([]);
 export const libraryProgress = writable<{ done: number; total: number; state: string } | null>(
   null,
 );
+export const librarySyncRev = writable(0);
 
 function setActiveLibraryId(id: string): void {
   libraryId.set(id);
@@ -1168,6 +1169,7 @@ export function connectLibrary(): () => void {
     const p = ev.data as { libraryId: string; done: number; total: number; state: string };
     if (p.libraryId === "" && p.state === "ready") {
       invalidateLibraryCache();
+      librarySyncRev.update((n) => n + 1);
       void refreshLibraries().then(() => Promise.all([loadHome(), loadLibrary(currentLibraryTab, { force: true, silent: true })]));
       return;
     }
@@ -1181,6 +1183,7 @@ export function connectLibrary(): () => void {
     if (p.state === "ready") {
       libraryProgress.set(null);
       invalidateLibraryCache(p.libraryId);
+      librarySyncRev.update((n) => n + 1);
       const open = get(activePlaylist);
       if (open && open.libraryId === p.libraryId && !open.album && !open.artist) {
         void refreshActivePlaylistSilently(open);

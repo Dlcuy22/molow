@@ -20,6 +20,7 @@
     homePage,
     libraryPage,
     libraryLoading,
+    librarySyncRev,
     libraries,
     libraryId,
     libraryPlaylists,
@@ -467,12 +468,13 @@
   let likeSeq = 0;
   $effect(() => {
     const path = snap.path;
+    const rev = $librarySyncRev;
+    void rev;
     const key = `${$libraryId}|${path}`;
-    if (key === likedPath) {
-      return;
+    if (key !== likedPath) {
+      likedPath = key;
+      liked = false;
     }
-    likedPath = key;
-    liked = false;
     const seq = ++likeSeq;
     if (path === "") {
       return;

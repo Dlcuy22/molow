@@ -529,8 +529,12 @@ func lyricsPlusToLRC(resp *lyricsPlusResult) (string, error) {
 // fetchBinimum is the search fallback: title and artist in, a TTML URL out,
 // whose timing type only matters through the quality scorer.
 func fetchBinimum(ctx context.Context, h *http.Client, meta TrackMeta) (string, error) {
+	aliases := titleAliases(meta)
+	if len(aliases) == 0 {
+		return "", fmt.Errorf("no lyrics")
+	}
 	q := url.Values{}
-	q.Set("track", titleAliases(meta)[0])
+	q.Set("track", aliases[0])
 	if primary := PrimaryArtist(meta.Artist); primary != "" {
 		q.Set("artist", primary)
 	}

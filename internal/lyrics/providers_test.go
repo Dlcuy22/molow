@@ -301,3 +301,9 @@ func TestLrcLibAliasContainment(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestFetchBinimumEmptyTitleDoesNotPanic(t *testing.T) {
+	if _, err := fetchBinimum(context.Background(), testClient(t), TrackMeta{}); err == nil {
+		t.Fatal("expected error for empty TrackMeta, got nil")
+	}
+}

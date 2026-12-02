@@ -915,11 +915,21 @@
               }
             }}
             onloadedmetadata={() => {
-              if (videoEl && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+              if (!videoEl) return;
+              if (videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
                 videoDims = { width: videoEl.videoWidth, height: videoEl.videoHeight };
+              }
+              const playing = snap.state === "playing";
+              const audioMs = estimateAudioMs(snap.position, snapAtMs, performance.now(), playing);
+              const action = computeSyncAction(audioMs, videoEl.currentTime || 0, playing);
+              if (action.kind === "seek" && !videoEl.seeking) {
+                lastVideoSeekAtMs = performance.now();
+                videoEl.playbackRate = 1;
+                videoEl.currentTime = action.targetSec;
               }
             }}
             oncanplay={() => {
+              if (videoEl?.seeking) return;
               videoReady = true;
               videoWaiting = false;
               syncVideo();
@@ -932,6 +942,10 @@
             }}
             onseeked={() => {
               videoWaiting = false;
+              if (videoEl && videoEl.readyState >= 2) {
+                videoReady = true;
+              }
+              syncVideo();
             }}
             onerror={() => {
               videoFailed = true;

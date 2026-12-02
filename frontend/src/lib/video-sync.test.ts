@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
-import { computeSyncAction, estimateAudioMs, videoStreamUrl } from "./video-sync";
+import { describe, expect, it, vi } from "vitest";
+import {
+  computeSyncAction,
+  estimateAudioMs,
+  releaseVideoElement,
+  videoStreamUrl,
+} from "./video-sync";
 
 describe("estimateAudioMs", () => {
   it("freezes at snapshot position when paused", () => {
@@ -55,5 +60,23 @@ describe("videoStreamUrl", () => {
 
   it("builds /video/ URL with quality query", () => {
     expect(videoStreamUrl("ytm:BFSmN6fQ_04", "480p")).toBe("/video/ytm%3ABFSmN6fQ_04?q=480p");
+  });
+});
+
+describe("releaseVideoElement", () => {
+  it("pauses, drops src, and calls load in order", () => {
+    const calls: string[] = [];
+    releaseVideoElement({
+      pause: () => calls.push("pause"),
+      removeAttribute: (name) => calls.push(`remove:${name}`),
+      load: () => calls.push("load"),
+    });
+    expect(calls).toEqual(["pause", "remove:src", "load"]);
+  });
+
+  it("ignores missing methods in non-DOM test stubs", () => {
+    const pause = vi.fn();
+    expect(() => releaseVideoElement({ pause })).not.toThrow();
+    expect(pause).toHaveBeenCalledOnce();
   });
 });

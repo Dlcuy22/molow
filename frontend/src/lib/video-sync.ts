@@ -65,3 +65,17 @@ export function videoStreamUrl(path: string, quality: string): string | null {
   if (q === "off") return null;
   return `/video/${encodeURIComponent(path)}?q=${encodeURIComponent(q)}`;
 }
+
+/**
+ * Detaches an HTMLVideoElement's media source and forces an empty load so the
+ * browser releases buffered ranges and decoder memory immediately.
+ */
+export function releaseVideoElement(el: {
+  pause?: () => void;
+  removeAttribute?: (name: string) => void;
+  load?: () => void;
+}): void {
+  if (typeof el.pause === "function") el.pause();
+  if (typeof el.removeAttribute === "function") el.removeAttribute("src");
+  if (typeof el.load === "function") el.load();
+}

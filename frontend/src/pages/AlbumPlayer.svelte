@@ -13,10 +13,15 @@
   import SkipForward from "phosphor-svelte/lib/SkipForward";
   import type { Snapshot } from "../../bindings/github.com/dlcuy22/molow/backend/models";
   import type { Lyrics, LyricLine, LyricWord } from "../lib/types";
-  import { commands, spectrumConfig, appSettings, sessionState } from "../lib/store";
+  import { commands, spectrumConfig, appSettings, sessionState, windowMinimized } from "../lib/store";
   import { formatTime } from "../lib/format";
   import { cycleRepeatMode, repeatLabel } from "../lib/repeat";
-  import { computeSyncAction, estimateAudioMs, videoStreamUrl } from "../lib/video-sync";
+  import {
+    computeSyncAction,
+    estimateAudioMs,
+    releaseVideoElement,
+    videoStreamUrl,
+  } from "../lib/video-sync";
   import RepeatIcon from "../lib/ui/RepeatIcon.svelte";
   import ShuffleIcon from "../lib/ui/ShuffleIcon.svelte";
   import {
@@ -113,7 +118,8 @@
   );
   const bgShader = $derived($appSettings.general.bgShader ?? false);
   const videoQuality = $derived($appSettings.playback.videoQuality || "480p");
-  const videoSrc = $derived(open ? videoStreamUrl(snap.path, videoQuality) : null);
+  const trackVideoSrc = $derived(videoStreamUrl(snap.path, videoQuality));
+  const videoSrc = $derived(open && !$windowMinimized ? trackVideoSrc : null);
 
   let videoEl = $state<HTMLVideoElement | null>(null);
   let videoReady = $state(false);
@@ -135,7 +141,7 @@
   });
 
   $effect(() => {
-    if (videoFullscreen && (!open || !videoSrc || videoFailed)) {
+    if (videoFullscreen && (!open || !trackVideoSrc || videoFailed)) {
       videoFullscreen = false;
     }
   });
@@ -234,11 +240,32 @@
     }
   }
 
+  function mountVideoPipeline(el: HTMLVideoElement) {
+    return {
+      destroy() {
+        releaseVideoElement(el);
+      },
+    };
+  }
+
   $effect(() => {
     void snap.position;
     void snap.state;
     void videoReady;
     void open;
+    if (
+      !videoReady &&
+      open &&
+      videoSrc &&
+      !videoFailed &&
+      snap.state === "playing" &&
+      videoEl &&
+      videoEl.readyState >= 1 &&
+      !videoEl.seeking &&
+      videoEl.paused
+    ) {
+      void videoEl.play().catch(() => {});
+    }
     syncVideo();
   });
 
@@ -821,7 +848,7 @@
   {#if bgGenerator === "image" && heldCoverId !== ""}
     <PlayerBackdrop
       src={`/art/bg/${heldCoverId}`}
-      active={open && snap.state === "playing"}
+      active={open && snap.state === "playing" && !videoFullscreen && !$windowMinimized}
       useShader={bgShader}
     />
     <div
@@ -902,12 +929,14 @@
               : "pointer-events-none absolute h-px w-px overflow-hidden opacity-0"}
           style:aspect-ratio={!videoFullscreen && videoActive ? videoAspect : undefined}
         >
+        {#key videoSrc}
           <video
             bind:this={videoEl}
+            use:mountVideoPipeline
             src={videoSrc}
             muted
             playsinline
-            preload="auto"
+            preload="metadata"
             class="h-full w-full object-contain"
             ondblclick={() => {
               if (videoActive) {
@@ -926,6 +955,8 @@
                 lastVideoSeekAtMs = performance.now();
                 videoEl.playbackRate = 1;
                 videoEl.currentTime = action.targetSec;
+              } else if (playing && videoEl.paused) {
+                void videoEl.play().catch(() => {});
               }
             }}
             oncanplay={() => {
@@ -953,6 +984,7 @@
               videoWaiting = false;
             }}
           ></video>
+        {/key}
           {#if videoActive && videoWaiting}
             <div
               class="pointer-events-none absolute inset-0 grid place-items-center bg-black/35"

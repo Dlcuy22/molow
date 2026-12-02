@@ -37,6 +37,7 @@ const EVENT_SNAPSHOT = "molo:snapshot";
 const EVENT_FRAME = "molo:spectrum";
 const EVENT_EFFECT_METERS = "molo:effect-meters";
 const EVENT_SETTINGS = "molo:settings";
+const EVENT_WINDOW_MINIMIZED = "molo:window-minimized";
 
 /** Empty is the honest initial state: nothing is playing and nothing is queued. */
 export const EMPTY: Snapshot = {
@@ -249,6 +250,9 @@ export const busy = writable(false);
 /** ready flips once the first snapshot has arrived, so the UI can tell "not yet
  *  loaded" apart from "nothing playing" (R-27). */
 export const ready = writable(false);
+
+/** windowMinimized mirrors the main window's native minimize state from Go. */
+export const windowMinimized = writable(false);
 
 /** EffectMetersInfo is the lean fast-tick payload: one stage's live meters. */
 export interface EffectMetersInfo {
@@ -478,10 +482,21 @@ export function connect(): () => void {
       appSettings.set(ev.data as AppSettings);
     }
   });
+  const offWindowMinimized = Events.On(EVENT_WINDOW_MINIMIZED, (ev) => {
+    windowMinimized.set(Boolean(ev.data));
+  });
 
   // The first read catches up on anything the engine did before the listener
   // was attached.
   PlayerService.Snapshot().then(apply);
+  const windowMinFn = (PlayerService as { WindowMinimized?: () => Promise<boolean> }).WindowMinimized;
+  if (typeof windowMinFn === "function") {
+    windowMinFn()
+      .then((minimized) => {
+        windowMinimized.set(Boolean(minimized));
+      })
+      .catch(() => {});
+  }
   PlayerService.Options().then(options.set);
   // A layout owns its point count, and the two reads settle in any order, so
   // each response is mapped against the style the store holds at that moment.
@@ -523,6 +538,7 @@ export function connect(): () => void {
     offSnapshot();
     offMeters();
     offSettings();
+    offWindowMinimized();
   };
 }
 

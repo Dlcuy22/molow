@@ -323,12 +323,12 @@ func pickVideoFormat(formats []ytm.VideoFormat, maxHeight int) (ytm.VideoFormat,
 	return pool[0], true
 }
 
-func parseByteRange(hdr string, total int64) (start, end int64, isRange bool, ok bool) {
+func parseByteRange(hdr string, total int64) (start, end int64, isRange, openEnded, ok bool) {
 	if hdr == "" {
-		return 0, total - 1, false, true
+		return 0, total - 1, false, true, true
 	}
 	if !strings.HasPrefix(hdr, "bytes=") {
-		return 0, 0, true, false
+		return 0, 0, true, false, false
 	}
 	spec := strings.TrimSpace(strings.TrimPrefix(hdr, "bytes="))
 	if idx := strings.IndexByte(spec, ','); idx >= 0 {
@@ -336,7 +336,7 @@ func parseByteRange(hdr string, total int64) (start, end int64, isRange bool, ok
 	}
 	dash := strings.IndexByte(spec, '-')
 	if dash < 0 {
-		return 0, 0, true, false
+		return 0, 0, true, false, false
 	}
 	left := strings.TrimSpace(spec[:dash])
 	right := strings.TrimSpace(spec[dash+1:])
@@ -344,29 +344,29 @@ func parseByteRange(hdr string, total int64) (start, end int64, isRange bool, ok
 	if left == "" {
 		suffix, err := strconv.ParseInt(right, 10, 64)
 		if err != nil || suffix <= 0 {
-			return 0, 0, true, false
+			return 0, 0, true, false, false
 		}
 		if suffix >= total {
-			return 0, total - 1, true, true
+			return 0, total - 1, true, false, true
 		}
-		return total - suffix, total - 1, true, true
+		return total - suffix, total - 1, true, false, true
 	}
 
 	s, err := strconv.ParseInt(left, 10, 64)
 	if err != nil || s < 0 || s >= total {
-		return 0, 0, true, false
+		return 0, 0, true, false, false
 	}
 	if right == "" {
-		return s, total - 1, true, true
+		return s, total - 1, true, true, true
 	}
 	e, err := strconv.ParseInt(right, 10, 64)
 	if err != nil || e < s {
-		return 0, 0, true, false
+		return 0, 0, true, false, false
 	}
 	if e >= total {
 		e = total - 1
 	}
-	return s, e, true, true
+	return s, e, true, false, true
 }
 
 func (s *PlayerService) proxyVideoRange(w http.ResponseWriter, r *http.Request, ref, videoID string, maxHeight int, vf ytm.VideoFormat) error {
@@ -378,11 +378,18 @@ func (s *PlayerService) proxyVideoRange(w http.ResponseWriter, r *http.Request, 
 
 func (s *PlayerService) proxyVideoChunked(w http.ResponseWriter, r *http.Request, ref, videoID string, maxHeight int, vf ytm.VideoFormat, chunkSize int64) error {
 	total := vf.ContentLength
-	start, end, isRange, ok := parseByteRange(r.Header.Get("Range"), total)
+	start, end, isRange, openEnded, ok := parseByteRange(r.Header.Get("Range"), total)
 	if !ok {
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", total))
 		http.Error(w, http.StatusText(http.StatusRequestedRangeNotSatisfiable), http.StatusRequestedRangeNotSatisfiable)
 		return nil
+	}
+	// Cap open-ended GET responses to one chunk window so buffered webview
+	// transports (such as Windows WebView2 WebResourceRequested) flush the
+	// initial media window immediately instead of downloading the whole file.
+	if openEnded && r.Method != http.MethodHead && chunkSize > 0 && end-start+1 > chunkSize {
+		end = start + chunkSize - 1
+		isRange = true
 	}
 
 	contentType := vf.MimeType
@@ -391,7 +398,7 @@ func (s *PlayerService) proxyVideoChunked(w http.ResponseWriter, r *http.Request
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Accept-Ranges", "bytes")
-	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Cache-Control", "private, max-age=300")
 	w.Header().Set("Content-Length", strconv.FormatInt(end-start+1, 10))
 	status := http.StatusOK
 	if isRange {
@@ -537,7 +544,7 @@ func (s *PlayerService) proxyVideoSingle(w http.ResponseWriter, r *http.Request,
 		}
 		w.Header().Set("Content-Type", contentType)
 		w.Header().Set("Accept-Ranges", "bytes")
-		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Cache-Control", "private, max-age=300")
 		if cl := resp.Header.Get("Content-Length"); cl != "" {
 			w.Header().Set("Content-Length", cl)
 		}

@@ -132,7 +132,7 @@ func TestVideoHTTPProxyChunked(t *testing.T) {
 	mediaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rng := r.Header.Get("Range")
 		ranges = append(ranges, rng)
-		s, e, _, ok := parseByteRange(rng, int64(len(payload)))
+		s, e, _, _, ok := parseByteRange(rng, int64(len(payload)))
 		if !ok {
 			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
 			return
@@ -153,22 +153,41 @@ func TestVideoHTTPProxyChunked(t *testing.T) {
 		URL:           mediaSrv.URL + "/stream",
 	}
 
+	// Open-ended GET is capped to chunkSize (5 bytes) so buffered transports return immediately.
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/video/ytm:zz2a9Q2Wru0?q=480p", nil)
 	req.Header.Set("Range", "bytes=3-")
 	if err := svc.proxyVideoChunked(rec, req, "ytm:zz2a9Q2Wru0", "zz2a9Q2Wru0", 480, vf, 5); err != nil {
-		t.Fatalf("proxyVideoChunked error: %v", err)
+		t.Fatalf("proxyVideoChunked open-ended error: %v", err)
 	}
 	if rec.Code != http.StatusPartialContent {
 		t.Fatalf("status = %d, want 206", rec.Code)
 	}
-	if rec.Header().Get("Content-Range") != "bytes 3-15/16" {
-		t.Fatalf("Content-Range = %q, want bytes 3-15/16", rec.Header().Get("Content-Range"))
+	if rec.Header().Get("Content-Range") != "bytes 3-7/16" {
+		t.Fatalf("Content-Range = %q, want bytes 3-7/16", rec.Header().Get("Content-Range"))
 	}
-	if rec.Body.String() != payload[3:] {
-		t.Fatalf("body = %q, want %q", rec.Body.String(), payload[3:])
+	if rec.Header().Get("Cache-Control") != "private, max-age=300" {
+		t.Fatalf("Cache-Control = %q, want private, max-age=300", rec.Header().Get("Cache-Control"))
 	}
-	wantRanges := []string{"bytes=3-7", "bytes=8-12", "bytes=13-15"}
+	if rec.Body.String() != "34567" {
+		t.Fatalf("body = %q, want 34567", rec.Body.String())
+	}
+	if len(ranges) != 1 || ranges[0] != "bytes=3-7" {
+		t.Fatalf("open-ended ranges = %v, want [bytes=3-7]", ranges)
+	}
+
+	// Explicit bounded range spanning multiple chunks copies all requested chunks.
+	ranges = nil
+	recBounded := httptest.NewRecorder()
+	reqBounded := httptest.NewRequest(http.MethodGet, "/video/ytm:zz2a9Q2Wru0?q=480p", nil)
+	reqBounded.Header.Set("Range", "bytes=3-14")
+	if err := svc.proxyVideoChunked(recBounded, reqBounded, "ytm:zz2a9Q2Wru0", "zz2a9Q2Wru0", 480, vf, 5); err != nil {
+		t.Fatalf("proxyVideoChunked bounded error: %v", err)
+	}
+	if recBounded.Header().Get("Content-Range") != "bytes 3-14/16" || recBounded.Body.String() != payload[3:15] {
+		t.Fatalf("bounded = (%q, %q), want (bytes 3-14/16, %q)", recBounded.Header().Get("Content-Range"), recBounded.Body.String(), payload[3:15])
+	}
+	wantRanges := []string{"bytes=3-7", "bytes=8-12", "bytes=13-14"}
 	if len(ranges) != len(wantRanges) {
 		t.Fatalf("ranges = %v, want %v", ranges, wantRanges)
 	}

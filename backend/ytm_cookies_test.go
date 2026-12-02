@@ -287,13 +287,21 @@ func TestUnauthenticatedCallsDoNotPoisonSessionClient(t *testing.T) {
 		t.Fatal("resolve tainted authenticated session client with logged_in=0")
 	}
 
-	// Even if sess.client is directly tainted by an unauthenticated response,
-	// ytmAccountClient and sessionClient recover cleanly from stored credentials.
+	// Unauthenticated calls on a signed-in client (GetStream) also leave sessClient SignedIn().
 	if _, err := sessClient.GetStream(context.Background(), "vid1"); err != nil {
 		t.Fatalf("direct GetStream: %v", err)
 	}
+	if !sessClient.SignedIn() {
+		t.Fatal("direct unauthenticated GetStream poisoned sessClient.SignedIn() to false")
+	}
+
+	// If an authenticated call observes logged_in=0 and flips sessClient.SignedIn()
+	// to false, ytmAccountClient and sessionClient still recover from stored credentials.
+	if _, _, err := sessClient.GetLikedSongs(context.Background()); !errors.Is(err, ytm.ErrSessionExpired) {
+		t.Fatalf("direct GetLikedSongs = %v, want ErrSessionExpired", err)
+	}
 	if sessClient.SignedIn() {
-		t.Fatal("expected direct unauthenticated GetStream to flip sessClient.SignedIn() to false")
+		t.Fatal("expected authenticated logged_in=0 GetLikedSongs to flip sessClient.SignedIn() to false")
 	}
 
 	acctClient, err := svc.ytmAccountClient("ytm_1")

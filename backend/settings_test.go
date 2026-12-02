@@ -721,11 +721,11 @@ func TestPetitLyricsDelayClampsAndPersists(t *testing.T) {
 		in   int
 		want int
 	}{
-		{-5000, -2000},
+		{-15000, -10000},
 		{-650, -650},
 		{0, 0},
 		{450, 450},
-		{9000, 2000},
+		{15000, 10000},
 	}
 	for _, tc := range cases {
 		next := defaultAppSettings()

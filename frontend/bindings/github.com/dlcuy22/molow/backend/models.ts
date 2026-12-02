@@ -259,7 +259,7 @@ export interface LyricsCacheClear {
  * The sweep is a display choice, so the backend only stores it; the pane reads
  * it directly.
  * 
- * PetitLyricsDelayMs shifts PetitLyrics timing in milliseconds (-2000 to 2000,
+ * PetitLyricsDelayMs shifts PetitLyrics timing in milliseconds (-10000 to 10000,
  * default 0): negative moves late lyrics earlier, positive delays early ones.
  * KaraokeStyle picks how word-synced lyrics highlight each word: "performance"
  * fades word opacity on the compositor, while "quality" sweeps a left-to-right

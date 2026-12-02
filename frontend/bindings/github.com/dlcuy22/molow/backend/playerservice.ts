@@ -987,6 +987,13 @@ export function UpdateNavidromeLibrary(id: string, name: string, description: st
 }
 
 /**
+ * WindowMinimized reports whether the main window is currently minimized.
+ */
+export function WindowMinimized(): $CancellablePromise<boolean> {
+    return $Call.ByID(3803246447);
+}
+
+/**
  * YTMAddTargets lists the owned playlists that can receive videoID in libraryID.
  */
 export function YTMAddTargets(libraryID: string, videoID: string): $CancellablePromise<$models.YTMAddTarget[] | null> {

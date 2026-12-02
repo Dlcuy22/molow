@@ -223,12 +223,18 @@ func TestSpectrumWindowGateSkipsTheTransform(t *testing.T) {
 	}
 
 	svc.setMainWindowMinimised(true)
+	if !svc.WindowMinimized() {
+		t.Fatal("WindowMinimized() = false after minimise, want true")
+	}
 	svc.publishSpectrum()
 	if reads := svc.tap.(*countingTap).reads; reads != 0 {
 		t.Fatalf("minimised pump read the tap %d times, want 0", reads)
 	}
 
 	svc.setMainWindowMinimised(false)
+	if svc.WindowMinimized() {
+		t.Fatal("WindowMinimized() = true after restore, want false")
+	}
 	svc.publishSpectrum()
 	if reads := svc.tap.(*countingTap).reads; reads == 0 {
 		t.Fatal("restored pump never read the tap")

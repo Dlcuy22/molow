@@ -19,6 +19,7 @@ declare module "@wailsio/runtime" {
             "molo:settings": backend$0.AppSettings;
             "molo:snapshot": backend$0.Snapshot;
             "molo:spectrum": number[] | null;
+            "molo:window-minimized": boolean;
         }
     }
 }

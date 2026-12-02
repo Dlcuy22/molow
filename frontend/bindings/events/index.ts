@@ -43,3 +43,8 @@ export const MoloSnapshot = "molo:snapshot";
  */
 export const MoloSpectrum = "molo:spectrum";
 
+/**
+ * Name of the custom event "molo:window-minimized".
+ */
+export const MoloWindowMinimized = "molo:window-minimized";
+

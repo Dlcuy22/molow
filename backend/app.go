@@ -80,6 +80,7 @@ func Run(assets embed.FS) {
 	application.RegisterEvent[ActivityEvent](eventActivity)
 	application.RegisterEvent[string](eventLyrics)
 	application.RegisterEvent[AppSettings](eventSettings)
+	application.RegisterEvent[bool](eventWindowMinimized)
 
 	profilerBrowserArgs, stopProfiler := startProfiler()
 	defer stopProfiler()

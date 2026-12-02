@@ -46,6 +46,9 @@ const (
 	// eventSettings broadcasts saved AppSettings so secondary windows mirror
 	// setting changes live.
 	eventSettings = "molo:settings"
+	// eventWindowMinimized mirrors the main window's native minimize state so the
+	// frontend can unload heavy video decoding and backdrop animations while hidden.
+	eventWindowMinimized = "molo:window-minimized"
 )
 
 // positionInterval is the snapshot refresh period. The engine reports discrete
@@ -691,6 +694,15 @@ func (s *PlayerService) setMainWindowMinimised(hidden bool) {
 	} else {
 		s.logger().Debug("window: restored")
 	}
+	s.emit(eventWindowMinimized, hidden)
+}
+
+// WindowMinimized reports whether the main window is currently minimized.
+func (s *PlayerService) WindowMinimized() bool {
+	s.spectrumMu.Lock()
+	defer s.spectrumMu.Unlock()
+
+	return s.windowHidden
 }
 
 // SetAlbumPlayerOpen reports whether the album player sheet is visible, idling the visualizer pump when closed.

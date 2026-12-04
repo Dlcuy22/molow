@@ -99,6 +99,18 @@ export const cover = derived(player, ($p) =>
   $p.coverId !== "" ? `/art/${encodeURIComponent($p.coverId)}` : "",
 );
 
+// Non-HTTP webview origins (such as Linux WebKitGTK's wails://) cannot stream
+// <video> through the custom scheme handler, so wait for VideoBaseURL() before
+// issuing a media request.
+const needsHttpVideoBase =
+  typeof window !== "undefined" &&
+  window.location.protocol !== "http:" &&
+  window.location.protocol !== "https:";
+
+/** videoBaseUrl is the loopback HTTP origin used when the webview's own custom
+ *  scheme cannot stream media ("" for same-origin /video/, null while loading). */
+export const videoBaseUrl = writable<string | null>(needsHttpVideoBase ? null : "");
+
 /** discordStatus mirrors the Discord Rich Presence integration: whether it is
  *  on and whether the IPC socket is open. It is read on connect and refreshed
  *  after a toggle, so the settings panel can show a truthful state line. */
@@ -496,6 +508,18 @@ export function connect(): () => void {
         windowMinimized.set(Boolean(minimized));
       })
       .catch(() => {});
+  }
+  const videoBaseFn = (PlayerService as { VideoBaseURL?: () => Promise<string> }).VideoBaseURL;
+  if (typeof videoBaseFn === "function") {
+    videoBaseFn()
+      .then((url) => {
+        videoBaseUrl.set(url ?? "");
+      })
+      .catch(() => {
+        videoBaseUrl.set("");
+      });
+  } else {
+    videoBaseUrl.set("");
   }
   PlayerService.Options().then(options.set);
   // A layout owns its point count, and the two reads settle in any order, so

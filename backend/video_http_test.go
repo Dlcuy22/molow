@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"sync/atomic"
 	"testing"
 
@@ -77,8 +78,12 @@ func TestVideoHTTPProxy(t *testing.T) {
 	if got := lastRange.Load(); got != "bytes=0-" {
 		t.Fatalf("upstream Range = %v, want bytes=0-", got)
 	}
-	if !gotOpts.Video || gotOpts.MaxHeight != 480 || gotOpts.VideoCodec != ytm.VideoCodecH264 {
-		t.Fatalf("opts = %+v, want Video=true MaxHeight=480 H264", gotOpts)
+	wantCodec := ytm.VideoCodecH264
+	if runtime.GOOS == "linux" {
+		wantCodec = ytm.VideoCodecVP9
+	}
+	if !gotOpts.Video || gotOpts.MaxHeight != 480 || gotOpts.VideoCodec != wantCodec {
+		t.Fatalf("opts = %+v, want Video=true MaxHeight=480 codec=%s", gotOpts, wantCodec)
 	}
 	if resolveCalls.Load() != 2 {
 		t.Fatalf("resolveCalls = %d, want 2 (initial + 403 refresh)", resolveCalls.Load())
@@ -122,6 +127,16 @@ func TestPickVideoFormatChain(t *testing.T) {
 	got, ok = pickVideoFormat([]ytm.VideoFormat{av1}, 480)
 	if !ok || got.Codec != "av01" {
 		t.Fatalf("got %+v (ok=%v), want av01 fallback when h264/vp9 absent", got, ok)
+	}
+
+	gotLinux, ok := pickVideoFormatForOS([]ytm.VideoFormat{av1, h264, vp9}, 480, "linux")
+	if !ok || gotLinux.Codec != "vp9" {
+		t.Fatalf("linux got %+v (ok=%v), want vp9", gotLinux, ok)
+	}
+
+	gotLinuxFallback, ok := pickVideoFormatForOS([]ytm.VideoFormat{av1, h264}, 480, "linux")
+	if !ok || gotLinuxFallback.Codec != "avc1" {
+		t.Fatalf("linux fallback got %+v (ok=%v), want avc1 when vp9 absent", gotLinuxFallback, ok)
 	}
 }
 
@@ -195,5 +210,20 @@ func TestVideoHTTPProxyChunked(t *testing.T) {
 		if ranges[i] != wantRanges[i] {
 			t.Fatalf("ranges[%d] = %q, want %q", i, ranges[i], wantRanges[i])
 		}
+	}
+
+	// Uncapped streaming HTTP open-ended range streams all remaining chunks without truncating Content-Length.
+	ranges = nil
+	recUncapped := httptest.NewRecorder()
+	reqUncapped := httptest.NewRequest(http.MethodGet, "/video/ytm:zz2a9Q2Wru0?q=480p", nil)
+	reqUncapped.Header.Set("Range", "bytes=3-")
+	if err := svc.proxyVideoChunkedWithCap(recUncapped, reqUncapped, "ytm:zz2a9Q2Wru0", "zz2a9Q2Wru0", 480, vf, 5, false); err != nil {
+		t.Fatalf("proxyVideoChunkedWithCap uncapped error: %v", err)
+	}
+	if recUncapped.Code != http.StatusPartialContent {
+		t.Fatalf("uncapped status = %d, want 206", recUncapped.Code)
+	}
+	if recUncapped.Header().Get("Content-Range") != "bytes 3-15/16" || recUncapped.Body.String() != payload[3:] {
+		t.Fatalf("uncapped = (%q, %q), want (bytes 3-15/16, %q)", recUncapped.Header().Get("Content-Range"), recUncapped.Body.String(), payload[3:])
 	}
 }

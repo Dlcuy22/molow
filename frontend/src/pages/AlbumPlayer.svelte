@@ -13,13 +13,17 @@
   import SkipForward from "phosphor-svelte/lib/SkipForward";
   import type { Snapshot } from "../../bindings/github.com/dlcuy22/molow/backend/models";
   import type { Lyrics, LyricLine, LyricWord } from "../lib/types";
-  import { commands, spectrumConfig, appSettings, sessionState, windowMinimized } from "../lib/store";
+  import { commands, spectrumConfig, appSettings, sessionState, videoBaseUrl, windowMinimized } from "../lib/store";
   import { formatTime } from "../lib/format";
   import { cycleRepeatMode, repeatLabel } from "../lib/repeat";
   import {
     computeSyncAction,
     estimateAudioMs,
+    isAudioSeekJump,
     releaseVideoElement,
+    shouldClearVideoWaiting,
+    shouldExecuteVideoSeek,
+    supportsPlaybackRateSync,
     videoStreamUrl,
   } from "../lib/video-sync";
   import RepeatIcon from "../lib/ui/RepeatIcon.svelte";
@@ -118,7 +122,7 @@
   );
   const bgShader = $derived($appSettings.general.bgShader ?? false);
   const videoQuality = $derived($appSettings.playback.videoQuality || "480p");
-  const trackVideoSrc = $derived(videoStreamUrl(snap.path, videoQuality));
+  const trackVideoSrc = $derived(videoStreamUrl(snap.path, videoQuality, $videoBaseUrl));
   const videoSrc = $derived(open && !$windowMinimized ? trackVideoSrc : null);
 
   let videoEl = $state<HTMLVideoElement | null>(null);
@@ -128,6 +132,16 @@
   let videoDims = $state<{ width: number; height: number } | null>(null);
   let snapAtMs = $state(performance.now());
   let lastVideoSeekAtMs = 0;
+  let lastVideoSeekTargetSec: number | null = null;
+  let waitingVideoSec: number | null = null;
+  let pendingAudioSeek = false;
+  let prevSnapPath = untrack(() => snap.path);
+  let prevSnapPos = untrack(() => snap.position);
+  let prevSnapPlaying = untrack(() => snap.state === "playing");
+  let prevSnapAtMs = untrack(() => snapAtMs);
+  let initialSeekTimer: ReturnType<typeof setTimeout> | undefined;
+  const allowRateNudge = supportsPlaybackRateSync();
+  const videoSeekCooldownMs = allowRateNudge ? 1500 : 3000;
 
   const videoActive = $derived(Boolean(videoSrc && videoReady && !videoFailed));
   const videoLoading = $derived(Boolean(videoSrc && !videoFailed && (!videoReady || videoWaiting)));
@@ -199,45 +213,102 @@
   });
 
   $effect.pre(() => {
-    void snap.position;
-    void snap.state;
-    void snap.path;
-    snapAtMs = performance.now();
+    const pos = snap.position;
+    const playing = snap.state === "playing";
+    const path = snap.path;
+    const now = performance.now();
+    if (path === prevSnapPath && isAudioSeekJump(prevSnapPos, prevSnapAtMs, prevSnapPlaying, pos, now)) {
+      pendingAudioSeek = true;
+    } else if (path !== prevSnapPath) {
+      pendingAudioSeek = false;
+    }
+    prevSnapPath = path;
+    prevSnapPos = pos;
+    prevSnapPlaying = playing;
+    prevSnapAtMs = now;
+    snapAtMs = now;
   });
 
   $effect.pre(() => {
     void videoSrc;
+    clearTimeout(initialSeekTimer);
+    initialSeekTimer = undefined;
     videoReady = false;
-    videoWaiting = false;
+    setVideoWaiting(false);
     videoFailed = false;
     videoDims = null;
     lastVideoSeekAtMs = 0;
+    lastVideoSeekTargetSec = null;
+    pendingAudioSeek = false;
   });
+
+  function setVideoWaiting(waiting: boolean) {
+    videoWaiting = waiting;
+    waitingVideoSec = waiting && videoEl ? videoEl.currentTime || 0 : null;
+  }
+
+  function maybeClearVideoWaiting() {
+    if (!videoEl) return;
+    if (
+      shouldClearVideoWaiting({
+        waiting: videoWaiting,
+        playing: snap.state === "playing",
+        paused: videoEl.paused,
+        seeking: videoEl.seeking,
+        readyState: videoEl.readyState,
+        currentTimeSec: videoEl.currentTime || 0,
+        waitingAtSec: waitingVideoSec,
+      })
+    ) {
+      setVideoWaiting(false);
+    }
+  }
+
+  function seekVideoElement(targetSec: number, nowMs = performance.now()) {
+    if (!videoEl) return;
+    lastVideoSeekAtMs = nowMs;
+    lastVideoSeekTargetSec = targetSec;
+    pendingAudioSeek = false;
+    videoEl.playbackRate = 1;
+    videoEl.currentTime = targetSec;
+    setVideoWaiting(true);
+  }
 
   function syncVideo() {
     if (!videoEl || !videoReady || videoFailed || !open || !videoSrc) return;
     const nowMs = performance.now();
     const playing = snap.state === "playing";
     const audioMs = estimateAudioMs(snap.position, snapAtMs, nowMs, playing);
-    const action = computeSyncAction(audioMs, videoEl.currentTime || 0, playing);
+    const action = computeSyncAction(audioMs, videoEl.currentTime || 0, playing, allowRateNudge);
+    const seekStuck = videoEl.seeking && lastVideoSeekAtMs > 0 && nowMs - lastVideoSeekAtMs >= 6000;
 
     if (action.kind === "seek") {
-      if (!videoEl.seeking && videoEl.readyState >= 1 && nowMs - lastVideoSeekAtMs >= 1500) {
-        lastVideoSeekAtMs = nowMs;
-        videoEl.playbackRate = 1;
-        videoEl.currentTime = action.targetSec;
+      if (
+        shouldExecuteVideoSeek({
+          readyState: videoEl.readyState,
+          seeking: videoEl.seeking,
+          targetSec: action.targetSec,
+          lastSeekAtMs: lastVideoSeekAtMs,
+          lastSeekTargetSec: lastVideoSeekTargetSec,
+          nowMs,
+          cooldownMs: videoSeekCooldownMs,
+          pendingAudioJump: pendingAudioSeek,
+        })
+      ) {
+        seekVideoElement(action.targetSec, nowMs);
       }
     } else if (videoEl.playbackRate !== action.playbackRate) {
       videoEl.playbackRate = action.playbackRate;
     }
 
     if (playing) {
-      if (videoEl.paused && videoEl.readyState >= 2) {
+      if (videoEl.paused && videoEl.readyState >= 2 && (!videoEl.seeking || seekStuck)) {
         void videoEl.play().catch(() => {});
       }
     } else if (!videoEl.paused) {
       videoEl.pause();
     }
+    maybeClearVideoWaiting();
   }
 
   function mountVideoPipeline(el: HTMLVideoElement) {
@@ -253,18 +324,14 @@
     void snap.state;
     void videoReady;
     void open;
-    if (
-      !videoReady &&
-      open &&
-      videoSrc &&
-      !videoFailed &&
-      snap.state === "playing" &&
-      videoEl &&
-      videoEl.readyState >= 1 &&
-      !videoEl.seeking &&
-      videoEl.paused
-    ) {
-      void videoEl.play().catch(() => {});
+    if (!videoReady && open && videoSrc && !videoFailed && videoEl && videoEl.readyState >= 1) {
+      if (pendingAudioSeek) {
+        const playing = snap.state === "playing";
+        const audioMs = estimateAudioMs(snap.position, snapAtMs, performance.now(), playing);
+        seekVideoElement(Math.max(0, audioMs / 1000));
+      } else if (snap.state === "playing" && !videoEl.seeking && videoEl.paused) {
+        void videoEl.play().catch(() => {});
+      }
     }
     syncVideo();
   });
@@ -936,7 +1003,7 @@
             src={videoSrc}
             muted
             playsinline
-            preload="metadata"
+            preload="auto"
             class="h-full w-full object-contain"
             ondblclick={() => {
               if (videoActive) {
@@ -950,38 +1017,57 @@
               }
               const playing = snap.state === "playing";
               const audioMs = estimateAudioMs(snap.position, snapAtMs, performance.now(), playing);
-              const action = computeSyncAction(audioMs, videoEl.currentTime || 0, playing);
+              const action = computeSyncAction(audioMs, videoEl.currentTime || 0, playing, allowRateNudge);
               if (action.kind === "seek" && !videoEl.seeking) {
-                lastVideoSeekAtMs = performance.now();
-                videoEl.playbackRate = 1;
-                videoEl.currentTime = action.targetSec;
+                seekVideoElement(action.targetSec);
+                clearTimeout(initialSeekTimer);
+                initialSeekTimer = setTimeout(() => {
+                  initialSeekTimer = undefined;
+                  if (videoEl && !videoReady && !videoFailed && videoEl.readyState >= 2) {
+                    videoReady = true;
+                    setVideoWaiting(videoEl.seeking);
+                    syncVideo();
+                  }
+                }, 2500);
               } else if (playing && videoEl.paused) {
                 void videoEl.play().catch(() => {});
               }
             }}
             oncanplay={() => {
               if (videoEl?.seeking) return;
+              clearTimeout(initialSeekTimer);
+              initialSeekTimer = undefined;
               videoReady = true;
-              videoWaiting = false;
+              setVideoWaiting(false);
               syncVideo();
             }}
             onplaying={() => {
-              videoWaiting = false;
+              if (!videoEl?.seeking) {
+                setVideoWaiting(false);
+              }
+            }}
+            ontimeupdate={maybeClearVideoWaiting}
+            onseeking={() => {
+              setVideoWaiting(true);
             }}
             onwaiting={() => {
-              videoWaiting = true;
+              setVideoWaiting(true);
             }}
             onseeked={() => {
-              videoWaiting = false;
+              clearTimeout(initialSeekTimer);
+              initialSeekTimer = undefined;
+              setVideoWaiting(false);
               if (videoEl && videoEl.readyState >= 2) {
                 videoReady = true;
               }
               syncVideo();
             }}
             onerror={() => {
+              clearTimeout(initialSeekTimer);
+              initialSeekTimer = undefined;
               videoFailed = true;
               videoReady = false;
-              videoWaiting = false;
+              setVideoWaiting(false);
             }}
           ></video>
         {/key}

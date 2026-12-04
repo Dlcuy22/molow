@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -141,7 +142,18 @@ func videoMaxHeight(quality string) (int, bool) {
 	}
 }
 
+// VideoBaseURL returns the base URL of the local HTTP video proxy when the
+// webview cannot stream media over its custom asset scheme (Linux WebKitGTK),
+// or an empty string when relative /video/ URLs work directly.
+func (s *PlayerService) VideoBaseURL() string {
+	return s.videoProxyBaseURL()
+}
+
 func (s *PlayerService) serveVideo(w http.ResponseWriter, r *http.Request) {
+	s.serveVideoWithCap(w, r, true)
+}
+
+func (s *PlayerService) serveVideoWithCap(w http.ResponseWriter, r *http.Request, capOpenEnded bool) {
 	rawRef := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, videoRoutePrefix))
 	if rawRef == "" || strings.ContainsAny(rawRef, `/\`) {
 		http.NotFound(w, r)
@@ -188,7 +200,7 @@ func (s *PlayerService) serveVideo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.proxyVideoRange(w, r, ref, videoID, maxHeight, vf); err != nil {
+	if err := s.proxyVideoRange(w, r, ref, videoID, maxHeight, vf, capOpenEnded); err != nil {
 		if r.Context().Err() == nil {
 			s.logger().Info("video: proxy failed", "videoID", videoID, "error", err)
 		}
@@ -233,17 +245,23 @@ func (s *PlayerService) resolveVideoFormat(ctx context.Context, ref, videoID str
 		return ytm.VideoFormat{}, ytm.ErrStreamNotFound
 	}
 
+	preferredCodec := ytm.VideoCodecH264
+	if runtime.GOOS == "linux" {
+		// WebKitGTK's GStreamer pipeline handles WebM/VP9 (matroskademux) cleanly
+		// for push-mode byte-range seeking and avoids qtdemux fMP4 seek hangs.
+		preferredCodec = ytm.VideoCodecVP9
+	}
 	opts := ytm.StreamOptions{
 		Video:      true,
 		MaxHeight:  maxHeight,
-		VideoCodec: ytm.VideoCodecH264,
+		VideoCodec: preferredCodec,
 	}
 	streams, err := calls.resolveVideo(ctx, videoID, opts)
 	if err != nil {
 		call.err = err
 		return ytm.VideoFormat{}, err
 	}
-	vf, ok := pickVideoFormat(streams.VideoFormats, maxHeight)
+	vf, ok := pickVideoFormatForOS(streams.VideoFormats, maxHeight, runtime.GOOS)
 	if !ok || vf.URL == "" {
 		call.err = ytm.ErrStreamNotFound
 		return ytm.VideoFormat{}, ytm.ErrStreamNotFound
@@ -268,6 +286,12 @@ func (s *PlayerService) resolveVideoFormat(ctx context.Context, ref, videoID str
 // pickVideoFormat selects the best playable rendition with an explicit codec
 // fallback chain: H.264 (avc1) -> VP9 (vp9) -> AV1 (av01).
 func pickVideoFormat(formats []ytm.VideoFormat, maxHeight int) (ytm.VideoFormat, bool) {
+	return pickVideoFormatForOS(formats, maxHeight, "")
+}
+
+// pickVideoFormatForOS prefers WebM/VP9 on Linux where GStreamer's qtdemux
+// cannot push-seek fragmented H.264 MP4 streams, and H.264 elsewhere.
+func pickVideoFormatForOS(formats []ytm.VideoFormat, maxHeight int, goos string) (ytm.VideoFormat, bool) {
 	pool := make([]ytm.VideoFormat, 0, len(formats))
 	for _, f := range formats {
 		if f.URL != "" {
@@ -291,7 +315,20 @@ func pickVideoFormat(formats []ytm.VideoFormat, maxHeight int) (ytm.VideoFormat,
 	}
 
 	codecRank := func(codec string) int {
-		switch strings.ToLower(codec) {
+		c := strings.ToLower(codec)
+		if goos == "linux" {
+			switch c {
+			case string(ytm.VideoCodecVP9), "vp09":
+				return 0
+			case string(ytm.VideoCodecH264), "h264":
+				return 1
+			case string(ytm.VideoCodecAV1):
+				return 2
+			default:
+				return 3
+			}
+		}
+		switch c {
 		case string(ytm.VideoCodecH264), "h264":
 			return 0
 		case string(ytm.VideoCodecVP9), "vp09":
@@ -369,14 +406,18 @@ func parseByteRange(hdr string, total int64) (start, end int64, isRange, openEnd
 	return s, e, true, false, true
 }
 
-func (s *PlayerService) proxyVideoRange(w http.ResponseWriter, r *http.Request, ref, videoID string, maxHeight int, vf ytm.VideoFormat) error {
+func (s *PlayerService) proxyVideoRange(w http.ResponseWriter, r *http.Request, ref, videoID string, maxHeight int, vf ytm.VideoFormat, capOpenEnded bool) error {
 	if vf.ContentLength > 0 {
-		return s.proxyVideoChunked(w, r, ref, videoID, maxHeight, vf, videoChunkBytes)
+		return s.proxyVideoChunkedWithCap(w, r, ref, videoID, maxHeight, vf, videoChunkBytes, capOpenEnded)
 	}
 	return s.proxyVideoSingle(w, r, ref, videoID, maxHeight, vf)
 }
 
 func (s *PlayerService) proxyVideoChunked(w http.ResponseWriter, r *http.Request, ref, videoID string, maxHeight int, vf ytm.VideoFormat, chunkSize int64) error {
+	return s.proxyVideoChunkedWithCap(w, r, ref, videoID, maxHeight, vf, chunkSize, true)
+}
+
+func (s *PlayerService) proxyVideoChunkedWithCap(w http.ResponseWriter, r *http.Request, ref, videoID string, maxHeight int, vf ytm.VideoFormat, chunkSize int64, capOpenEnded bool) error {
 	total := vf.ContentLength
 	start, end, isRange, openEnded, ok := parseByteRange(r.Header.Get("Range"), total)
 	if !ok {
@@ -387,7 +428,9 @@ func (s *PlayerService) proxyVideoChunked(w http.ResponseWriter, r *http.Request
 	// Cap open-ended GET responses to one chunk window so buffered webview
 	// transports (such as Windows WebView2 WebResourceRequested) flush the
 	// initial media window immediately instead of downloading the whole file.
-	if openEnded && r.Method != http.MethodHead && chunkSize > 0 && end-start+1 > chunkSize {
+	// Real streaming HTTP transports (such as Linux WebKitGTK's loopback proxy)
+	// stream directly and expect the full length on open-ended responses.
+	if capOpenEnded && openEnded && r.Method != http.MethodHead && chunkSize > 0 && end-start+1 > chunkSize {
 		end = start + chunkSize - 1
 		isRange = true
 	}

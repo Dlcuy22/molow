@@ -117,6 +117,7 @@ type PlayerService struct {
 	// videoCache caches resolved H.264 video stream URLs for /video/ range proxying.
 	videoCacheMu sync.Mutex
 	videoCache   *videoFormatCache
+	videoProxy   videoHTTPProxy
 
 	// spectrumMu guards the runner, which the tick goroutine reads and
 	// ConfigureSpectrum replaces. It also guards the last emitted frame, so
@@ -431,6 +432,10 @@ func (s *PlayerService) ServiceStartup(_ context.Context, _ application.ServiceO
 	// log file beside them on a double-clicked build.
 	s.startDebugPump()
 
+	// Start the loopback HTTP video proxy on platforms whose webview media stack
+	// cannot stream from Wails' custom wails:// scheme.
+	s.startVideoHTTPProxy()
+
 	return nil
 }
 
@@ -481,6 +486,8 @@ func (s *PlayerService) ServiceShutdown() error {
 
 	// Stop a pending dictionary drop so the timer cannot outlive the service.
 	s.romanizer.shutdown()
+
+	s.stopVideoHTTPProxy()
 
 	if s.player != nil {
 		return s.player.Close()

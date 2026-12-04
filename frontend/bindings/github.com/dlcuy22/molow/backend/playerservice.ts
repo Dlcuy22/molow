@@ -987,6 +987,15 @@ export function UpdateNavidromeLibrary(id: string, name: string, description: st
 }
 
 /**
+ * VideoBaseURL returns the base URL of the local HTTP video proxy when the
+ * webview cannot stream media over its custom asset scheme (Linux WebKitGTK),
+ * or an empty string when relative /video/ URLs work directly.
+ */
+export function VideoBaseURL(): $CancellablePromise<string> {
+    return $Call.ByID(1486035590);
+}
+
+/**
  * WindowMinimized reports whether the main window is currently minimized.
  */
 export function WindowMinimized(): $CancellablePromise<boolean> {

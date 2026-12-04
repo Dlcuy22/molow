@@ -171,9 +171,14 @@
   let prevVideoRect: DOMRect | null = null;
   let videoFlipAnim: Animation | null = null;
   let cleanupVideoFlip: (() => void) | null = null;
+  let stageTxRaf: number | undefined;
   $effect.pre(() => {
     const nextFs = videoFullscreen;
     if (nextFs === prevVideoFullscreen) return;
+    if (stageTxRaf !== undefined) {
+      cancelAnimationFrame(stageTxRaf);
+      stageTxRaf = undefined;
+    }
     prevVideoRect =
       videoEl && videoEl.isConnected && videoEl.videoWidth > 0 && videoEl.videoHeight > 0
         ? videoEl.getBoundingClientRect()
@@ -203,8 +208,14 @@
 
     if (stage) {
       void stage.offsetWidth;
-      requestAnimationFrame(() => {
-        stage.style.transition = "";
+      if (stageTxRaf !== undefined) {
+        cancelAnimationFrame(stageTxRaf);
+      }
+      stageTxRaf = requestAnimationFrame(() => {
+        stageTxRaf = requestAnimationFrame(() => {
+          stageTxRaf = undefined;
+          stage.style.transition = "";
+        });
       });
     }
 
@@ -255,9 +266,8 @@
     );
     videoFlipAnim = anim;
     const finish = () => {
-      if (videoFlipAnim === anim) {
-        videoFlipAnim = null;
-      }
+      if (videoFlipAnim !== anim) return;
+      videoFlipAnim = null;
       cleanupVideoFlip?.();
       cleanupVideoFlip = null;
     };

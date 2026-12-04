@@ -295,12 +295,15 @@ export function handleKeydown(
   if (action === null) {
     return false;
   }
-  // Space and F11 are latches, not repeaters: holding them must not flip the
-  // transport or window mode on every OS repeat. The default is still
+  // Space, F11, and F are latches, not repeaters: holding them must not flip
+  // the transport or fullscreen state on every OS repeat. The default is still
   // suppressed on the repeats, so a focused button never receives the
   // activation its own keyup would fire.
   e.preventDefault();
-  if ((action === "play-pause" || action === "fullscreen") && e.repeat) {
+  if (
+    (action === "play-pause" || action === "fullscreen" || action === "video-fullscreen") &&
+    e.repeat
+  ) {
     return true;
   }
   ctx.action(action);

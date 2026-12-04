@@ -460,4 +460,16 @@ describe("handleKeydown dispatch", () => {
     expect(calls.actions).toEqual(["fullscreen"]);
     expect(repeated.prevented()).toBe(true);
   });
+
+  it("ignores auto-repeat on held F for video-fullscreen", () => {
+    const calls = recording();
+    const first = press({ key: "f", code: "KeyF" });
+    expect(handleKeydown(first.e, calls.ctx, focused)).toBe(true);
+    expect(calls.actions).toEqual(["video-fullscreen"]);
+
+    const repeated = press({ key: "f", code: "KeyF", repeat: true });
+    expect(handleKeydown(repeated.e, calls.ctx, focused)).toBe(true);
+    expect(calls.actions).toEqual(["video-fullscreen"]);
+    expect(repeated.prevented()).toBe(true);
+  });
 });

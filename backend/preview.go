@@ -9,8 +9,7 @@ import (
 	"github.com/dlcuy22/molo/dsp"
 )
 
-// Preview defaults: a 30 second window from the start of the track, with a
-// 300 ms fade at each edge, looping until the selection changes.
+// Preview defaults: 30s window with 300ms edge fades.
 const (
 	defaultPreviewLengthMs = 30000
 	defaultPreviewFadeMs   = 300
@@ -83,17 +82,10 @@ func normalizePreviewConfig(c PreviewConfig) PreviewConfig {
 type previewPhase uint8
 
 const (
-	// phaseIdle means nothing is previewing.
 	phaseIdle previewPhase = iota
-	// phaseLoading means a Play has been issued and the track is not live yet.
 	phaseLoading
-	// phasePositioning means the track is live but muted while it is driven to
-	// the window start. Output stays silent through this phase, which is what
-	// keeps the head of the track from being heard before the seek lands.
 	phasePositioning
-	// phaseSounding means the window is audible.
 	phaseSounding
-	// phaseFading means an audible fade-out is running before the next action.
 	phaseFading
 )
 
@@ -150,13 +142,10 @@ type previewer struct {
 	pending      previewAction
 }
 
-// phaseNow reads the current phase. It is an atomic read so a test (or a
-// future UI) can observe the state machine without a lock.
 func (p *previewer) phaseNow() previewPhase {
 	return previewPhase(p.phase.Load())
 }
 
-// setPhase publishes the current phase.
 func (p *previewer) setPhase(ph previewPhase) {
 	p.phase.Store(uint32(ph))
 }
@@ -380,6 +369,14 @@ func (p *previewer) requestPlay(path string) {
 	}
 }
 
+func (p *previewer) stopAndSettle() {
+	if p.player != nil {
+		_ = p.player.Stop()
+	}
+	p.settle()
+	p.endSession()
+}
+
 // requestStop ends the preview, fading a sounding window out first.
 func (p *previewer) requestStop() {
 	switch p.phaseNow() {
@@ -388,14 +385,9 @@ func (p *previewer) requestStop() {
 	case phaseSounding:
 		p.startFade(previewAction{stop: true})
 	default:
-		// Loading, positioning or already fading: the output is silent, so
-		// stop the second player now rather than leave a decoder running.
-		if p.player != nil {
-			_ = p.player.Stop()
-		}
+		// Loading, positioning or already fading: stop the second player now.
 		p.pending = previewAction{}
-		p.settle()
-		p.endSession()
+		p.stopAndSettle()
 	}
 }
 
@@ -569,11 +561,7 @@ func (p *previewer) finishFade() {
 
 // abort gives up on a load that never produced a live track.
 func (p *previewer) abort() {
-	if p.player != nil {
-		_ = p.player.Stop()
-	}
-	p.settle()
-	p.endSession()
+	p.stopAndSettle()
 }
 
 // settle returns the state machine to idle without touching the main track.
@@ -588,15 +576,9 @@ func (p *previewer) settle() {
 	p.mu.Unlock()
 }
 
-// shutdown stops everything for process teardown. The main track is resumed if
-// the session paused it, so closing the app mid-preview does not leave it
-// paused for the next run.
+// shutdown stops everything for process teardown and resumes the main track if paused.
 func (p *previewer) shutdown() {
-	if p.player != nil {
-		_ = p.player.Stop()
-	}
-	p.settle()
-	p.endSession()
+	p.stopAndSettle()
 }
 
 // setFade installs a single fade stage in the second player's chain with an

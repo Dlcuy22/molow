@@ -27,7 +27,6 @@ const refSQL = `CASE
 	ELSE ''
 END`
 
-// trackColumns is the one projection every track query uses.
 const trackColumns = `
 	t.library_id, t.kind, t.native_id, t.title, t.artist, t.album, t.album_artist,
 	t.genre, t.year, t.track_no, t.disc_no, t.duration_ms, t.cover_id,
@@ -77,7 +76,7 @@ func (s *Store) Tracks(libraryID string, limit, offset int) ([]library.Track, in
 	return collectTracks(rows, total)
 }
 
-// RecentTracks is the home page's newest-first list.
+// RecentTracks returns the newest-first tracks for libraryID.
 func (s *Store) RecentTracks(libraryID string, limit int) ([]library.Track, error) {
 	rows, err := s.db.Query(
 		`SELECT`+trackColumns+trackFrom+
@@ -422,7 +421,7 @@ func (s *Store) Liked(ref string) (bool, error) {
 	return n > 0, err
 }
 
-// ToggleLiked flips one global like and returns the state it now has.
+// ToggleLiked flips one global like and returns its new state.
 func (s *Store) ToggleLiked(ref string) (bool, error) {
 	if ref == "" {
 		return false, fmt.Errorf("library: empty ref")
@@ -575,7 +574,7 @@ func (s *Store) PlaylistTrackCount(playlistID string) (int, error) {
 	return s.count(`SELECT COUNT(*) FROM playlist_entry WHERE playlist_id = ?`, playlistID)
 }
 
-// CreatePlaylist adds one and returns it.
+// CreatePlaylist adds a playlist and returns it.
 func (s *Store) CreatePlaylist(libraryID, name string) (library.Playlist, error) {
 	return s.createPlaylist(libraryID, name, "", "", false, true)
 }

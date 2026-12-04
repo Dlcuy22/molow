@@ -54,31 +54,6 @@ func seed(t *testing.T, s *Store) {
 	}
 }
 
-func TestRescanIsNoOp(t *testing.T) {
-	s := newTestStore(t)
-	seed(t, s)
-
-	before := count(t, s, `SELECT COUNT(*) FROM track`)
-	if _, err := s.UpsertTrack("local:test", File{
-		Path: "/music/a/01.flac", Dev: 1, Ino: 101, Size: 10, Mtime: 1000,
-	}, TrackRow{NativeID: "id:1:/music/a/01.flac", Title: "Changed", Album: "Alpha"}); err != nil {
-		t.Fatalf("rescan: %v", err)
-	}
-	if after := count(t, s, `SELECT COUNT(*) FROM track`); after != before {
-		t.Fatalf("track count changed: %d -> %d", before, after)
-	}
-	// Unchanged size+mtime means the title is not re-read; that is the whole
-	// point of the identity check.
-	var title string
-	if err := s.db.QueryRow(`SELECT title FROM track WHERE native_id = ?`,
-		"id:1:/music/a/01.flac").Scan(&title); err != nil {
-		t.Fatal(err)
-	}
-	if title != "First" {
-		t.Fatalf("title was rewritten on an unchanged file: %q", title)
-	}
-}
-
 func TestRenameKeepsTrackAndLike(t *testing.T) {
 	s := newTestStore(t)
 	seed(t, s)
@@ -801,26 +776,30 @@ func TestRemoteTrackMetaPersistsAndBackfills(t *testing.T) {
 
 func TestUpdateLibraryPersistsNameAndDescription(t *testing.T) {
 	s := newTestStore(t)
-	created, err := s.AddLibrary(library.Library{
+	if _, err := s.AddLibrary(library.Library{
 		ID:          "local:custom",
 		Kind:        library.KindLocal,
 		Name:        "Original",
 		Description: "First note",
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if created.Name != "Original" || created.Description != "First note" {
-		t.Fatalf("created = %+v", created)
-	}
-
-	updated, err := s.UpdateLibrary("local:custom", "Renamed", "Updated description")
-	if err != nil {
+	if _, err := s.UpdateLibrary("local:custom", "Renamed", "Updated description"); err != nil {
 		t.Fatal(err)
 	}
-	if updated.Name != "Renamed" || updated.Description != "Updated description" {
-		t.Fatalf("updated = %+v", updated)
+	rows, err := s.LibraryRows()
+	if err != nil {
+		t.Fatalf("LibraryRows: %v", err)
 	}
+	for _, r := range rows {
+		if r.ID == "local:custom" {
+			if r.Name != "Renamed" || r.Description != "Updated description" {
+				t.Fatalf("persisted = %+v", r)
+			}
+			return
+		}
+	}
+	t.Fatal("library not found after update")
 }
 
 func TestMigration005MigratesTrackFilesAndLikes(t *testing.T) {

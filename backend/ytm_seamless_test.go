@@ -294,12 +294,6 @@ func TestYTMSeamlessReopenStartsAtFrameZero(t *testing.T) {
 	}
 }
 
-// TestYTMSeamlessDisabledKeepsFullFetch pins the default: with the switch off
-// there is no Upgrade and the opener fetches the whole track, exactly as the
-// provider behaved before the fast path existed.
-// TestYTMSeamlessRecoversFromARefusedStream covers the fast-start path: the
-// refusal arrives before the first chunk, so the download restarts under a fresh
-// session with nothing in the buffer to throw away.
 func TestYTMSeamlessRecoversFromARefusedStream(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/refused" {
@@ -347,8 +341,6 @@ func TestYTMSeamlessRecoversFromARefusedStream(t *testing.T) {
 	}
 }
 
-// TestYTMSeamlessDisabledKeepsFullFetch proves the switch is the whole path:
-// with seamless off the opener fetches the track before returning a decoder.
 func TestYTMSeamlessDisabledKeepsFullFetch(t *testing.T) {
 	srv, ranged := mediaServer(t)
 	p := &ytmProvider{

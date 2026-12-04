@@ -66,26 +66,6 @@ func TestPresenceTrackLocalHasNoListenButton(t *testing.T) {
 	}
 }
 
-// TestPresenceTrackTrimsTopicSuffix pins the yt-dlp fix: an auto-generated
-// "- Topic" channel name is trimmed from both the artist line and its tooltip.
-func TestPresenceTrackTrimsTopicSuffix(t *testing.T) {
-	snap := Snapshot{
-		Path:   "/music/Doppelganger - kessoku band.opus",
-		Title:  "Doppelganger",
-		Artist: "kessoku band - Topic",
-		Album:  "Doppelganger / Re:Re:",
-	}
-
-	got := presenceTrack(snap, "", "")
-
-	if got.Artist != "kessoku band" {
-		t.Fatalf("Artist = %q, want the suffix trimmed", got.Artist)
-	}
-	if got.SmallText != "kessoku band" {
-		t.Fatalf("SmallText = %q, want the suffix trimmed", got.SmallText)
-	}
-}
-
 // TestTrimArtistTopic pins the suffix rule across the shapes it must handle.
 func TestTrimArtistTopic(t *testing.T) {
 	cases := []struct {

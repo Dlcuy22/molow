@@ -43,15 +43,11 @@ const (
 	navidromeMaxTrackSize = 2 << 30 // 2 GiB safety limit matching stream buffers
 )
 
-// navidromeLibraryConfig holds non-secret Navidrome server metadata stored in
-// SQLite library.config.
 type navidromeLibraryConfig struct {
 	ServerURL string `json:"serverUrl"`
 	Username  string `json:"username"`
 }
 
-// navidromeCredentials holds the sensitive Navidrome password encrypted inside
-// CredentialStore.
 type navidromeCredentials struct {
 	Password string `json:"password"`
 }
@@ -325,7 +321,6 @@ func (m *navidromeManager) Close() {
 	}
 }
 
-// CoverBytes resolves cover artwork for a Navidrome track ref.
 func (m *navidromeManager) CoverBytes(ctx context.Context, ref string, edge int) ([]byte, string, bool) {
 	if !isNavidromeRef(ref) || m.svc == nil || m.svc.art == nil {
 		return nil, "", false
@@ -1149,8 +1144,7 @@ func (s *PlayerService) triggerNavidromeSync(libraryID string, src *ndlib.Source
 	return nil
 }
 
-// catalogNavidromeTrack fetches a catalogued Navidrome track from SQLite for
-// queue row enrichment.
+// catalogNavidromeTrack fetches a catalogued Navidrome track from SQLite.
 func (s *PlayerService) catalogNavidromeTrack(ref string) (library.Track, bool) {
 	s.libMu.Lock()
 	store := s.libStore

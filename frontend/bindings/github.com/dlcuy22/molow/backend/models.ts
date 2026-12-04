@@ -6,7 +6,7 @@
 import * as library$0 from "../internal/library/models.js";
 
 /**
- * ActivityEvent describes a single background or user-initiated library task.
+ * ActivityEvent describes a background or user-initiated library task.
  */
 export interface ActivityEvent {
     "id": string;
@@ -20,10 +20,7 @@ export interface ActivityEvent {
 }
 
 /**
- * AppSettings is the persisted settings document. It is the whole file: a
- * version tag, the settings grouped by the panel's tabs, and the Discord
- * toggle alongside them. Only Playback has content today; the other groups are
- * reserved so a later tab adds a field without changing the file's shape.
+ * AppSettings is the persisted settings document.
  */
 export interface AppSettings {
     "version": number;
@@ -43,10 +40,7 @@ export interface CodecOption {
 }
 
 /**
- * CrossfadeSettings mirrors the engine's crossfade settings. It is restated
- * rather than reusing molo.CrossfadeSettings directly so the JSON field names
- * are the panel's contract and a change to the engine's Go field names cannot
- * silently re-shape the file.
+ * CrossfadeSettings mirrors the engine's crossfade settings.
  */
 export interface CrossfadeSettings {
     "enabled": boolean;
@@ -55,17 +49,14 @@ export interface CrossfadeSettings {
 }
 
 /**
- * DiscordSettings carries the Discord Rich Presence toggle. Enabled is the
- * persisted choice; whether the IPC socket is open is runtime state and is
- * reported through DiscordStatus instead.
+ * DiscordSettings carries the Discord Rich Presence toggle.
  */
 export interface DiscordSettings {
     "enabled": boolean;
 }
 
 /**
- * DiscordStatus is the settings UI's read of the integration: whether the user
- * turned it on and whether the IPC socket is currently open.
+ * DiscordStatus reports whether Discord presence is enabled and connected.
  */
 export interface DiscordStatus {
     "enabled": boolean;
@@ -172,17 +163,7 @@ export interface EffectVisualInfo {
 }
 
 /**
- * GeneralSettings is the General tab. VisualizerEnabled is the persisted
- * on/off switch, the same one the v key flips and the panel's Off option
- * writes. VisualizerStyle picks the album player layout, "full" or "minimal";
- * off lives in VisualizerEnabled so the chosen layout survives a toggle.
- * VisualizerDelayMs is the user's compensation in milliseconds: the visualizer
- * taps the stream upstream of the device and driver latencies, so it leads the
- * ear, and the user dials the remainder in to land the bars with the sound.
- * LogLevel is the panel's "info" or "debug", the debug spelling being what a
- * MOLOW_DEBUG run shows. LogFileEnabled is the Misc switch that mirrors the
- * app's log to a file, and LogFile is where it lives; an empty value keeps the
- * default molow.log in the config folder.
+ * GeneralSettings is the General tab.
  */
 export interface GeneralSettings {
     "bgGenerator": string;
@@ -240,32 +221,8 @@ export interface LyricsCacheClear {
 }
 
 /**
- * LyricsSettings carries the lyric-provider configuration. Providers maps the
- * chain names ("unison", "petitlyrics", "betterlyrics", "lyricsplus", "kugou",
- * "lrclib") to their toggles, all on unless the user says otherwise. SaveLocation is
- * "lyrics" (a lyrics/ folder in the track's own directory) or "beside" (the
- * .lrc next to the file). Folder is where YouTube Music references cache their
- * <videoId>.lrc; an empty value keeps the default under the config dir.
- * 
- * AutoRomanization turns the romanized lyric tier on, and RomanizationLanguage
- * picks which engine runs. "jp" is the only one with an engine; "ko", "zh" and
- * "cjk" are reserved, and a value without an engine leaves the sheet untouched.
- * AutoSpacing writes a word break between morphemes in the romaji, which reads
- * like prose; off keeps the line joined the way the kana are written. It has no
- * effect while AutoRomanization is off.
- * 
- * WordSweep is which rows the karaoke highlight runs on: "both" sweeps the
- * original and the romaji, "original" keeps the romaji a static reading line.
- * The sweep is a display choice, so the backend only stores it; the pane reads
- * it directly.
- * 
- * PetitLyricsDelayMs shifts PetitLyrics timing in milliseconds (-10000 to 10000,
- * default 0): negative moves late lyrics earlier, positive delays early ones.
- * KaraokeStyle picks how word-synced lyrics highlight each word: "performance"
- * fades word opacity on the compositor, while "quality" sweeps a left-to-right
- * gradient across the word and animates instrumental note progress.
- * TranslationLanguage is the target BCP-47 code for lyric translation (default
- * "en"), and TranslationProvider chooses "auto", "unison", or "google".
+ * LyricsSettings carries the lyric-provider configuration.
+ * PetitLyricsDelayMs is milliseconds, KaraokeStyle is "performance" or "quality".
  */
 export interface LyricsSettings {
     "providers": { [_ in string]?: boolean } | null;
@@ -311,19 +268,7 @@ export interface Pin {
 }
 
 /**
- * PlaybackSettings is the Playback tab. Crossfade is the track overlap; Repeat
- * is the engine's repeat mode as the "off"/"all"/"one" strings, the same
- * spelling the snapshot publishes. PlayPauseStyle chooses the dock's primary
- * action: "default" is the inverted disc, "simple" is the bare album-player
- * glyph. NoLyricsBehaviour chooses where the fullscreen player sits when a
- * track has no lyrics: "stay" keeps the two-column layout, "center" centers the
- * player. PlayerToolsVisibility picks whether the fullscreen player tools pill
- * stays visible ("stay") or reveals on hover ("hover"). QueueCoverBars toggles the bars over the active queue track cover, and
- * QueueCoverBarsAccuracy picks "partial" (audio-reactive only when the visualizer
- * is on) or "accurate" (always open the engine spectrum tap when the queue is
- * visible). Lyrics is the lyric-provider group: the toggles (word-synced beats
- * line-synced across the board, so there is no order to move), where a fetched
- * sheet is written, and the folder the YouTube Music sidecar files live in.
+ * PlaybackSettings covers playback and lyric UI knobs.
  */
 export interface PlaybackSettings {
     "crossfade": CrossfadeSettings;
@@ -540,8 +485,7 @@ export interface SpectrumConfig {
 }
 
 /**
- * StreamSettings is the Stream tab. TrackCacheMaxMB sets the on-disk budget in
- * megabytes for cached online audio streams; 0 disables disk caching.
+ * StreamSettings is the Stream tab.
  */
 export interface StreamSettings {
     "trackCacheMaxMb": number;

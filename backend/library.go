@@ -45,7 +45,7 @@ type LibraryProgress struct {
 	State     string `json:"state"`
 }
 
-// ActivityEvent describes a single background or user-initiated library task.
+// ActivityEvent describes a background or user-initiated library task.
 type ActivityEvent struct {
 	ID        string `json:"id"`
 	LibraryID string `json:"libraryId"`
@@ -69,7 +69,6 @@ func activityPlaylistTitle(name, fallback string) string {
 	return trimmed
 }
 
-// libraryDBPath is the catalogue database, beside settings.json.
 func libraryDBPath() (string, error) {
 	base, err := os.UserConfigDir()
 	if err != nil {
@@ -77,6 +76,28 @@ func libraryDBPath() (string, error) {
 	}
 
 	return filepath.Join(base, "molow", "library.db"), nil
+}
+
+func (s *PlayerService) libraryStore() (*sqlite.Store, bool) {
+	s.libMu.Lock()
+	defer s.libMu.Unlock()
+	if s.libStore == nil {
+		return nil, false
+	}
+	return s.libStore, true
+}
+
+func librarySourceAs[T any](s *PlayerService, id, verb string) (T, error) {
+	var zero T
+	src, ok := s.librarySource(id)
+	if !ok {
+		return zero, fmt.Errorf("library: unknown id %q", id)
+	}
+	v, ok := any(src).(T)
+	if !ok {
+		return zero, fmt.Errorf("library: %q %s", id, verb)
+	}
+	return v, nil
 }
 
 // initLibraries opens the catalogue, migrates any legacy single-account YTM
@@ -140,10 +161,8 @@ func (s *PlayerService) backfillCompositeCovers() {
 	if s.art == nil {
 		return
 	}
-	s.libMu.Lock()
-	store := s.libStore
-	s.libMu.Unlock()
-	if store == nil {
+	store, ok := s.libraryStore()
+	if !ok {
 		return
 	}
 	libs, err := store.Libraries()
@@ -259,10 +278,8 @@ func (s *PlayerService) pruneOrphanArtwork() {
 	if s.art == nil {
 		return
 	}
-	s.libMu.Lock()
-	store := s.libStore
-	s.libMu.Unlock()
-	if store == nil {
+	store, ok := s.libraryStore()
+	if !ok {
 		return
 	}
 
@@ -324,10 +341,8 @@ func (s *PlayerService) librarySource(id string) (library.Source, bool) {
 
 // Libraries lists every registered library.
 func (s *PlayerService) Libraries() ([]library.Library, error) {
-	s.libMu.Lock()
-	store := s.libStore
-	s.libMu.Unlock()
-	if store == nil {
+	store, ok := s.libraryStore()
+	if !ok {
 		return nil, nil
 	}
 
@@ -383,10 +398,8 @@ func (s *PlayerService) CreateLibrary(name, description string) (library.Library
 		return library.Library{}, err
 	}
 
-	s.libMu.Lock()
-	store := s.libStore
-	s.libMu.Unlock()
-	if store == nil {
+	store, ok := s.libraryStore()
+	if !ok {
 		return library.Library{}, fmt.Errorf("library: store is not available")
 	}
 
@@ -416,10 +429,8 @@ func (s *PlayerService) UpdateLibrary(id, name, description string) (library.Lib
 		return library.Library{}, err
 	}
 
-	s.libMu.Lock()
-	store := s.libStore
-	s.libMu.Unlock()
-	if store == nil {
+	store, ok := s.libraryStore()
+	if !ok {
 		return library.Library{}, fmt.Errorf("library: store is not available")
 	}
 	if _, err := store.UpdateLibrary(id, name, description); err != nil {
@@ -447,10 +458,8 @@ func (s *PlayerService) ImportFolder(libraryID, path string) (library.Library, e
 		return library.Library{}, fmt.Errorf("library: not a folder: %s", abs)
 	}
 
-	s.libMu.Lock()
-	store := s.libStore
-	s.libMu.Unlock()
-	if store == nil {
+	store, ok := s.libraryStore()
+	if !ok {
 		return library.Library{}, fmt.Errorf("library: store is not available")
 	}
 	src, ok := s.librarySource(libraryID)
@@ -491,7 +500,6 @@ func (s *PlayerService) ImportFolder(libraryID, path string) (library.Library, e
 	return s.describeLibrary(libraryID)
 }
 
-// describeLibrary is the one row the caller sees after a change.
 func (s *PlayerService) describeLibrary(id string) (library.Library, error) {
 	if src, ok := s.librarySource(id); ok {
 		if described, err := src.Describe(s.ctx); err == nil {
@@ -609,10 +617,8 @@ func (s *PlayerService) RescanLibrary(id string) error {
 		return fmt.Errorf("library: %q cannot refresh", id)
 	}
 
-	s.libMu.Lock()
-	store := s.libStore
-	s.libMu.Unlock()
-	if store == nil {
+	store, ok := s.libraryStore()
+	if !ok {
 		return fmt.Errorf("library: store is not available")
 	}
 
@@ -721,10 +727,8 @@ func (s *PlayerService) reconcileWatchedFolderPlaylists(libraryID, skipRoot stri
 	if len(refsByRoot) == 0 {
 		return
 	}
-	s.libMu.Lock()
-	store := s.libStore
-	s.libMu.Unlock()
-	if store == nil {
+	store, ok := s.libraryStore()
+	if !ok {
 		return
 	}
 	pls, err := store.WatchedFolderPlaylists(libraryID)
@@ -748,14 +752,11 @@ func (s *PlayerService) reconcileWatchedFolderPlaylists(libraryID, skipRoot stri
 	}
 }
 
-// createImportPlaylist is the one-playlist-per-import rule: the folder's
-// tracks, in walk order, under the folder's name. A failure only costs the
-// playlist; the tracks are already in the catalogue.
+// createImportPlaylist creates one playlist per imported folder in walk order.
+// A failure only costs the playlist; the tracks are already in the catalogue.
 func (s *PlayerService) createImportPlaylist(libraryID, root string, refs []string) {
-	s.libMu.Lock()
-	store := s.libStore
-	s.libMu.Unlock()
-	if store == nil {
+	store, ok := s.libraryStore()
+	if !ok {
 		return
 	}
 
@@ -1091,10 +1092,7 @@ func (s *PlayerService) storeYTMCovers(rows []YTMResult) []string {
 	return out
 }
 
-// catalogYTM writes one search or playlist row into a library and returns its
-// ref. The artwork is passed in, so a bulk import can fetch the covers in
-// parallel and keep them in the cache beside the row: a library card or an album
-// tile can then draw a cover the player never opened.
+// catalogYTM writes one search or playlist row into a library and returns its ref.
 func (s *PlayerService) catalogYTM(dst *local.Local, row YTMResult, coverID string) (string, error) {
 	mediaKind := firstNonEmpty(row.mediaKind, normalizeYTMMediaKind(row.Kind))
 	// Index the metadata too, so a queue row built from this ref shows the real
@@ -1124,17 +1122,13 @@ func (s *PlayerService) catalogYTM(dst *local.Local, row YTMResult, coverID stri
 	})
 }
 
-// catalogYTMTrack reads a catalogued YTM row from SQLite so playback, queue
-// rows and Discord presence keep their metadata, cached CoverID and remote
-// artwork links across restarts.
+// catalogYTMTrack reads a catalogued YTM row from SQLite.
 func (s *PlayerService) catalogYTMTrack(ref string) (ytmTrack, bool) {
 	if !isYTMRef(ref) {
 		return ytmTrack{}, false
 	}
-	s.libMu.Lock()
-	store := s.libStore
-	s.libMu.Unlock()
-	if store == nil {
+	store, ok := s.libraryStore()
+	if !ok {
 		return ytmTrack{}, false
 	}
 	tr, ok, err := store.TrackByRef(ref)
@@ -1156,17 +1150,13 @@ func (s *PlayerService) catalogYTMTrack(ref string) (ytmTrack, bool) {
 	}, true
 }
 
-// catalogLocalTrack reads a catalogued local track's tags and CoverID from
-// SQLite so queue indexing and transient track-switch snapshots do not wait for
-// asynchronous file tag parsing when the track is already in a library.
+// catalogLocalTrack reads a catalogued local track's tags and CoverID from SQLite.
 func (s *PlayerService) catalogLocalTrack(path string) (trackTags, bool) {
 	if path == "" || isYTMRef(path) {
 		return trackTags{}, false
 	}
-	s.libMu.Lock()
-	store := s.libStore
-	s.libMu.Unlock()
-	if store == nil {
+	store, ok := s.libraryStore()
+	if !ok {
 		return trackTags{}, false
 	}
 	tr, ok, err := store.TrackByRef(path)
@@ -1188,10 +1178,8 @@ func (s *PlayerService) backfillYTMTrackMeta(ref, thumbnailURL, artistID, album 
 	if !isYTMRef(ref) {
 		return
 	}
-	s.libMu.Lock()
-	store := s.libStore
-	s.libMu.Unlock()
-	if store == nil {
+	store, ok := s.libraryStore()
+	if !ok {
 		return
 	}
 	if err := store.BackfillTrackRemoteMeta(ref, thumbnailURL, artistID, album); err != nil {
@@ -1203,10 +1191,8 @@ func (s *PlayerService) backfillYTMTrackMediaKind(ref, mediaKind string) {
 	if !isYTMRef(ref) || mediaKind == "" {
 		return
 	}
-	s.libMu.Lock()
-	store := s.libStore
-	s.libMu.Unlock()
-	if store == nil {
+	store, ok := s.libraryStore()
+	if !ok {
 		return
 	}
 	if err := store.BackfillTrackMediaKind(ref, mediaKind); err != nil {
@@ -1315,28 +1301,20 @@ type albumArtistSource interface {
 
 // LibraryAlbumTracks reads one album's tracks in order.
 func (s *PlayerService) LibraryAlbumTracks(id, album, artist string) ([]library.Track, error) {
-	src, ok := s.librarySource(id)
-	if !ok {
-		return nil, fmt.Errorf("library: unknown id %q", id)
+	reader, err := librarySourceAs[albumArtistSource](s, id, "cannot list an album")
+	if err != nil {
+		return nil, err
 	}
-	if reader, ok := src.(albumArtistSource); ok {
-		return reader.AlbumTracks(s.ctx, album, artist)
-	}
-
-	return nil, fmt.Errorf("library: %q cannot list an album", id)
+	return reader.AlbumTracks(s.ctx, album, artist)
 }
 
 // LibraryArtistTracks reads one artist's tracks in order.
 func (s *PlayerService) LibraryArtistTracks(id, artist string) ([]library.Track, error) {
-	src, ok := s.librarySource(id)
-	if !ok {
-		return nil, fmt.Errorf("library: unknown id %q", id)
+	reader, err := librarySourceAs[albumArtistSource](s, id, "cannot list an artist")
+	if err != nil {
+		return nil, err
 	}
-	if reader, ok := src.(albumArtistSource); ok {
-		return reader.ArtistTracks(s.ctx, artist)
-	}
-
-	return nil, fmt.Errorf("library: %q cannot list an artist", id)
+	return reader.ArtistTracks(s.ctx, artist)
 }
 
 // PlayRefs replaces the queue with refs and starts the first. It is the library
@@ -1418,68 +1396,46 @@ func queuedRefs(refs []string) []string {
 
 // LibrarySearch runs a library's own search capability.
 func (s *PlayerService) LibrarySearch(id, query string, limit int) (library.Page, error) {
-	src, ok := s.librarySource(id)
-	if !ok {
-		return library.Page{}, fmt.Errorf("library: unknown id %q", id)
+	searchable, err := librarySourceAs[library.Searchable](s, id, "cannot search")
+	if err != nil {
+		return library.Page{}, err
 	}
-	searchable, ok := src.(library.Searchable)
-	if !ok {
-		return library.Page{}, fmt.Errorf("library: %q cannot search", id)
-	}
-
 	return searchable.Search(s.ctx, query, limit)
 }
 
 // SetLiked writes a like through the library that owns the ref.
 func (s *PlayerService) SetLiked(libraryID, ref string, liked bool) error {
-	src, ok := s.librarySource(libraryID)
-	if !ok {
-		return fmt.Errorf("library: unknown id %q", libraryID)
+	likable, err := librarySourceAs[library.Likable](s, libraryID, "cannot like")
+	if err != nil {
+		return err
 	}
-	likable, ok := src.(library.Likable)
-	if !ok {
-		return fmt.Errorf("library: %q cannot like", libraryID)
-	}
-
 	return likable.SetLiked(s.ctx, ref, liked)
 }
 
+// Playlists lists a library's playlists.
 func (s *PlayerService) Playlists(libraryID string) ([]library.Playlist, error) {
-	src, ok := s.librarySource(libraryID)
-	if !ok {
-		return nil, fmt.Errorf("library: unknown id %q", libraryID)
+	reader, err := librarySourceAs[library.PlaylistReader](s, libraryID, "has no playlists")
+	if err != nil {
+		return nil, err
 	}
-	reader, ok := src.(library.PlaylistReader)
-	if !ok {
-		return nil, fmt.Errorf("library: %q has no playlists", libraryID)
-	}
-
 	return reader.Playlists(s.ctx)
 }
 
+// CreatePlaylist creates a playlist in a library.
 func (s *PlayerService) CreatePlaylist(libraryID, name string) (library.Playlist, error) {
-	src, ok := s.librarySource(libraryID)
-	if !ok {
-		return library.Playlist{}, fmt.Errorf("library: unknown id %q", libraryID)
+	writer, err := librarySourceAs[library.PlaylistWriter](s, libraryID, "cannot edit playlists")
+	if err != nil {
+		return library.Playlist{}, err
 	}
-	writer, ok := src.(library.PlaylistWriter)
-	if !ok {
-		return library.Playlist{}, fmt.Errorf("library: %q cannot edit playlists", libraryID)
-	}
-
 	return writer.CreatePlaylist(s.ctx, name)
 }
 
+// AddToPlaylist appends track refs to a playlist.
 func (s *PlayerService) AddToPlaylist(libraryID, playlistID string, refs []string) error {
-	src, ok := s.librarySource(libraryID)
-	if !ok {
-		return fmt.Errorf("library: unknown id %q", libraryID)
+	writer, err := librarySourceAs[library.PlaylistWriter](s, libraryID, "cannot edit playlists")
+	if err != nil {
+		return err
 	}
-	writer, ok := src.(library.PlaylistWriter)
-	if !ok {
-		return fmt.Errorf("library: %q cannot edit playlists", libraryID)
-	}
-
 	if err := writer.AddToPlaylist(s.ctx, playlistID, refs); err != nil {
 		return err
 	}
@@ -1488,14 +1444,11 @@ func (s *PlayerService) AddToPlaylist(libraryID, playlistID string, refs []strin
 	return nil
 }
 
+// RemoveFromPlaylist removes track refs from a playlist.
 func (s *PlayerService) RemoveFromPlaylist(libraryID, playlistID string, refs []string) error {
-	src, ok := s.librarySource(libraryID)
-	if !ok {
-		return fmt.Errorf("library: unknown id %q", libraryID)
-	}
-	writer, ok := src.(library.PlaylistWriter)
-	if !ok {
-		return fmt.Errorf("library: %q cannot edit playlists", libraryID)
+	writer, err := librarySourceAs[library.PlaylistWriter](s, libraryID, "cannot edit playlists")
+	if err != nil {
+		return err
 	}
 	if err := writer.RemoveFromPlaylist(s.ctx, playlistID, refs); err != nil {
 		return err
@@ -1511,29 +1464,19 @@ func (s *PlayerService) RenamePlaylist(libraryID, playlistID, name string) error
 	if name == "" {
 		return fmt.Errorf("playlist: a name is required")
 	}
-	src, ok := s.librarySource(libraryID)
-	if !ok {
-		return fmt.Errorf("library: unknown id %q", libraryID)
+	writer, err := librarySourceAs[library.PlaylistWriter](s, libraryID, "cannot edit playlists")
+	if err != nil {
+		return err
 	}
-	writer, ok := src.(library.PlaylistWriter)
-	if !ok {
-		return fmt.Errorf("library: %q cannot edit playlists", libraryID)
-	}
-
 	return writer.RenamePlaylist(s.ctx, playlistID, name)
 }
 
 // DeletePlaylist removes a playlist and its entries while leaving catalogue tracks intact.
 func (s *PlayerService) DeletePlaylist(libraryID, playlistID string) error {
-	src, ok := s.librarySource(libraryID)
-	if !ok {
-		return fmt.Errorf("library: unknown id %q", libraryID)
+	writer, err := librarySourceAs[library.PlaylistWriter](s, libraryID, "cannot edit playlists")
+	if err != nil {
+		return err
 	}
-	writer, ok := src.(library.PlaylistWriter)
-	if !ok {
-		return fmt.Errorf("library: %q cannot edit playlists", libraryID)
-	}
-
 	if err := writer.DeletePlaylist(s.ctx, playlistID); err != nil {
 		return err
 	}
@@ -1553,10 +1496,8 @@ func (s *PlayerService) SetPlaylistWatched(libraryID, playlistID string, watched
 		return library.Playlist{}, fmt.Errorf("library: %q does not support playlist watch toggles", libraryID)
 	}
 
-	s.libMu.Lock()
-	store := s.libStore
-	s.libMu.Unlock()
-	if store == nil {
+	store, ok := s.libraryStore()
+	if !ok {
 		return library.Playlist{}, fmt.Errorf("library: store is not available")
 	}
 
@@ -1580,8 +1521,7 @@ func (s *PlayerService) SetPlaylistWatched(libraryID, playlistID string, watched
 	return pl, nil
 }
 
-// PickLibraryFolder shows the native folder picker and returns the path without
-// queueing anything. It is separate from OpenFolder, which means "play this".
+// PickLibraryFolder opens a folder picker without queueing anything.
 func (s *PlayerService) PickLibraryFolder() (string, error) {
 	app := application.Get()
 	if app == nil {

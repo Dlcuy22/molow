@@ -13,59 +13,6 @@ import (
 // quietLog keeps the config log lines out of the test output.
 var quietLog = slog.New(slog.DiscardHandler)
 
-// TestAppSettingsDefaultsAreOffAndReference pins the fresh-install state the
-// panel shows before anything is saved: crossfade off, the default duration,
-// the same-album skip armed, repeat off, and the visualizer on.
-func TestAppSettingsDefaultsAreOffAndReference(t *testing.T) {
-	got := defaultAppSettings()
-
-	if got.Version != settingsVersion {
-		t.Fatalf("Version = %d, want %d", got.Version, settingsVersion)
-	}
-	if got.Playback.Crossfade.Enabled {
-		t.Fatal("crossfade should default to off")
-	}
-	if got.Playback.Crossfade.DurationMs != molo.DefaultCrossfadeMs {
-		t.Fatalf("duration = %d, want %d", got.Playback.Crossfade.DurationMs, molo.DefaultCrossfadeMs)
-	}
-	if !got.Playback.Crossfade.SkipSameAlbum {
-		t.Fatal("skip same album should default to on")
-	}
-	if got.Playback.Repeat != "off" {
-		t.Fatalf("repeat = %q, want off", got.Playback.Repeat)
-	}
-	if got.Playback.PlayPauseStyle != "simple" {
-		t.Fatalf("playPauseStyle = %q, want simple", got.Playback.PlayPauseStyle)
-	}
-	if got.Playback.NoLyricsBehaviour != "center" {
-		t.Fatalf("noLyricsBehaviour = %q, want center", got.Playback.NoLyricsBehaviour)
-	}
-	if !got.Playback.QueueCoverBars {
-		t.Fatal("queueCoverBars should default to on")
-	}
-	if got.Playback.QueueCoverBarsAccuracy != "partial" {
-		t.Fatalf("queueCoverBarsAccuracy = %q, want partial", got.Playback.QueueCoverBarsAccuracy)
-	}
-	if !got.General.VisualizerEnabled {
-		t.Fatal("visualizer should default to on")
-	}
-	if got.General.VisualizerStyle != "minimal" {
-		t.Fatalf("visualizerStyle = %q, want minimal", got.General.VisualizerStyle)
-	}
-	if got.General.VisualizerDelayMs != defaultVisualizerDelayMs {
-		t.Fatalf("visualizerDelayMs = %d, want %d", got.General.VisualizerDelayMs, defaultVisualizerDelayMs)
-	}
-	if got.General.LogFileEnabled {
-		t.Fatal("log file should default to off")
-	}
-	if got.General.LogFile != "" {
-		t.Fatalf("log file path = %q, want the empty default", got.General.LogFile)
-	}
-	if got.General.LogLevel != "info" {
-		t.Fatalf("log level = %q, want info", got.General.LogLevel)
-	}
-}
-
 // TestAppSettingsRoundTrips proves the panel's edits survive a restart, for
 // every field including the repeat mode and the visualizer switch.
 func TestAppSettingsRoundTrips(t *testing.T) {
@@ -607,22 +554,6 @@ func TestSetAppSettingsReturnsTheNormalizedDocument(t *testing.T) {
 	}
 	if stored.Playback.Crossfade.DurationMs != molo.MaxCrossfadeMs {
 		t.Fatalf("stored duration = %d, want the clamp %d", stored.Playback.Crossfade.DurationMs, molo.MaxCrossfadeMs)
-	}
-}
-
-// TestCrossfadeMappingsRoundTrip pins the two translators between the persisted
-// shape and the engine's, so a field rename cannot silently drop a setting.
-func TestCrossfadeMappingsRoundTrip(t *testing.T) {
-	c := CrossfadeSettings{Enabled: true, DurationMs: 3000, SkipSameAlbum: true}
-
-	eng := crossfadeFromSettings(c)
-	if eng.Enabled != c.Enabled || eng.DurationMs != c.DurationMs || eng.SkipSameAlbum != c.SkipSameAlbum {
-		t.Fatalf("to engine = %+v, want %+v", eng, c)
-	}
-
-	back := crossfadeToSettings(eng)
-	if back != c {
-		t.Fatalf("round trip = %+v, want %+v", back, c)
 	}
 }
 

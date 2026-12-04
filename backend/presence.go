@@ -1,15 +1,4 @@
-// Discord Rich Presence for the web UI.
-//
-// This file is the bridge between the player's snapshot and the discordrpc
-// package: it decides what the activity says, resolves the artwork the way
-// Discord needs it (an https URL or a registered asset key), and keeps the
-// manager fed without ever blocking the snapshot pump.
-//
-// The artwork split is the one non-obvious part. A YouTube Music track already
-// has a public cover URL, so the cover is handed over as-is; its artist avatar
-// needs one extra browse lookup, cached on disk. A local file has neither, so
-// its embedded cover is uploaded to a temporary host and its small image falls
-// back to the application asset.
+// Discord Rich Presence bridge between player snapshot and discordrpc.
 
 package backend
 
@@ -37,18 +26,14 @@ const (
 	discordSmallAssetKey  = "ongoplayer_small"
 	discordSmallAssetText = "molo"
 
-	// YouTube Music's watch URL, for the "listen" button on a remote track.
 	ytmWatchURL = "https://music.youtube.com/watch?v="
-	// The project home, for the second button.
-	projectURL = "https://github.com/dlcuy22/molow"
+	projectURL  = "https://github.com/dlcuy22/molow"
 
-	// discordIdleTimeout tears down the RPC session after playback stays away
-	// from playing for five minutes, freeing the pipe and clearing status.
+	// discordIdleTimeout tears down the RPC session after five minutes away from playing.
 	discordIdleTimeout = 5 * time.Minute
 )
 
-// DiscordStatus is the settings UI's read of the integration: whether the user
-// turned it on and whether the IPC socket is currently open.
+// DiscordStatus reports whether Discord presence is enabled and connected.
 type DiscordStatus struct {
 	Enabled   bool `json:"enabled"`
 	Connected bool `json:"connected"`
@@ -152,12 +137,7 @@ func (s *PlayerService) SetDiscordEnabled(on bool) error {
 	}
 
 	if !on {
-		mgr := s.presence.manager
-		s.presence.manager = nil
-		s.presence.enabled = false
-		s.presence.lastPath = ""
-		s.presence.idleSince = time.Time{}
-		s.presence.idleDisconnected = false
+		mgr := s.clearPresenceLocked()
 		s.presence.mu.Unlock()
 		if mgr != nil {
 			s.presence.opMu.Lock()
@@ -219,17 +199,22 @@ func (s *PlayerService) DiscordStatus() DiscordStatus {
 	return DiscordStatus{Enabled: enabled, Connected: mgr != nil && mgr.Connected()}
 }
 
-// stopDiscord tears the integration down at shutdown. It clears the enabled
-// flag first, so no new art-resolution goroutine starts, then waits for the
-// ones already running before stopping the manager.
-func (s *PlayerService) stopDiscord() {
-	s.presence.mu.Lock()
+func (s *PlayerService) clearPresenceLocked() presenceManager {
 	mgr := s.presence.manager
 	s.presence.manager = nil
 	s.presence.enabled = false
 	s.presence.lastPath = ""
 	s.presence.idleSince = time.Time{}
 	s.presence.idleDisconnected = false
+	return mgr
+}
+
+// stopDiscord tears the integration down at shutdown. It clears the enabled
+// flag first, so no new art-resolution goroutine starts, then waits for the
+// ones already running before stopping the manager.
+func (s *PlayerService) stopDiscord() {
+	s.presence.mu.Lock()
+	mgr := s.clearPresenceLocked()
 	s.presence.mu.Unlock()
 	s.presence.wg.Wait()
 	if mgr != nil {

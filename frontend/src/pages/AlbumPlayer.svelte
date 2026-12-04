@@ -127,6 +127,8 @@
   );
   const videoSrc = $derived(open && !$windowMinimized ? trackVideoSrc : null);
 
+  let stageEl = $state<HTMLDivElement | null>(null);
+  let videoWrapEl = $state<HTMLDivElement | null>(null);
   let videoEl = $state<HTMLVideoElement | null>(null);
   let videoReady = $state(false);
   let videoWaiting = $state(false);
@@ -164,8 +166,11 @@
 
   // Ease the video seamlessly between its stage box and full-sheet size using
   // FLIP over the visible object-contain dimensions so aspect ratio stays true.
+  const VIDEO_FULLSCREEN_DURATION_MS = 500;
   let prevVideoFullscreen = untrack(() => videoFullscreen);
   let prevVideoRect: DOMRect | null = null;
+  let videoFlipAnim: Animation | null = null;
+  let cleanupVideoFlip: (() => void) | null = null;
   $effect.pre(() => {
     const nextFs = videoFullscreen;
     if (nextFs === prevVideoFullscreen) return;
@@ -173,6 +178,11 @@
       videoEl && videoEl.isConnected && videoEl.videoWidth > 0 && videoEl.videoHeight > 0
         ? videoEl.getBoundingClientRect()
         : null;
+    if (stageEl) {
+      // Prevent .player-stage's CSS transform transition from animating from `none`
+      // (bottom-right of left-1/2 top-1/2) when toggling fullscreen.
+      stageEl.style.transition = "none";
+    }
   });
   $effect(() => {
     const nextFs = videoFullscreen;
@@ -180,7 +190,24 @@
     prevVideoFullscreen = nextFs;
     const fromRect = prevVideoRect;
     prevVideoRect = null;
+    const stage = stageEl;
+    const wrap = videoWrapEl;
     const el = videoEl;
+
+    if (videoFlipAnim) {
+      videoFlipAnim.cancel();
+      videoFlipAnim = null;
+    }
+    cleanupVideoFlip?.();
+    cleanupVideoFlip = null;
+
+    if (stage) {
+      void stage.offsetWidth;
+      requestAnimationFrame(() => {
+        stage.style.transition = "";
+      });
+    }
+
     if (
       !fromRect ||
       !el ||
@@ -205,13 +232,37 @@
     const dx = fromRect.left + fromRect.width / 2 - (toRect.left + toRect.width / 2);
     const dy = fromRect.top + fromRect.height / 2 - (toRect.top + toRect.height / 2);
     const scale = fromW / toW;
-    el.animate(
+
+    if (!nextFs) {
+      if (wrap) wrap.style.overflow = "visible";
+      if (stage) stage.style.zIndex = "20";
+      el.style.position = "relative";
+      el.style.zIndex = "10";
+      cleanupVideoFlip = () => {
+        if (wrap) wrap.style.overflow = "";
+        if (stage) stage.style.zIndex = "";
+        el.style.position = "";
+        el.style.zIndex = "";
+      };
+    }
+
+    const anim = el.animate(
       [
         { transform: `translate3d(${dx}px, ${dy}px, 0) scale(${scale})` },
         { transform: "translate3d(0, 0, 0) scale(1)" },
       ],
-      { duration: 420, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+      { duration: VIDEO_FULLSCREEN_DURATION_MS, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
     );
+    videoFlipAnim = anim;
+    const finish = () => {
+      if (videoFlipAnim === anim) {
+        videoFlipAnim = null;
+      }
+      cleanupVideoFlip?.();
+      cleanupVideoFlip = null;
+    };
+    anim.onfinish = finish;
+    anim.oncancel = finish;
   });
 
   $effect.pre(() => {
@@ -912,7 +963,7 @@
   class="album-sheet relative h-full w-full overflow-clip text-fg"
   class:open
   class:cursor-idle={cursorIdle}
-  style="background:{background}"
+  style="background:{background}; --video-fs-duration:{VIDEO_FULLSCREEN_DURATION_MS}ms"
 >
   {#if bgGenerator === "image" && heldCoverId !== ""}
     <PlayerBackdrop
@@ -959,6 +1010,7 @@
   </div>
 
   <div
+    bind:this={stageEl}
     class={videoFullscreen
       ? "absolute inset-0 z-10"
       : "player-stage absolute left-1/2 top-1/2 w-[clamp(240px,min(28.2vw,50vh),520px)]"}
@@ -987,6 +1039,7 @@
       {/if}
       {#if videoSrc && !videoFailed}
         <div
+          bind:this={videoWrapEl}
           class={videoFullscreen
             ? videoActive
               ? "absolute inset-0 overflow-hidden"
@@ -1452,7 +1505,7 @@
   }
 
   .video-fs-backdrop {
-    transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: opacity var(--video-fs-duration, 420ms) cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .player-stage {

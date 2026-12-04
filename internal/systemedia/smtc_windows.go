@@ -393,7 +393,6 @@ func newHString(s string) (ole.HString, error) {
 	return h, nil
 }
 
-// withHString runs fn with a temporary WinRT string and frees it afterwards.
 func withHString(s string, fn func(ole.HString) error) error {
 	h, err := newHString(s)
 	if err != nil {
@@ -431,7 +430,6 @@ func roInitialize() error {
 	return err
 }
 
-// hresultErr turns a call result into an error, keeping the COM message.
 func hresultErr(what string, hr uintptr) error {
 	if hr == 0 {
 		return nil
@@ -961,7 +959,6 @@ func streamReferenceFromFile(path string) (*ole.IInspectable, error) {
 	return ref, nil
 }
 
-// storageFileFromPath opens a local file as a StorageFile.
 func storageFileFromPath(path string) (*ole.IInspectable, error) {
 	factoryObj, err := ole.RoGetActivationFactory("Windows.Storage.StorageFile",
 		ole.NewGUID(iidStorageFileStatics))

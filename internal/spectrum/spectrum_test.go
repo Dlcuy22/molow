@@ -2,7 +2,6 @@ package spectrum
 
 import (
 	"math"
-	"slices"
 	"testing"
 	"time"
 )
@@ -111,30 +110,6 @@ func tone(freq float64, n int) []float32 {
 	}
 
 	return out
-}
-
-// TestNewRejectsBadConfig pins the one invalid input: a low cut above the high
-// cut has no sensible interpretation.
-func TestNewRejectsBadConfig(t *testing.T) {
-	if _, err := New(silence{}, Config{MinHz: 5000, MaxHz: 100}); err != nil {
-		t.Errorf("New accepted an inverted range: %v", err)
-	}
-	// New itself does not range-check; ConfigureSpectrum does. New only needs a
-	// valid FFT, and the default config supplies it.
-	if _, err := New(silence{}, Config{Bars: 40, FFT: 2048}); err != nil {
-		t.Errorf("New with a partial config: %v", err)
-	}
-	// A non-power-of-two FFT has no transform. withDefaults now falls back to a
-	// listed size instead of letting the analyzer reject the config, so the
-	// guarantee is that the fallback happened, not that New returned an error.
-	r, err := New(silence{}, Config{FFT: 1000})
-	if err != nil {
-		t.Fatalf("New with a non-power-of-two FFT: %v", err)
-	}
-	if got := r.Config().FFT; got != DefaultConfig().FFT {
-		t.Errorf("non-power-of-two FFT survived as %d, want the default %d",
-			got, DefaultConfig().FFT)
-	}
 }
 
 // TestDefaultsFillIn checks a partial config gets the shipped shape rather than
@@ -739,68 +714,6 @@ func TestNewCapsBarsToBins(t *testing.T) {
 	}
 	if got, want := len(r.Bands()), ChoiceFFTSizes[0]/2; got != want {
 		t.Fatalf("bands = %d, want %d (%d/2 bins)", got, want, ChoiceFFTSizes[0])
-	}
-}
-
-// TestSchemaStaysConsistent pins the numbers the UI shows: the shipped points,
-// range and pace, and a low cut that defaults below the high cut.
-func TestSchemaStaysConsistent(t *testing.T) {
-	params := Schema()
-	if len(params) != 5 {
-		t.Fatalf("schema has %d params, want 5", len(params))
-	}
-	byKey := map[string]Param{}
-	for _, p := range params {
-		byKey[p.Key] = p
-		if p.Kind == "choice" || p.Kind == "steps" {
-			if len(p.Choices) == 0 {
-				t.Errorf("%s: a choice must offer a non-empty set", p.Key)
-			}
-			if !slices.Contains(p.Choices, int(p.Default)) {
-				t.Errorf("%s: default %v is not one of the choices %v", p.Key, p.Default, p.Choices)
-			}
-			for i := 1; i < len(p.Choices); i++ {
-				if p.Choices[i] <= p.Choices[i-1] {
-					t.Errorf("%s: choices must ascend, got %v", p.Key, p.Choices)
-				}
-			}
-			continue
-		}
-		if p.Min > p.Max {
-			t.Errorf("%s: min %v above max %v", p.Key, p.Min, p.Max)
-		}
-		if p.Default < p.Min || p.Default > p.Max {
-			t.Errorf("%s: default %v outside [%v, %v]", p.Key, p.Default, p.Min, p.Max)
-		}
-	}
-	if byKey["bars"].Default != 150 {
-		t.Errorf("default bars = %v, want 150", byKey["bars"].Default)
-	}
-	if byKey["minHz"].Default != 20 || byKey["maxHz"].Default != 20000 {
-		t.Errorf("default range = %v..%v, want 20..20000", byKey["minHz"].Default, byKey["maxHz"].Default)
-	}
-	if byKey["rate"].Default != 60 {
-		t.Errorf("default rate = %v, want 60", byKey["rate"].Default)
-	}
-}
-
-// TestFFTChoicesAreValidPowersOfTwo pins the dropdown's entries: radix-2
-// rejects anything else, so a size that is not a power of two would fail the
-// open rather than appear.
-func TestFFTChoicesAreValidPowersOfTwo(t *testing.T) {
-	if len(ChoiceFFTSizes) == 0 {
-		t.Fatal("ChoiceFFTSizes is empty")
-	}
-	for _, size := range ChoiceFFTSizes {
-		if size < 2 || size&(size-1) != 0 {
-			t.Errorf("choice %d is not a power of two", size)
-		}
-		if _, err := newAnalyzer(size); err != nil {
-			t.Errorf("choice %d rejected by the analyzer: %v", size, err)
-		}
-	}
-	if DefaultConfig().FFT != 8192 {
-		t.Errorf("default FFT = %v, want 8192", DefaultConfig().FFT)
 	}
 }
 

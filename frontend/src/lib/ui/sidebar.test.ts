@@ -98,6 +98,21 @@ describe("Sidebar", () => {
     expect(empty.body).toContain("Empty library");
   });
 
+  it("renders the library profile directly without a border when collapsed", () => {
+    const { body } = render(Sidebar, {
+      props: {
+        width: 56,
+        libraries: [makeLibrary("lib-1", "Main Archive", 10)],
+        activeLibrary: "lib-1",
+        playlists: [],
+      },
+    });
+
+    expect(body).toContain('aria-label="Switch library (Main Archive)"');
+    expect(body).not.toContain("border-line/70");
+    expect(body).not.toContain("bg-surface/60");
+  });
+
   it("collapses labels while preserving accessible titles and switcher button", () => {
     const { body } = render(Sidebar, {
       props: {

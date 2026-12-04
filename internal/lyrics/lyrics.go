@@ -184,11 +184,11 @@ var (
 )
 
 const (
-	providerTagPrefix         = "[re:molow/"
-	langTagPrefix             = "[lang:"
-	unisonVideoTagPrefix      = "[unison-video:"
-	unisonSubmitterTagPrefix  = "[unison-submitter:"
-	unisonSubmitterKeyPrefix  = "[unison-submitter-key:"
+	providerTagPrefix        = "[re:molow/"
+	langTagPrefix            = "[lang:"
+	unisonVideoTagPrefix     = "[unison-video:"
+	unisonSubmitterTagPrefix = "[unison-submitter:"
+	unisonSubmitterKeyPrefix = "[unison-submitter-key:"
 )
 
 // TagProvider prepends the provider metadata tag to a fetched LRC sheet.
@@ -241,7 +241,6 @@ func ParseMeta(src string) (provider, lang string, unison *UnisonCredit) {
 	return provider, lang, unison
 }
 
-// parse reads the lyric file at path. It is the disk half of Parse.
 func parse(path string) ([]Line, bool, string, string, *UnisonCredit, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -460,7 +459,6 @@ func parseWordBlock(raw string) ([]Word, bool) {
 	return words, len(words) > 0
 }
 
-// parseSeconds reads a fractional seconds field, as the block format writes it.
 func parseSeconds(s string) (int64, bool) {
 	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
 	if err != nil || v < 0 {
@@ -499,8 +497,6 @@ func endsLatin(s string) bool {
 		(last >= 'A' && last <= 'Z')
 }
 
-// startsLatin reports whether the leading character is an ASCII letter or
-// digit.
 func startsLatin(s string) bool {
 	s = strings.TrimLeft(s, " \t")
 	if s == "" {
@@ -631,7 +627,6 @@ func pairDuplicateTimes(lines []Line) []Line {
 	return out
 }
 
-// mergeTranslation attaches a translation file by timestamp.
 func mergeTranslation(main, extra []Line) {
 	if len(main) == 0 || len(extra) == 0 {
 		return
@@ -655,8 +650,6 @@ var languageSuffix = map[string]bool{
 	"romaji": true, "romaja": true, "zh": true, "vi": true, "id": true,
 }
 
-// find returns the main and translation lyric paths, either of which may be
-// empty.
 func find(mediaPath string, extraDirs []string) (string, string) {
 	dir := filepath.Dir(mediaPath)
 	base := strings.TrimSuffix(filepath.Base(mediaPath), filepath.Ext(mediaPath))
@@ -741,8 +734,7 @@ func findByID(id string, dirs []string) string {
 	return ""
 }
 
-// IDPath returns the sidecar path a reference already has on disk, or "" when
-// there is none. The prefetch consults it instead of the whole file parse.
+// IDPath returns the sidecar path a reference already has on disk, or "".
 func IDPath(id string, dirs []string) string {
 	return findByID(id, dirs)
 }

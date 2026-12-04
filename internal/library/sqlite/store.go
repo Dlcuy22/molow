@@ -31,8 +31,6 @@ type Store struct {
 	db *sql.DB
 }
 
-// Open opens (and migrates) the database at path. A missing parent directory is
-// created, because the first launch has no config directory yet.
 func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, fmt.Errorf("library: create config dir: %w", err)

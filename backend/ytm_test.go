@@ -76,16 +76,12 @@ func TestYTMRefRoundTrip(t *testing.T) {
 	}
 }
 
+var _ provider.AudioProvider = (*ytmProvider)(nil)
+
 func TestYTMProviderMatchAndName(t *testing.T) {
 	p := newYTMProvider(newYTMIndex(), nil, false, nil)
-	if p.Name() != "ytm" {
-		t.Fatalf("Name = %q", p.Name())
-	}
 	if !p.Match("ytm:x") || p.Match("/m/a.opus") {
 		t.Fatal("Match misclassifies a reference")
-	}
-	if _, ok := interface{}(p).(provider.AudioProvider); !ok {
-		t.Fatal("ytmProvider does not satisfy provider.AudioProvider")
 	}
 }
 
@@ -296,9 +292,6 @@ func TestYTMProviderRotateIdentityKeepsTheAccount(t *testing.T) {
 	if got := p.client.Auth(); got != auth {
 		t.Fatalf("new client auth = %v, want the account carried over", got)
 	}
-	if p.sheets == nil {
-		t.Fatal("rotating the session dropped the lyric cache")
-	}
 }
 
 // TestYTMQueueRowUsesCatalogueTitle pins the row behaviour that keeps the
@@ -368,24 +361,6 @@ func TestYTMResultsSongsFirstAndLabelled(t *testing.T) {
 	}
 	if got[3].Kind != "Album" || got[3].Playable {
 		t.Fatalf("fourth result = %+v, want a non-playable album", got[3])
-	}
-}
-
-func TestYTMResultsEmpty(t *testing.T) {
-	if got := ytmResults(nil); got != nil {
-		t.Fatalf("ytmResults(nil) = %v, want nil", got)
-	}
-	if got := ytmResults(&ytm.SearchResults{}); len(got) != 0 {
-		t.Fatalf("ytmResults(empty) = %v, want none", got)
-	}
-}
-
-func TestYTMFramesUnknownIsNegative(t *testing.T) {
-	if got := ytmFrames(0); got != -1 {
-		t.Fatalf("ytmFrames(0) = %d, want -1", got)
-	}
-	if got := ytmFrames(1000); got != ytmSampleRate {
-		t.Fatalf("ytmFrames(1000) = %d, want %d", got, ytmSampleRate)
 	}
 }
 

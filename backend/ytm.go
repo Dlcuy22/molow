@@ -162,7 +162,6 @@ func ytmRefLibraryID(ref string) string {
 	return libID
 }
 
-// isYTMRef reports whether a queue entry belongs to YouTube Music.
 func isYTMRef(ref string) bool {
 	kind, _, nativeID, ok := library.ParseRemoteRef(ref)
 
@@ -941,14 +940,7 @@ func (p *ytmProvider) Open(ctx context.Context, ref string) (provider.Source, er
 	}
 
 	if p.seamless && best.Codec == ytm.CodecOpus {
-		// Fast start: the body downloads once to disk, in the background, while
-		// the forward-only decoder reads from the front of the file, so audio
-		// begins before the whole track is here. Upgrade waits for completion
-		// and swaps in a seekable local file decoder with no second fetch.
-		//
-		// Only the WebM/Opus reader consumes a forward-only stream. A track
-		// YouTube offers as AAC waits for the finished file instead, because the
-		// AAC reader needs to seek.
+		// Fast start: forward-only while downloading; AAC waits for completion.
 		src.Opener = func(stop <-chan struct{}) (decode.Decoder, error) {
 			start(stop)
 			r, err := buf.reader()
@@ -2525,7 +2517,6 @@ func ytmFirstArtistID(artists []ytm.Artist) string {
 	return ""
 }
 
-// ytmAlbum names the album of a song, when the catalogue listed one.
 func ytmAlbum(album *ytm.Playlist) string {
 	if album == nil {
 		return ""
@@ -2534,7 +2525,6 @@ func ytmAlbum(album *ytm.Playlist) string {
 	return strings.TrimSpace(album.Name)
 }
 
-// ytmThumb resolves the highest quality art URL, or "" when there is none.
 func ytmThumb(t *ytm.ThumbnailProvider) string {
 	if t == nil {
 		return ""
@@ -2543,7 +2533,6 @@ func ytmThumb(t *ytm.ThumbnailProvider) string {
 	return t.GetThumbnailURL(ytm.ThumbnailQualityHigh)
 }
 
-// firstNonEmpty returns the first non-blank value.
 func firstNonEmpty(values ...string) string {
 	for _, v := range values {
 		if strings.TrimSpace(v) != "" {

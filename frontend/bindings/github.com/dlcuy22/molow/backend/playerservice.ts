@@ -47,6 +47,9 @@ export function AddNavidromeLibrary(name: string, description: string, serverURL
     return $Call.ByID(2194448368, name, description, serverURL, username, password);
 }
 
+/**
+ * AddToPlaylist appends track refs to a playlist.
+ */
 export function AddToPlaylist(libraryID: string, playlistID: string, refs: string[] | null): $CancellablePromise<void> {
     return $Call.ByID(3005025319, libraryID, playlistID, refs);
 }
@@ -70,8 +73,7 @@ export function AddYTMPlaylist(input: string): $CancellablePromise<void> {
 }
 
 /**
- * AppSettings returns the persisted settings the panel renders. It is a plain
- * read: the panel calls it once on open and mirrors edits locally.
+ * AppSettings returns the persisted settings the panel renders.
  */
 export function AppSettings(): $CancellablePromise<$models.AppSettings> {
     return $Call.ByID(1615522709);
@@ -206,6 +208,9 @@ export function CreateLibrary(name: string, description: string): $CancellablePr
     return $Call.ByID(4251562356, name, description);
 }
 
+/**
+ * CreatePlaylist creates a playlist in a library.
+ */
 export function CreatePlaylist(libraryID: string, name: string): $CancellablePromise<library$0.Playlist> {
     return $Call.ByID(1975157543, libraryID, name);
 }
@@ -494,8 +499,7 @@ export function Options(): $CancellablePromise<$models.Options> {
 }
 
 /**
- * PickLibraryFolder shows the native folder picker and returns the path without
- * queueing anything. It is separate from OpenFolder, which means "play this".
+ * PickLibraryFolder opens a folder picker without queueing anything.
  */
 export function PickLibraryFolder(): $CancellablePromise<string> {
     return $Call.ByID(2367947347);
@@ -549,6 +553,9 @@ export function PlayYTMNow(videoID: string): $CancellablePromise<void> {
     return $Call.ByID(3180142463, videoID);
 }
 
+/**
+ * Playlists lists a library's playlists.
+ */
 export function Playlists(libraryID: string): $CancellablePromise<library$0.Playlist[] | null> {
     return $Call.ByID(1904090572, libraryID);
 }
@@ -659,6 +666,9 @@ export function RemoveEffect(id: string): $CancellablePromise<void> {
     return $Call.ByID(903599168, id);
 }
 
+/**
+ * RemoveFromPlaylist removes track refs from a playlist.
+ */
 export function RemoveFromPlaylist(libraryID: string, playlistID: string, refs: string[] | null): $CancellablePromise<void> {
     return $Call.ByID(2243002079, libraryID, playlistID, refs);
 }
@@ -760,14 +770,7 @@ export function SetAlbumPlayerQueueOpen(open: boolean): $CancellablePromise<void
 }
 
 /**
- * SetAppSettings replaces the persisted settings, applies the playback half to
- * the engine, and writes the document to disk. It returns the normalized
- * document that was stored, so the caller can mirror exactly what was
- * persisted rather than the value it sent (which may have been clamped).
- * 
- * Applying first means a failed disk write still leaves the engine running what
- * the user chose; the write is best effort, so a read-only config directory
- * only costs persistence across a restart, never the setting in this session.
+ * SetAppSettings replaces the persisted settings and applies playback to the engine.
  */
 export function SetAppSettings(next: $models.AppSettings): $CancellablePromise<$models.AppSettings> {
     return $Call.ByID(3117611519, next);
@@ -834,8 +837,7 @@ export function SetLiked(libraryID: string, ref: string, liked: boolean): $Cance
 }
 
 /**
- * SetPaused applies an explicit pause or resume target so rapid UI toggles
- * cannot invert against a stale pre-command snapshot.
+ * SetPaused applies an explicit pause or resume target.
  */
 export function SetPaused(paused: boolean): $CancellablePromise<void> {
     return $Call.ByID(1922866033, paused);
@@ -883,8 +885,7 @@ export function SetShuffle(on: boolean): $CancellablePromise<void> {
 }
 
 /**
- * SetSidebarWidth persists the navigation rail's width. The value is session
- * state, not a panel preference, so it lives in the state document.
+ * SetSidebarWidth persists the navigation rail's width.
  */
 export function SetSidebarWidth(px: number): $CancellablePromise<void> {
     return $Call.ByID(1421535867, px);

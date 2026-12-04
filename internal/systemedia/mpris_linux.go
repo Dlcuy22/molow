@@ -56,8 +56,6 @@ const (
 	appDesktopEntry = "molo"
 )
 
-// backend is the whole MPRIS transport. It owns the bus connection, the
-// exported property set, and the last published track.
 type backend struct {
 	log  *slog.Logger
 	art  *artwork.Store
@@ -80,8 +78,6 @@ type backend struct {
 	artFile string
 }
 
-// newBackend builds the MPRIS transport. Start does the work; this only wires
-// the command surface into the exported views.
 func newBackend(cmd Commands, art *artwork.Store, log *slog.Logger) (Backend, error) {
 	if log == nil {
 		log = slog.Default()
@@ -90,13 +86,8 @@ func newBackend(cmd Commands, art *artwork.Store, log *slog.Logger) (Backend, er
 	return &backend{cmd: cmd, art: art, log: log}, nil
 }
 
-// rootView exposes only the org.mpris.MediaPlayer2 methods. The two views are
-// separate types on purpose: godbus registers every exported method of a value
-// under the interface it is exported for, so one combined type would make the
-// player's methods callable through the root interface as well.
 type rootView struct{ b *backend }
 
-// playerView exposes only the org.mpris.MediaPlayer2.Player methods.
 type playerView struct{ b *backend }
 
 // Start connects to the session bus, exports the two interfaces plus
@@ -114,19 +105,19 @@ func (b *backend) Start() error {
 	root := rootView{b}
 	player := playerView{b}
 	if err := conn.Export(root, rootPath, ifaceRoot); err != nil {
-		b.closeConn()
+		b.Stop()
 
 		return fmt.Errorf("mpris: export root: %w", err)
 	}
 	if err := conn.ExportWithMap(player, map[string]string{"SeekRelative": "Seek"}, rootPath, ifacePlayer); err != nil {
-		b.closeConn()
+		b.Stop()
 
 		return fmt.Errorf("mpris: export player: %w", err)
 	}
 
 	props, err := prop.Export(conn, rootPath, b.propertyMap())
 	if err != nil {
-		b.closeConn()
+		b.Stop()
 
 		return fmt.Errorf("mpris: export properties: %w", err)
 	}
@@ -146,19 +137,19 @@ func (b *backend) Start() error {
 		},
 	}
 	if err := conn.Export(introspect.NewIntrospectable(&node), rootPath, "org.freedesktop.DBus.Introspectable"); err != nil {
-		b.closeConn()
+		b.Stop()
 
 		return fmt.Errorf("mpris: export introspection: %w", err)
 	}
 
 	reply, err := conn.RequestName(busName, dbus.NameFlagDoNotQueue)
 	if err != nil {
-		b.closeConn()
+		b.Stop()
 
 		return fmt.Errorf("mpris: request name: %w", err)
 	}
 	if reply != dbus.RequestNameReplyPrimaryOwner {
-		b.closeConn()
+		b.Stop()
 
 		return fmt.Errorf("mpris: bus name %s already owned", busName)
 	}
@@ -191,11 +182,6 @@ func (b *backend) Stop() {
 	b.conn = nil
 	b.mu.Unlock()
 	b.log.Info("mpris: stopped")
-}
-
-// closeConn tears down a half-built transport when Start fails partway.
-func (b *backend) closeConn() {
-	b.Stop()
 }
 
 // Update publishes the current track. Only properties whose value actually
@@ -593,7 +579,6 @@ func rootIntrospect(props *prop.Properties) introspect.Interface {
 	}
 }
 
-// playerIntrospect describes org.mpris.MediaPlayer2.Player.
 func playerIntrospect(props *prop.Properties) introspect.Interface {
 	return introspect.Interface{
 		Name: ifacePlayer,

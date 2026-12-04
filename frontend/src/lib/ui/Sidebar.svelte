@@ -303,12 +303,10 @@
       <button
         bind:this={triggerEl}
         type="button"
-        class="flex w-full items-center gap-2.5 rounded-lg border border-line/70 bg-surface/60 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-        class:justify-center={collapsed}
-        class:p-1={collapsed}
-        class:px-2={!collapsed}
-        class:py-1.5={!collapsed}
-        class:bg-hover={switcherOpen}
+        class={collapsed
+          ? "mx-auto flex items-center justify-center rounded-full transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          : "flex w-full items-center gap-2.5 rounded-lg border border-line/70 bg-surface/60 px-2 py-1.5 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"}
+        class:bg-hover={!collapsed && switcherOpen}
         aria-haspopup="menu"
         aria-expanded={switcherOpen}
         aria-label={collapsed ? `Switch library (${currentLibrary.name})` : undefined}

@@ -356,17 +356,8 @@ func (s *PlayerService) activeLibrary() string {
 // ServiceStartup builds the engine and starts the two background pumps. It is
 // the v3 lifecycle hook; there is no OnStartup option in this framework.
 func (s *PlayerService) ServiceStartup(_ context.Context, _ application.ServiceOptions) error {
-	// The log file is armed and the level chosen before anything else runs, so
-	// the startup lines land in the file and at the remembered level. A
-	// failure only costs the file: the console keeps everything.
 	s.applyLogSettings()
-
-	// Load the dictionary only if saved settings enable romanization.
 	s.syncRomanizer()
-
-	// Register the Lua effects before the player is built, so the chooser and
-	// the effect window see them from the first snapshot. A script failure is
-	// logged and skipped, never fatal: a bad user script must not stop playback.
 	loadScripts()
 
 	p, err := molo.New(
@@ -386,31 +377,18 @@ func (s *PlayerService) ServiceStartup(_ context.Context, _ application.ServiceO
 	if err := s.rebuildRunner(); err != nil {
 		return err
 	}
-
-	// Restore the persisted settings onto the engine before anything plays, so
-	// a remembered crossfade is in force from the first handoff rather than
-	// only after the panel is opened.
 	s.applyAppSettingsLocked()
-
-	// Restore the session state: the volume goes to the engine before anything
-	// plays, and the width waits for the frontend's read. A missing or bad
-	// document costs nothing; the defaults apply.
 	s.state = loadSessionState(s.logger())
 	s.autoMix.setDisabled(s.state.AutoMixDisabled)
 	if s.state.Volume > 0 {
 		s.player.SetVolume(s.state.Volume)
 	}
-
-	// The preview player is a second instance over the same process-wide oto
-	// context, which oto mixes. It is built here so a failure to construct it
-	// surfaces at startup rather than on the first Ctrl+Alt+P.
 	pp, err := molo.New()
 	if err != nil {
 		return fmt.Errorf("build preview player: %w", err)
 	}
 	s.preview = newPreviewer(s, pp)
 	s.preview.start()
-
 	// The engine's event channel is drained on its own goroutine and fanned out
 	// to Wails events. Draining continuously matters: a UI that only listened
 	// when it felt like it would let the engine's buffer fill and drop.
@@ -418,26 +396,10 @@ func (s *PlayerService) ServiceStartup(_ context.Context, _ application.ServiceO
 	go s.pumpEvents()
 	go s.pumpSpectrum()
 	go s.pumpEffectMeters()
-
-	// Restore Discord presence if the user had it on, now that the engine and
-	// the catalogue are up and a track can be described.
 	s.initDiscord()
-
-	// Publish to the OS media controls. It is unconditional: a host with no
-	// transport logs once and stays inert.
 	s.initSystemMedia()
-
-	// Open the catalogue, migrate any legacy single-account YTM session, and
-	// open every registered library adapter.
 	s.initLibraries()
-
-	// Mirror the engine's debug stream into the app's sinks, so state and
-	// track changes land wherever the logs go — a terminal on stderr, and the
-	// log file beside them on a double-clicked build.
 	s.startDebugPump()
-
-	// Start the loopback HTTP video proxy on platforms whose webview media stack
-	// cannot stream from Wails' custom wails:// scheme.
 	s.startVideoHTTPProxy()
 
 	return nil
@@ -487,9 +449,6 @@ func (s *PlayerService) ServiceShutdown() error {
 	if store != nil {
 		_ = store.Close()
 	}
-
-	// Stop a pending dictionary drop so the timer cannot outlive the service.
-	s.romanizer.shutdown()
 
 	s.stopVideoHTTPProxy()
 
@@ -885,7 +844,6 @@ func (s *PlayerService) visualizerDelayMs() int {
 
 // rebuildRunner installs a new spectrum runner from the current config; caller must not hold spectrumMu.
 func (s *PlayerService) rebuildRunner() error {
-	// Resolve persisted delay and sync it into spectrumCfg.
 	delay := s.visualizerDelayMs()
 
 	s.spectrumMu.Lock()
@@ -901,12 +859,35 @@ func (s *PlayerService) rebuildRunner() error {
 	s.logger().Debug("spectrum: using FFT backend", "backend", runner.Backend(), "fft", runner.Config().FFT)
 	s.spectrumMu.Lock()
 	s.runner = runner
-	// Clear suppression state so the next frame reaches the display.
-	s.spectrumLast = s.spectrumLast[:0]
-	s.spectrumLastSilent = false
 	s.spectrumMu.Unlock()
+	s.resetSpectrumSuppression()
 
 	return nil
+}
+
+func (s *PlayerService) resetSpectrumSuppression() {
+	s.spectrumMu.Lock()
+	s.resetSpectrumSuppressionLocked()
+	s.spectrumMu.Unlock()
+}
+
+func (s *PlayerService) resetSpectrumSuppressionLocked() {
+	s.spectrumLast = s.spectrumLast[:0]
+	s.spectrumLastSilent = false
+}
+
+func (s *PlayerService) updateSessionState(immediate bool, fn func(*SessionState) bool) {
+	s.stateMu.Lock()
+	changed := fn(&s.state)
+	s.stateMu.Unlock()
+	if !changed {
+		return
+	}
+	if immediate {
+		s.saveStateNow()
+		return
+	}
+	s.scheduleStateSave()
 }
 
 // Snapshot is the bound read the UI calls once on mount and then treats as
@@ -1539,10 +1520,7 @@ func (s *PlayerService) ConfigureSpectrum(cfg SpectrumConfig) error {
 
 	s.spectrumMu.Lock()
 	wasEnabled := s.spectrumEnabled
-	// Rate is a CPU dial, not a shape: it only reschedules the tick, so it is
-	// zeroed out of the shape comparison and reported separately. A rate
-	// change must not rebuild the runner — that would discard the live
-	// window and lag the display for a change the transform cannot even see.
+	// Rate only reschedules the tick, so it is zeroed out of the shape comparison.
 	shape := next
 	shape.Rate = 0
 	current := s.spectrumCfg
@@ -1552,11 +1530,8 @@ func (s *PlayerService) ConfigureSpectrum(cfg SpectrumConfig) error {
 	haveRunner := s.runner != nil
 	s.spectrumCfg = next
 	s.spectrumEnabled = cfg.Enabled
-	// Turning the pump back on must reach the display even if the first frame
-	// reads as silence, so drop the suppression state the way a rebuild does.
 	if cfg.Enabled && !wasEnabled {
-		s.spectrumLast = s.spectrumLast[:0]
-		s.spectrumLastSilent = false
+		s.resetSpectrumSuppressionLocked()
 	}
 	s.spectrumMu.Unlock()
 
@@ -1566,10 +1541,6 @@ func (s *PlayerService) ConfigureSpectrum(cfg SpectrumConfig) error {
 		default:
 		}
 	}
-
-	// Only a shape change rebuilds the transform. A pure enable toggle keeps
-	// the runner and its live window, so switching back on resumes with no
-	// cold start; a rebuild here would discard the backlog and lag the display.
 	if shapeChanged || !haveRunner {
 		if err := s.rebuildRunner(); err != nil {
 			return err
@@ -1744,16 +1715,13 @@ func (s *PlayerService) recordVolume(v float64) {
 	if v <= 0 {
 		return
 	}
-
-	s.stateMu.Lock()
-	changed := s.state.Volume != v
-	if changed {
-		s.state.Volume = v
-	}
-	s.stateMu.Unlock()
-	if changed {
-		s.scheduleStateSave()
-	}
+	s.updateSessionState(false, func(st *SessionState) bool {
+		if st.Volume == v {
+			return false
+		}
+		st.Volume = v
+		return true
+	})
 }
 
 // SessionState reads the session state document: the last audible volume and
@@ -1800,47 +1768,38 @@ func (s *PlayerService) prunePins(drop func(Pin) bool) {
 
 // SetDefaultLibraryId remembers the library that should open first.
 func (s *PlayerService) SetDefaultLibraryId(id string) error {
-	s.stateMu.Lock()
-	changed := s.state.DefaultLibrary != id
-	if changed {
-		s.state.DefaultLibrary = id
-	}
-	s.stateMu.Unlock()
-	if changed {
-		s.saveStateNow()
-	}
-
+	s.updateSessionState(true, func(st *SessionState) bool {
+		if st.DefaultLibrary == id {
+			return false
+		}
+		st.DefaultLibrary = id
+		return true
+	})
 	return nil
 }
 
 // SetTranslateLyrics persists whether translated lyrics are toggled on in the album player.
 func (s *PlayerService) SetTranslateLyrics(on bool) error {
-	s.stateMu.Lock()
-	changed := s.state.TranslateLyrics != on
-	if changed {
-		s.state.TranslateLyrics = on
-	}
-	s.stateMu.Unlock()
-	if changed {
-		s.saveStateNow()
-	}
-
+	s.updateSessionState(true, func(st *SessionState) bool {
+		if st.TranslateLyrics == on {
+			return false
+		}
+		st.TranslateLyrics = on
+		return true
+	})
 	return nil
 }
 
-// SetSidebarWidth persists the navigation rail's width. The value is session
-// state, not a panel preference, so it lives in the state document.
+// SetSidebarWidth persists the navigation rail's width.
 func (s *PlayerService) SetSidebarWidth(px int) error {
-	s.stateMu.Lock()
-	changed := s.state.SidebarWidth != px
-	if changed {
-		s.state.SidebarWidth = clampSidebarWidth(px)
-	}
-	s.stateMu.Unlock()
-	if changed {
-		s.scheduleStateSave()
-	}
-
+	s.updateSessionState(false, func(st *SessionState) bool {
+		n := clampSidebarWidth(px)
+		if st.SidebarWidth == n {
+			return false
+		}
+		st.SidebarWidth = n
+		return true
+	})
 	return nil
 }
 
@@ -1848,8 +1807,7 @@ func (s *PlayerService) SetSidebarWidth(px int) error {
 // document once, half a second after the burst ends.
 const stateSaveDelay = 500 * time.Millisecond
 
-// scheduleStateSave restarts the debounce timer, so a burst of volume steps or
-// drag steps writes the document once when the burst ends.
+// scheduleStateSave restarts the debounce timer.
 func (s *PlayerService) scheduleStateSave() {
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
@@ -1862,10 +1820,8 @@ func (s *PlayerService) scheduleStateSave() {
 	s.stateTimer.Reset(stateSaveDelay)
 }
 
-// saveStateNow writes the state document with the values it holds at call
-// time. The debounce callback, discrete state setters, and the shutdown flush
-// all land here, serialized under stateSaveMu so concurrent saves cannot race
-// or write an older snapshot over a newer one.
+// saveStateNow writes the state document.
+// Serialized under stateSaveMu so concurrent saves cannot race.
 func (s *PlayerService) saveStateNow() {
 	s.stateSaveMu.Lock()
 	defer s.stateSaveMu.Unlock()
@@ -1906,37 +1862,18 @@ func (s *PlayerService) TogglePause() error {
 	})
 }
 
-// SetPaused applies an explicit pause or resume target so rapid UI toggles
-// cannot invert against a stale pre-command snapshot.
+// SetPaused applies an explicit pause or resume target.
 func (s *PlayerService) SetPaused(paused bool) error {
 	if paused {
-		if err := s.player.Pause(); err != nil {
-			s.setError(err.Error())
-			snap := s.Snapshot()
-			s.emit(eventSnapshot, snap)
-			s.syncPresence(snap)
-
-			return err
-		}
-
-		return nil
+		return s.command(func() error { return s.player.Pause() })
 	}
 	snap := s.player.Snapshot()
-	var err error
 	if snap.State == molo.Paused || snap.State == molo.Playing {
-		err = s.player.Resume()
-	} else if snap.QueueIndex >= 0 {
-		err = s.player.PlayIndex(snap.QueueIndex)
+		return s.command(func() error { return s.player.Resume() })
 	}
-	if err != nil {
-		s.setError(err.Error())
-		out := s.Snapshot()
-		s.emit(eventSnapshot, out)
-		s.syncPresence(out)
-
-		return err
+	if snap.QueueIndex >= 0 {
+		return s.command(func() error { return s.player.PlayIndex(snap.QueueIndex) })
 	}
-
 	return nil
 }
 
@@ -2167,12 +2104,7 @@ type SpectrumConfig struct {
 	Enabled bool `json:"enabled"`
 }
 
-// command runs one engine call with the shared error policy: a failure is
-// published as an event and returned, so the UI can show it whether the call
-// came from a click or a keybinding. A success also publishes a snapshot, so
-// a change the engine does not announce with its own event (volume is the
-// case: SetVolume touches only the gain) still reaches the UI on this call
-// rather than on the next position tick.
+// command runs one engine call with the shared error policy.
 func (s *PlayerService) command(fn func() error) error {
 	if err := fn(); err != nil {
 		s.setError(err.Error())
@@ -2193,8 +2125,7 @@ func (s *PlayerService) command(fn func() error) error {
 	return nil
 }
 
-// commandID is command for an editor call that returns a new stage ID. It
-// reports the error the same way, then returns the ID on success.
+// commandID is command for an editor call that returns a new stage ID.
 func (s *PlayerService) commandID(fn func() (string, error)) (string, error) {
 	id, err := fn()
 	if err != nil {

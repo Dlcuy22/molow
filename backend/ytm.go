@@ -1377,8 +1377,6 @@ func ytmSongMediaKind(t ytm.SongType) string {
 	switch t {
 	case ytm.SongTypeVideo:
 		return ytmMediaVideo
-	case ytm.SongTypeSong, ytm.SongTypePodcast:
-		return ytmMediaSong
 	default:
 		return ytmMediaUnknown
 	}
@@ -1579,6 +1577,13 @@ func (p *ytmProvider) thumbFor(ctx context.Context, url string) []byte {
 // size prefix can be traded for a larger one. Signed song-artwork and avatar
 // URLs must not be touched, so only this path shape matches.
 var ytvStillURL = regexp.MustCompile(`(https?://[^/]+/vi/[^/?]+/)[a-z0-9]+\.jpg`)
+
+func isYTMVideoThumb(url string) bool {
+	if url == "" {
+		return false
+	}
+	return ytvStillURL.MatchString(url) || strings.Contains(url, "/vi_webp/")
+}
 
 // thumbCandidates lists the URLs worth trying for one thumbnail, best first.
 // A video-category track lists only its feed thumbnails, such as the
@@ -2355,6 +2360,8 @@ func ytmResults(res *ytm.SearchResults) []YTMResult {
 				if it == nil {
 					continue
 				}
+				thumb := ytmThumb(it.Thumbnail)
+				isVideo := it.Type == ytm.SongTypeVideo || (it.Type == "" && isYTMVideoThumb(thumb))
 				r := YTMResult{
 					VideoID:    ytm.CleanSongID(it.ID),
 					Title:      it.Name,
@@ -2363,20 +2370,16 @@ func ytmResults(res *ytm.SearchResults) []YTMResult {
 					DurationMs: it.DurationMs,
 					Kind:       "Song",
 					Explicit:   it.IsExplicit,
-					Thumbnail:  ytmThumb(it.Thumbnail),
+					Thumbnail:  thumb,
 					ArtistID:   ytmFirstArtistID(it.Artists),
 					Playable:   true,
-					mediaKind:  ytmSongMediaKind(it.Type),
 				}
-				if it.Type == ytm.SongTypeVideo {
+				if isVideo {
 					r.Kind = "Video"
 					r.mediaKind = ytmMediaVideo
 					add(r, &videos)
 
 					continue
-				}
-				if r.mediaKind == ytmMediaUnknown {
-					r.mediaKind = ytmMediaSong
 				}
 				add(r, &songs)
 			case *ytm.Playlist:
@@ -2470,9 +2473,12 @@ func ytmSongsToResults(items []ytm.Song, fallbackAlbum string) []YTMResult {
 		if album == "" {
 			album = fallbackAlbum
 		}
+		thumb := ytmThumb(it.Thumbnail)
 		kind := "Song"
-		if it.Type == ytm.SongTypeVideo {
+		mediaKind := ytmMediaUnknown
+		if it.Type == ytm.SongTypeVideo || (it.Type == "" && isYTMVideoThumb(thumb)) {
 			kind = "Video"
+			mediaKind = ytmMediaVideo
 		}
 		out = append(out, YTMResult{
 			VideoID:    id,
@@ -2482,10 +2488,10 @@ func ytmSongsToResults(items []ytm.Song, fallbackAlbum string) []YTMResult {
 			DurationMs: it.DurationMs,
 			Kind:       kind,
 			Explicit:   it.IsExplicit,
-			Thumbnail:  ytmThumb(it.Thumbnail),
+			Thumbnail:  thumb,
 			ArtistID:   ytmFirstArtistID(it.Artists),
 			Playable:   true,
-			mediaKind:  ytmSongMediaKind(it.Type),
+			mediaKind:  mediaKind,
 		})
 	}
 

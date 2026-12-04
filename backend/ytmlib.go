@@ -969,9 +969,12 @@ func (y *ytmSource) syncAccountCover(ctx context.Context, ops ytmAccountOps) {
 }
 
 func ytmSongToResult(s ytm.Song) YTMResult {
+	thumb := ytmThumb(s.Thumbnail)
 	kind := "Song"
-	if s.Type == ytm.SongTypeVideo {
+	mediaKind := ytmMediaUnknown
+	if s.Type == ytm.SongTypeVideo || (s.Type == "" && isYTMVideoThumb(thumb)) {
 		kind = "Video"
+		mediaKind = ytmMediaVideo
 	}
 	return YTMResult{
 		VideoID:    ytm.CleanSongID(s.ID),
@@ -980,15 +983,18 @@ func ytmSongToResult(s ytm.Song) YTMResult {
 		ArtistID:   ytmFirstArtistID(s.Artists),
 		Album:      ytmAlbum(s.Album),
 		DurationMs: s.DurationMs,
-		Thumbnail:  ytmThumb(s.Thumbnail),
+		Thumbnail:  thumb,
 		Kind:       kind,
 		Playable:   s.ID != "",
-		mediaKind:  ytmSongMediaKind(s.Type),
+		mediaKind:  mediaKind,
 	}
 }
 
 func (y *ytmSource) upsertYTMTrack(row YTMResult, coverID string) (string, error) {
-	mediaKind := firstNonEmpty(row.mediaKind, normalizeYTMMediaKind(row.Kind))
+	mediaKind := row.mediaKind
+	if mediaKind == ytmMediaUnknown && strings.EqualFold(row.Kind, "Video") {
+		mediaKind = ytmMediaVideo
+	}
 	if y.svc.ytm != nil {
 		y.svc.ytm.put(ytmTrack{
 			ID:           row.VideoID,

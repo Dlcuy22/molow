@@ -439,6 +439,44 @@ func TestSearchYTMSongsIndexesEveryKind(t *testing.T) {
 	}
 }
 
+// TestSearchYTMSongsDetectsCardShelfVideoAndDefersSongLock verifies that a
+// MusicCardShelfRenderer Top Result with empty Song.Type and a /vi/ video
+// still URL is classified as Video, while a SongTypeSong hit stays unknown in
+// the cache until InnerTube confirms whether it is a song or a video.
+func TestSearchYTMSongsDetectsCardShelfVideoAndDefersSongLock(t *testing.T) {
+	svc := newPlayerService()
+	videoThumb := ytm.NewThumbnailProviderFromURL("https://i.ytimg.com/vi/0VOhIR3bnXY/hq720.jpg?sqp=x")
+	songThumb := ytm.NewThumbnailProviderFromURL("https://yt3.googleusercontent.com/abc=w512-h512-l90-rj")
+	svc.ytmProv.search = func(context.Context, string, string, bool) (*ytm.SearchResults, error) {
+		return &ytm.SearchResults{Categories: []ytm.SearchCategory{
+			{Layout: ytm.MediaItemLayout{Items: []ytm.MediaItem{
+				&ytm.Song{ID: "0VOhIR3bnXY", Name: "Card Video", Thumbnail: videoThumb},
+				&ytm.Song{ID: "fNiVZZSg3r4", Name: "Real Song", Type: ytm.SongTypeSong, Thumbnail: songThumb},
+			}}},
+		}}, nil
+	}
+
+	got, err := svc.SearchYTMSongs("orang baru lebe gacor")
+	if err != nil {
+		t.Fatalf("SearchYTMSongs: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("results = %d, want 2", len(got))
+	}
+	if got[0].VideoID != "fNiVZZSg3r4" || got[0].Kind != "Song" {
+		t.Fatalf("first result = %+v, want song first", got[0])
+	}
+	if got[1].VideoID != "0VOhIR3bnXY" || got[1].Kind != "Video" {
+		t.Fatalf("second result = %+v, want Video label on /vi/ top result", got[1])
+	}
+	if !svc.trackHasVideo("ytm:0VOhIR3bnXY") {
+		t.Fatal("trackHasVideo(ytm:0VOhIR3bnXY) = false, want true")
+	}
+	if tr, ok := svc.ytm.lookup("ytm:fNiVZZSg3r4"); !ok || tr.MediaKind != ytmMediaUnknown {
+		t.Fatalf("song cache MediaKind = %q (ok=%v), want empty until InnerTube verifies", tr.MediaKind, ok)
+	}
+}
+
 // TestPreviewRefusesRemoteRefs pins the structural rule: the preview player is
 // built without providers, so a remote ref could never sound; refusing it keeps
 // the main track from being left paused for a session that produces nothing.

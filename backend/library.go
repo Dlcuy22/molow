@@ -1094,7 +1094,10 @@ func (s *PlayerService) storeYTMCovers(rows []YTMResult) []string {
 
 // catalogYTM writes one search or playlist row into a library and returns its ref.
 func (s *PlayerService) catalogYTM(dst *local.Local, row YTMResult, coverID string) (string, error) {
-	mediaKind := firstNonEmpty(row.mediaKind, normalizeYTMMediaKind(row.Kind))
+	mediaKind := row.mediaKind
+	if mediaKind == ytmMediaUnknown && strings.EqualFold(row.Kind, "Video") {
+		mediaKind = ytmMediaVideo
+	}
 	// Index the metadata too, so a queue row built from this ref shows the real
 	// title, artist and art instead of the reference string.
 	s.ytm.put(ytmTrack{

@@ -247,7 +247,7 @@ func (s *PlayerService) mapYTMArtist(artist *ytm.Artist) YTMArtistViewData {
 						ThumbnailURL: tr.ImageURL,
 					})
 				} else {
-					data.TopSongs = append(data.TopSongs, s.indexYTMSong(v, artist.Name, "", ytmMediaSong))
+					data.TopSongs = append(data.TopSongs, s.indexYTMSong(v, artist.Name, "", ytmMediaUnknown))
 				}
 			case ytm.Song:
 				if v.ID == "" {
@@ -264,7 +264,7 @@ func (s *PlayerService) mapYTMArtist(artist *ytm.Artist) YTMArtistViewData {
 						ThumbnailURL: tr.ImageURL,
 					})
 				} else {
-					data.TopSongs = append(data.TopSongs, s.indexYTMSong(&v, artist.Name, "", ytmMediaSong))
+					data.TopSongs = append(data.TopSongs, s.indexYTMSong(&v, artist.Name, "", ytmMediaUnknown))
 				}
 			case *ytm.Playlist:
 				if v == nil || v.ID == "" {

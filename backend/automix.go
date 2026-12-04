@@ -564,6 +564,7 @@ func (s *PlayerService) fetchAutoMixPage(gen uint64, seedRef string, continuatio
 				DurationMs:   r.DurationMs,
 				ThumbnailURL: r.Thumbnail,
 				ArtistID:     r.ArtistID,
+				MediaKind:    r.mediaKind,
 			}
 			if existing, ok := s.ytm.lookup(ref); ok && existing.CoverID != "" {
 				track.CoverID = existing.CoverID

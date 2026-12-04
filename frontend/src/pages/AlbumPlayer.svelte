@@ -122,7 +122,9 @@
   );
   const bgShader = $derived($appSettings.general.bgShader ?? false);
   const videoQuality = $derived($appSettings.playback.videoQuality || "480p");
-  const trackVideoSrc = $derived(videoStreamUrl(snap.path, videoQuality, $videoBaseUrl));
+  const trackVideoSrc = $derived(
+    videoStreamUrl(snap.path, videoQuality, $videoBaseUrl, Boolean(snap.hasVideo)),
+  );
   const videoSrc = $derived(open && !$windowMinimized ? trackVideoSrc : null);
 
   let videoEl = $state<HTMLVideoElement | null>(null);

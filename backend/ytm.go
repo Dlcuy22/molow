@@ -42,8 +42,10 @@
 package backend
 
 import (
+	"bytes"
 	"container/list"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -74,6 +76,10 @@ const (
 	// track. It is the only thing the engine sees, so it must not look like a
 	// filesystem path.
 	ytmRefPrefix = "ytm:"
+
+	ytmMediaUnknown = ""
+	ytmMediaSong    = "song"
+	ytmMediaVideo   = "video"
 
 	// ytmMaxTrackBytes bounds one track downloaded to disk. A 10-hour Opus set
 	// fits well under this; the bound exists so a wrong Content-Length or an
@@ -207,6 +213,10 @@ type ytmTrack struct {
 
 	// Thumb is the fetched art, filled on the first fetch and reused after.
 	Thumb []byte
+
+	// MediaKind records whether the track is an audio-only song ("song") or a
+	// playable video ("video"), so song playback never fetches video streams.
+	MediaKind string
 }
 
 // coverID identifies the artwork for the UI. It prefers a canonical artwork
@@ -291,7 +301,29 @@ func (x *ytmIndex) put(t ytmTrack) {
 	if t.ArtistThumbURL == "" {
 		t.ArtistThumbURL = prev.ArtistThumbURL
 	}
+	if t.MediaKind == "" {
+		t.MediaKind = prev.MediaKind
+	}
 	x.entries[ref] = t
+}
+
+func (x *ytmIndex) setMediaKind(ref, kind string) {
+	kind = normalizeYTMMediaKind(kind)
+	if kind == ytmMediaUnknown {
+		return
+	}
+	key := canonicalYTMIndexKey(ref)
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	t, ok := x.entries[key]
+	if !ok {
+		t = ytmTrack{ID: ytmID(ref)}
+	}
+	if t.ID == "" {
+		return
+	}
+	t.MediaKind = kind
+	x.entries[key] = t
 }
 
 // setAlbum records the resolved album name on an existing entry, marking it
@@ -439,6 +471,7 @@ type ytmProvider struct {
 	defaultClient  func() *ytm.Client
 	resolve        func(context.Context, string) (*ytm.Streams, error)
 	resolveVideo   func(context.Context, string, ytm.StreamOptions) (*ytm.Streams, error)
+	resolveMediaKind func(context.Context, string) (string, error)
 	search         func(context.Context, string, string, bool) (*ytm.SearchResults, error)
 	loadArtist     func(context.Context, string) (*ytm.Artist, error)
 	loadPlaylist   func(context.Context, string, *ytm.BuiltInContinuation) (*ytm.Playlist, error)
@@ -460,6 +493,18 @@ type ytmProvider struct {
 	// saveRemoteMeta backfills hydrated thumbnail URL, artist ID, and album
 	// back into SQLite when a catalogued track predates those columns.
 	saveRemoteMeta func(ref, thumbnailURL, artistID, album string)
+
+	// saveRemoteMediaKind persists resolved track media_kind ('song'/'video')
+	// back into SQLite so restarts skip re-classification.
+	saveRemoteMediaKind func(ref, mediaKind string)
+
+	mediaKindMu       sync.Mutex
+	mediaKindInflight map[string]*mediaKindCall
+}
+
+type mediaKindCall struct {
+	done chan struct{}
+	kind string
 }
 
 // ytmCalls is one consistent snapshot of the provider's network surface. A
@@ -1218,7 +1263,7 @@ func (p *ytmProvider) songRadioPage(ctx context.Context, seedRef string, continu
 // that carries the album and the artwork.
 func (p *ytmProvider) trackFor(ref string, streams *ytm.Streams) ytmTrack {
 	t, _ := p.index.lookup(ref)
-	if p.catalogTrack != nil && (t.CoverID == "" || t.Title == "" || t.Artist == "" || t.Album == "" || t.ThumbnailURL == "" || t.ArtistID == "") {
+	if p.catalogTrack != nil && (t.CoverID == "" || t.Title == "" || t.Artist == "" || t.Album == "" || t.ThumbnailURL == "" || t.ArtistID == "" || t.MediaKind == "") {
 		if cat, ok := p.catalogTrack(ref); ok {
 			t.Title = firstNonEmpty(t.Title, cat.Title)
 			t.Artist = firstNonEmpty(t.Artist, cat.Artist)
@@ -1226,6 +1271,7 @@ func (p *ytmProvider) trackFor(ref string, streams *ytm.Streams) ytmTrack {
 			t.CoverID = firstNonEmpty(t.CoverID, cat.CoverID)
 			t.ThumbnailURL = firstNonEmpty(t.ThumbnailURL, cat.ThumbnailURL)
 			t.ArtistID = firstNonEmpty(t.ArtistID, cat.ArtistID)
+			t.MediaKind = firstNonEmpty(t.MediaKind, cat.MediaKind)
 			if t.DurationMs <= 0 {
 				t.DurationMs = cat.DurationMs
 			}
@@ -1320,6 +1366,202 @@ func (p *ytmProvider) albumFor(ctx context.Context, ref string) string {
 	}
 
 	return p.hydrateSongMeta(ctx, ref).Album
+}
+
+var ytmInnerTubeBaseURL = "https://music.youtube.com"
+
+func normalizeYTMMediaKind(kind string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case ytmMediaVideo:
+		return ytmMediaVideo
+	case ytmMediaSong, "podcast":
+		return ytmMediaSong
+	default:
+		return ytmMediaUnknown
+	}
+}
+
+func ytmSongMediaKind(t ytm.SongType) string {
+	switch t {
+	case ytm.SongTypeVideo:
+		return ytmMediaVideo
+	case ytm.SongTypeSong, ytm.SongTypePodcast:
+		return ytmMediaSong
+	default:
+		return ytmMediaUnknown
+	}
+}
+
+func classifyInnerTubePlayerMeta(musicVideoType string, thumbs []ytm.Thumbnail) string {
+	switch strings.TrimSpace(musicVideoType) {
+	case "MUSIC_VIDEO_TYPE_ATV", "MUSIC_VIDEO_TYPE_PODCAST_EPISODE", "MUSIC_VIDEO_TYPE_PRIVATE_VIDEO":
+		return ytmMediaSong
+	case "":
+	default:
+		return ytmMediaVideo
+	}
+	for _, th := range thumbs {
+		if th.Width > 0 && th.Height > 0 {
+			if th.Width != th.Height {
+				return ytmMediaVideo
+			}
+			return ytmMediaSong
+		}
+	}
+	return ytmMediaUnknown
+}
+
+func (p *ytmProvider) cachedMediaKind(ref string) string {
+	if p == nil || !isYTMRef(ref) {
+		return ytmMediaUnknown
+	}
+	if p.index != nil {
+		if t, ok := p.index.lookup(ref); ok && t.MediaKind != "" {
+			return normalizeYTMMediaKind(t.MediaKind)
+		}
+	}
+	if p.catalogTrack != nil {
+		if cat, ok := p.catalogTrack(ref); ok && cat.MediaKind != "" {
+			kind := normalizeYTMMediaKind(cat.MediaKind)
+			if p.index != nil && kind != "" {
+				p.index.setMediaKind(ref, kind)
+			}
+			return kind
+		}
+	}
+	return ytmMediaUnknown
+}
+
+func (p *ytmProvider) hasMediaKindResolver() bool {
+	if p == nil {
+		return false
+	}
+	p.apiMu.RLock()
+	has := p.resolveMediaKind != nil || p.client != nil || p.defaultClient != nil || p.clientResolver != nil || p.loadSong != nil
+	p.apiMu.RUnlock()
+	return has
+}
+
+func (p *ytmProvider) resolveTrackMediaKind(ctx context.Context, ref string) string {
+	if p == nil || !isYTMRef(ref) {
+		return ytmMediaUnknown
+	}
+	if cached := p.cachedMediaKind(ref); cached != ytmMediaUnknown {
+		return cached
+	}
+	id := ytmID(ref)
+	if id == "" {
+		return ytmMediaUnknown
+	}
+
+	key := canonicalYTMIndexKey(ref)
+	p.mediaKindMu.Lock()
+	if p.mediaKindInflight == nil {
+		p.mediaKindInflight = make(map[string]*mediaKindCall)
+	}
+	if call, ok := p.mediaKindInflight[key]; ok {
+		p.mediaKindMu.Unlock()
+		select {
+		case <-call.done:
+			return call.kind
+		case <-ctx.Done():
+			return ytmMediaUnknown
+		}
+	}
+	call := &mediaKindCall{done: make(chan struct{})}
+	p.mediaKindInflight[key] = call
+	p.mediaKindMu.Unlock()
+
+	defer func() {
+		p.mediaKindMu.Lock()
+		delete(p.mediaKindInflight, key)
+		close(call.done)
+		p.mediaKindMu.Unlock()
+	}()
+
+	kind := ytmMediaUnknown
+	p.apiMu.RLock()
+	custom := p.resolveMediaKind
+	hasOverrideLoadSong := p.loadSong != nil
+	hasClient := p.client != nil || p.defaultClient != nil || p.clientResolver != nil
+	p.apiMu.RUnlock()
+
+	switch {
+	case custom != nil:
+		if k, err := custom(ctx, id); err == nil {
+			kind = normalizeYTMMediaKind(k)
+		}
+	case hasOverrideLoadSong:
+		if calls, err := p.callsFor(ref); err == nil && calls.loadSong != nil {
+			if song, lerr := calls.loadSong(ctx, id); lerr == nil && song != nil {
+				kind = ytmSongMediaKind(song.Type)
+			}
+		}
+	case hasClient:
+		kind = p.fetchInnerTubeMediaKind(ctx, id)
+	}
+
+	if kind != ytmMediaUnknown {
+		if p.index != nil {
+			p.index.setMediaKind(ref, kind)
+		}
+		if p.saveRemoteMediaKind != nil {
+			p.saveRemoteMediaKind(ref, kind)
+		}
+	}
+	call.kind = kind
+	return kind
+}
+
+func (p *ytmProvider) fetchInnerTubeMediaKind(ctx context.Context, videoID string) string {
+	if p == nil || p.http == nil || videoID == "" {
+		return ytmMediaUnknown
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	body, err := json.Marshal(map[string]any{
+		"context": map[string]any{
+			"client": ytm.GetContextWebRemix(ytm.DefaultHL),
+		},
+		"videoId":        videoID,
+		"contentCheckOk": true,
+		"racyCheckOk":    true,
+	})
+	if err != nil {
+		return ytmMediaUnknown
+	}
+
+	url := strings.TrimRight(ytmInnerTubeBaseURL, "/") + "/youtubei/v1/player?prettyPrint=false"
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return ytmMediaUnknown
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", ytm.YtmUserAgent)
+
+	resp, err := p.http.Do(req)
+	if err != nil {
+		return ytmMediaUnknown
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ytmMediaUnknown
+	}
+
+	var parsed struct {
+		VideoDetails struct {
+			MusicVideoType string `json:"musicVideoType"`
+			Thumbnail      struct {
+				Thumbnails []ytm.Thumbnail `json:"thumbnails"`
+			} `json:"thumbnail"`
+		} `json:"videoDetails"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 512*1024)).Decode(&parsed); err != nil {
+		return ytmMediaUnknown
+	}
+
+	return classifyInnerTubePlayerMeta(parsed.VideoDetails.MusicVideoType, parsed.VideoDetails.Thumbnail.Thumbnails)
 }
 
 // thumbFor fetches one thumbnail, best effort. Art is decorative, so a failure
@@ -2077,8 +2319,9 @@ type YTMResult struct {
 	// ArtistID is the first credited artist's browse id, carried so the
 	// presence's avatar lookup has a key without a second search. It is empty
 	// when the catalogue named no artist.
-	ArtistID string `json:"artistId"`
-	Playable bool   `json:"playable"`
+	ArtistID  string `json:"artistId"`
+	Playable  bool   `json:"playable"`
+	mediaKind string
 }
 
 // ytmResults flattens a search response into the rows the palette shows, songs
@@ -2131,12 +2374,17 @@ func ytmResults(res *ytm.SearchResults) []YTMResult {
 					Thumbnail:  ytmThumb(it.Thumbnail),
 					ArtistID:   ytmFirstArtistID(it.Artists),
 					Playable:   true,
+					mediaKind:  ytmSongMediaKind(it.Type),
 				}
 				if it.Type == ytm.SongTypeVideo {
 					r.Kind = "Video"
+					r.mediaKind = ytmMediaVideo
 					add(r, &videos)
 
 					continue
+				}
+				if r.mediaKind == ytmMediaUnknown {
+					r.mediaKind = ytmMediaSong
 				}
 				add(r, &songs)
 			case *ytm.Playlist:
@@ -2230,17 +2478,22 @@ func ytmSongsToResults(items []ytm.Song, fallbackAlbum string) []YTMResult {
 		if album == "" {
 			album = fallbackAlbum
 		}
+		kind := "Song"
+		if it.Type == ytm.SongTypeVideo {
+			kind = "Video"
+		}
 		out = append(out, YTMResult{
 			VideoID:    id,
 			Title:      it.Name,
 			Artist:     ytmArtists(it.Artists),
 			Album:      album,
 			DurationMs: it.DurationMs,
-			Kind:       "Song",
+			Kind:       kind,
 			Explicit:   it.IsExplicit,
 			Thumbnail:  ytmThumb(it.Thumbnail),
 			ArtistID:   ytmFirstArtistID(it.Artists),
 			Playable:   true,
+			mediaKind:  ytmSongMediaKind(it.Type),
 		})
 	}
 

@@ -208,6 +208,10 @@ func (s *PlayerService) serveVideoWithCap(w http.ResponseWriter, r *http.Request
 }
 
 func (s *PlayerService) resolveVideoFormat(ctx context.Context, ref, videoID string, maxHeight int) (ytm.VideoFormat, error) {
+	mediaKind := s.ytmProv.cachedMediaKind(ref)
+	if mediaKind == ytmMediaSong {
+		return ytm.VideoFormat{}, ytm.ErrStreamNotFound
+	}
 	cache := s.videoCacheStore()
 	key := videoCacheKey{videoID: videoID, maxHeight: maxHeight}
 	if vf, ok := cache.get(key, time.Now()); ok {
@@ -235,6 +239,14 @@ func (s *PlayerService) resolveVideoFormat(ctx context.Context, ref, videoID str
 		cache.mu.Unlock()
 	}()
 
+	if mediaKind == ytmMediaUnknown && s.ytmProv.hasMediaKindResolver() {
+		mediaKind = s.ytmProv.resolveTrackMediaKind(ctx, ref)
+	}
+	if mediaKind == ytmMediaSong {
+		call.err = ytm.ErrStreamNotFound
+		return ytm.VideoFormat{}, ytm.ErrStreamNotFound
+	}
+
 	calls, err := s.ytmProv.callsFor(ref)
 	if err != nil {
 		call.err = err
@@ -261,6 +273,10 @@ func (s *PlayerService) resolveVideoFormat(ctx context.Context, ref, videoID str
 		call.err = err
 		return ytm.VideoFormat{}, err
 	}
+	if mediaKind == ytmMediaUnknown && onlySquareVideoFormats(streams.VideoFormats) {
+		call.err = ytm.ErrStreamNotFound
+		return ytm.VideoFormat{}, ytm.ErrStreamNotFound
+	}
 	vf, ok := pickVideoFormatForOS(streams.VideoFormats, maxHeight, runtime.GOOS)
 	if !ok || vf.URL == "" {
 		call.err = ytm.ErrStreamNotFound
@@ -281,6 +297,22 @@ func (s *PlayerService) resolveVideoFormat(ctx context.Context, ref, videoID str
 	cache.put(key, vf)
 	call.vf = vf
 	return vf, nil
+}
+
+// onlySquareVideoFormats reports whether every sized rendition in formats is
+// strictly square (e.g. YouTube's auto-generated album art track streams).
+func onlySquareVideoFormats(formats []ytm.VideoFormat) bool {
+	hasSized := false
+	for _, f := range formats {
+		if f.URL == "" || f.Width <= 0 || f.Height <= 0 {
+			continue
+		}
+		hasSized = true
+		if f.Width != f.Height {
+			return false
+		}
+	}
+	return hasSized
 }
 
 // pickVideoFormat selects the best playable rendition with an explicit codec
@@ -316,6 +348,7 @@ func pickVideoFormatForOS(formats []ytm.VideoFormat, maxHeight int, goos string)
 
 	codecRank := func(codec string) int {
 		c := strings.ToLower(codec)
+		// h264 hwdec on webkit is just stupidly hard to work with.
 		if goos == "linux" {
 			switch c {
 			case string(ytm.VideoCodecVP9), "vp09":
@@ -329,6 +362,7 @@ func pickVideoFormatForOS(formats []ytm.VideoFormat, maxHeight int, goos string)
 			}
 		}
 		switch c {
+		// for some reason on windows webview2, h264 hwdec is not a pain in the ass.
 		case string(ytm.VideoCodecH264), "h264":
 			return 0
 		case string(ytm.VideoCodecVP9), "vp09":

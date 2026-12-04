@@ -499,6 +499,7 @@ export interface Snapshot {
     "upNext": QueueRow[] | null;
     "autoMixDisabled": boolean;
     "autoMixLoading": boolean;
+    "hasVideo": boolean;
 }
 
 /**

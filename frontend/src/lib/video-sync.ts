@@ -165,15 +165,17 @@ export function computeSyncAction(
 }
 
 /**
- * Builds the /video/ proxy URL for a YTM track ref, or null for local/non-YTM
- * tracks, when video quality is "off", or while a platform HTTP video base URL
- * is still resolving (baseUrl === null).
+ * Builds the /video/ proxy URL for a YTM video track ref, or null for songs /
+ * local / non-YTM tracks, when video quality is "off", or while a platform HTTP
+ * video base URL is still resolving (baseUrl === null).
  */
 export function videoStreamUrl(
   path: string,
   quality: string,
   baseUrl: string | null = "",
+  hasVideo = true,
 ): string | null {
+  if (!hasVideo) return null;
   if (baseUrl === null) return null;
   if (!path.startsWith("ytm:")) return null;
   const q = quality || "480p";

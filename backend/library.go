@@ -1096,6 +1096,7 @@ func (s *PlayerService) storeYTMCovers(rows []YTMResult) []string {
 // parallel and keep them in the cache beside the row: a library card or an album
 // tile can then draw a cover the player never opened.
 func (s *PlayerService) catalogYTM(dst *local.Local, row YTMResult, coverID string) (string, error) {
+	mediaKind := firstNonEmpty(row.mediaKind, normalizeYTMMediaKind(row.Kind))
 	// Index the metadata too, so a queue row built from this ref shows the real
 	// title, artist and art instead of the reference string.
 	s.ytm.put(ytmTrack{
@@ -1107,6 +1108,7 @@ func (s *PlayerService) catalogYTM(dst *local.Local, row YTMResult, coverID stri
 		ThumbnailURL: row.Thumbnail,
 		ArtistID:     row.ArtistID,
 		CoverID:      coverID,
+		MediaKind:    mediaKind,
 	})
 
 	return dst.ImportRemote(library.KindYTM, sqlite.TrackRow{
@@ -1118,6 +1120,7 @@ func (s *PlayerService) catalogYTM(dst *local.Local, row YTMResult, coverID stri
 		CoverID:      coverID,
 		ThumbnailURL: row.Thumbnail,
 		ArtistID:     row.ArtistID,
+		MediaKind:    mediaKind,
 	})
 }
 
@@ -1149,6 +1152,7 @@ func (s *PlayerService) catalogYTMTrack(ref string) (ytmTrack, bool) {
 		CoverID:      tr.CoverID,
 		ThumbnailURL: remote.ThumbnailURL,
 		ArtistID:     remote.ArtistID,
+		MediaKind:    remote.MediaKind,
 	}, true
 }
 
@@ -1192,6 +1196,21 @@ func (s *PlayerService) backfillYTMTrackMeta(ref, thumbnailURL, artistID, album 
 	}
 	if err := store.BackfillTrackRemoteMeta(ref, thumbnailURL, artistID, album); err != nil {
 		s.logger().Debug("library: backfill remote meta failed", "ref", ref, "error", err)
+	}
+}
+
+func (s *PlayerService) backfillYTMTrackMediaKind(ref, mediaKind string) {
+	if !isYTMRef(ref) || mediaKind == "" {
+		return
+	}
+	s.libMu.Lock()
+	store := s.libStore
+	s.libMu.Unlock()
+	if store == nil {
+		return
+	}
+	if err := store.BackfillTrackMediaKind(ref, mediaKind); err != nil {
+		s.logger().Debug("library: backfill remote media kind failed", "ref", ref, "error", err)
 	}
 }
 

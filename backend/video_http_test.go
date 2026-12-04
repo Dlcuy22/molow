@@ -227,3 +227,126 @@ func TestVideoHTTPProxyChunked(t *testing.T) {
 		t.Fatalf("uncapped = (%q, %q), want (bytes 3-15/16, %q)", recUncapped.Header().Get("Content-Range"), recUncapped.Body.String(), payload[3:])
 	}
 }
+
+func TestVideoHTTPRejectsSongsWithoutFetchingStream(t *testing.T) {
+	mediaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "video/mp4")
+		w.Header().Set("Content-Range", "bytes 0-3/4")
+		w.Header().Set("Content-Length", "4")
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write([]byte("abcd"))
+	}))
+	defer mediaSrv.Close()
+
+	idx := newYTMIndex()
+	idx.put(ytmTrack{ID: "songCached", Title: "Song", MediaKind: ytmMediaSong})
+	idx.put(ytmTrack{ID: "mvSquare", Title: "Square MV", MediaKind: ytmMediaVideo})
+
+	var videoCalls atomic.Int32
+	svc := &PlayerService{
+		ytm: idx,
+		ytmProv: &ytmProvider{
+			index: idx,
+			http:  mediaSrv.Client(),
+			resolveMediaKind: func(_ context.Context, songID string) (string, error) {
+				if songID == "atvResolved" {
+					return ytmMediaSong, nil
+				}
+				return "", nil
+			},
+			resolveVideo: func(_ context.Context, songID string, _ ytm.StreamOptions) (*ytm.Streams, error) {
+				videoCalls.Add(1)
+				return &ytm.Streams{
+					VideoID: songID,
+					VideoFormats: []ytm.VideoFormat{{
+						Itag:     247,
+						MimeType: `video/webm; codecs="vp9"`,
+						Codec:    "vp9",
+						Width:    720,
+						Height:   720,
+						URL:      mediaSrv.URL + "/stream",
+					}},
+				}, nil
+			},
+		},
+	}
+	handler := svc.assetMiddleware()(http.NotFoundHandler())
+
+	// 1. Song known in index returns 404 without calling resolveVideo.
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/video/ytm:songCached?q=720p", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("cached song status = %d, want 404", rec.Code)
+	}
+	if videoCalls.Load() != 0 {
+		t.Fatalf("resolveVideo calls after cached song = %d, want 0", videoCalls.Load())
+	}
+
+	// 2. Song identified via media-kind resolver returns 404 without calling resolveVideo.
+	recATV := httptest.NewRecorder()
+	handler.ServeHTTP(recATV, httptest.NewRequest(http.MethodGet, "/video/ytm:atvResolved?q=720p", nil))
+	if recATV.Code != http.StatusNotFound {
+		t.Fatalf("ATV song status = %d, want 404", recATV.Code)
+	}
+	if videoCalls.Load() != 0 {
+		t.Fatalf("resolveVideo calls after ATV song = %d, want 0", videoCalls.Load())
+	}
+
+	// 3. Unknown track whose only sized video formats are 1:1 square is rejected.
+	recUnknownSquare := httptest.NewRecorder()
+	handler.ServeHTTP(recUnknownSquare, httptest.NewRequest(http.MethodGet, "/video/ytm:fNiVZZSg3r4?q=720p", nil))
+	if recUnknownSquare.Code != http.StatusNotFound {
+		t.Fatalf("unknown square status = %d, want 404", recUnknownSquare.Code)
+	}
+
+	// 4. Explicit video track succeeds even with square dimensions.
+	recVideo := httptest.NewRecorder()
+	handler.ServeHTTP(recVideo, httptest.NewRequest(http.MethodGet, "/video/ytm:mvSquare?q=720p", nil))
+	if recVideo.Code != http.StatusPartialContent {
+		t.Fatalf("explicit video status = %d, want 206", recVideo.Code)
+	}
+}
+
+func TestClassifyInnerTubePlayerMeta(t *testing.T) {
+	cases := []struct {
+		mvt    string
+		thumbs []ytm.Thumbnail
+		want   string
+	}{
+		{"MUSIC_VIDEO_TYPE_ATV", nil, ytmMediaSong},
+		{"MUSIC_VIDEO_TYPE_PODCAST_EPISODE", nil, ytmMediaSong},
+		{"MUSIC_VIDEO_TYPE_OMV", nil, ytmMediaVideo},
+		{"MUSIC_VIDEO_TYPE_UGC", nil, ytmMediaVideo},
+		{"MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC", nil, ytmMediaVideo},
+		{"", []ytm.Thumbnail{{Width: 120, Height: 120}}, ytmMediaSong},
+		{"", []ytm.Thumbnail{{Width: 400, Height: 225}}, ytmMediaVideo},
+	}
+	for _, tc := range cases {
+		if got := classifyInnerTubePlayerMeta(tc.mvt, tc.thumbs); got != tc.want {
+			t.Fatalf("classifyInnerTubePlayerMeta(%q, %v) = %q, want %q", tc.mvt, tc.thumbs, got, tc.want)
+		}
+	}
+}
+
+func TestSnapshotHasVideo(t *testing.T) {
+	idx := newYTMIndex()
+	idx.put(ytmTrack{ID: "song1", Title: "Song", MediaKind: ytmMediaSong})
+	idx.put(ytmTrack{ID: "video1", Title: "Video", MediaKind: ytmMediaVideo})
+
+	svc := &PlayerService{
+		ytm:     idx,
+		ytmProv: &ytmProvider{index: idx},
+	}
+	if svc.trackHasVideo("ytm:song1") {
+		t.Fatal("trackHasVideo(song1) = true, want false")
+	}
+	if !svc.trackHasVideo("ytm:video1") {
+		t.Fatal("trackHasVideo(video1) = false, want true")
+	}
+	if svc.trackHasVideo("ytm:unknown") {
+		t.Fatal("trackHasVideo(unknown) = true, want false")
+	}
+	if svc.trackHasVideo("/music/song.flac") {
+		t.Fatal("trackHasVideo(local) = true, want false")
+	}
+}

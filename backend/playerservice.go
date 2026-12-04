@@ -115,9 +115,12 @@ type PlayerService struct {
 	tracks *trackcache.Store
 
 	// videoCache caches resolved H.264 video stream URLs for /video/ range proxying.
-	videoCacheMu sync.Mutex
-	videoCache   *videoFormatCache
-	videoProxy   videoHTTPProxy
+	videoCacheMu      sync.Mutex
+	videoCache        *videoFormatCache
+	videoProxy        videoHTTPProxy
+	videoKindMu       sync.Mutex
+	videoKindInflight map[string]struct{}
+	videoKindChecked  map[string]struct{}
 
 	// spectrumMu guards the runner, which the tick goroutine reads and
 	// ConfigureSpectrum replaces. It also guards the last emitted frame, so
@@ -288,6 +291,7 @@ func newPlayerService() *PlayerService {
 	s.ytmProv.tracks = tracks
 	s.ytmProv.catalogTrack = s.catalogYTMTrack
 	s.ytmProv.saveRemoteMeta = s.backfillYTMTrackMeta
+	s.ytmProv.saveRemoteMediaKind = s.backfillYTMTrackMediaKind
 	s.ensureSourceRouter()
 
 	return s
@@ -519,6 +523,7 @@ func (s *PlayerService) pumpEvents() {
 			snap := s.Snapshot()
 			// Start lyric prefetch before emitting so Lyrics() joins an active job instead of racing it.
 			s.syncLyrics(snap)
+			s.syncVideoKind(snap)
 			s.noteAutoMixEvent(ev, snap)
 			snap = s.Snapshot()
 			s.syncAutoMix(snap)
@@ -531,6 +536,7 @@ func (s *PlayerService) pumpEvents() {
 			// UI show a first "Ready" and recover if a push was ever missed.
 			snap := s.Snapshot()
 			s.syncLyrics(snap)
+			s.syncVideoKind(snap)
 			s.syncAutoMix(snap)
 			s.syncPlaybackObserver(snap)
 			s.emit(eventSnapshot, snap)
@@ -951,7 +957,70 @@ func (s *PlayerService) Snapshot() Snapshot {
 		UpNext:          upNext,
 		AutoMixDisabled: autoMixDisabled,
 		AutoMixLoading:  autoMixLoading,
+		HasVideo:        s.trackHasVideo(snap.Path),
 	}
+}
+
+func (s *PlayerService) trackHasVideo(path string) bool {
+	if s.ytmProv == nil || !isYTMRef(path) {
+		return false
+	}
+	return s.ytmProv.cachedMediaKind(path) == ytmMediaVideo
+}
+
+func (s *PlayerService) syncVideoKind(snap Snapshot) {
+	if s.ytmProv == nil || !isYTMRef(snap.Path) {
+		return
+	}
+	if s.ytmProv.cachedMediaKind(snap.Path) != ytmMediaUnknown {
+		return
+	}
+	if !s.ytmProv.hasMediaKindResolver() {
+		return
+	}
+	key := canonicalYTMIndexKey(snap.Path)
+	s.videoKindMu.Lock()
+	if s.videoKindInflight == nil {
+		s.videoKindInflight = make(map[string]struct{})
+	}
+	if s.videoKindChecked == nil {
+		s.videoKindChecked = make(map[string]struct{})
+	}
+	if _, ok := s.videoKindInflight[key]; ok {
+		s.videoKindMu.Unlock()
+		return
+	}
+	if _, ok := s.videoKindChecked[key]; ok {
+		s.videoKindMu.Unlock()
+		return
+	}
+	s.videoKindInflight[key] = struct{}{}
+	s.videoKindMu.Unlock()
+
+	ref := snap.Path
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		ctx := s.ctx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		kind := s.ytmProv.resolveTrackMediaKind(ctx, ref)
+
+		s.videoKindMu.Lock()
+		delete(s.videoKindInflight, key)
+		if kind != ytmMediaUnknown || ctx.Err() == nil {
+			if len(s.videoKindChecked) > 1024 {
+				s.videoKindChecked = make(map[string]struct{})
+			}
+			s.videoKindChecked[key] = struct{}{}
+		}
+		s.videoKindMu.Unlock()
+
+		if kind == ytmMediaVideo && s.player != nil && s.player.Snapshot().Path == ref {
+			s.emit(eventSnapshot, s.Snapshot())
+		}
+	}()
 }
 
 // snapshotMeta fills in title, artist, album and coverID from the active queue
@@ -1279,6 +1348,7 @@ func (s *PlayerService) SearchYTMSongs(query string) ([]YTMResult, error) {
 			DurationMs:   r.DurationMs,
 			ThumbnailURL: r.Thumbnail,
 			ArtistID:     r.ArtistID,
+			MediaKind:    r.mediaKind,
 		})
 	}
 
@@ -1387,6 +1457,7 @@ func (s *PlayerService) AddYTMPlaylist(input string) error {
 			DurationMs:   r.DurationMs,
 			ThumbnailURL: r.Thumbnail,
 			ArtistID:     r.ArtistID,
+			MediaKind:    r.mediaKind,
 		})
 		refs = append(refs, ytmRef(r.VideoID))
 	}
@@ -2056,6 +2127,7 @@ type Snapshot struct {
 	UpNext          []QueueRow `json:"upNext"`
 	AutoMixDisabled bool       `json:"autoMixDisabled"`
 	AutoMixLoading  bool       `json:"autoMixLoading"`
+	HasVideo        bool       `json:"hasVideo"`
 }
 
 // Options is the static chooser data.

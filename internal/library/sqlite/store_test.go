@@ -762,11 +762,19 @@ func TestRemoteTrackMetaPersistsAndBackfills(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if err := s.BackfillTrackMediaKind("ytm:vid1", "song"); err != nil {
+		t.Fatal(err)
+	}
+	// A second backfill must not overwrite a populated media_kind.
+	if err := s.BackfillTrackMediaKind("ytm:vid1", "video"); err != nil {
+		t.Fatal(err)
+	}
+
 	meta, ok, err = s.TrackRemoteMeta("ytm:vid1")
 	if err != nil || !ok {
 		t.Fatalf("TrackRemoteMeta after backfill = (%+v, %v, %v)", meta, ok, err)
 	}
-	if meta.ThumbnailURL != "https://lh3.googleusercontent.com/cover" || meta.ArtistID != "UCartist1" {
+	if meta.ThumbnailURL != "https://lh3.googleusercontent.com/cover" || meta.ArtistID != "UCartist1" || meta.MediaKind != "song" {
 		t.Fatalf("backfilled remote meta = %+v", meta)
 	}
 	tr, ok, err := s.TrackByRef("ytm:vid1")

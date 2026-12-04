@@ -969,6 +969,10 @@ func (y *ytmSource) syncAccountCover(ctx context.Context, ops ytmAccountOps) {
 }
 
 func ytmSongToResult(s ytm.Song) YTMResult {
+	kind := "Song"
+	if s.Type == ytm.SongTypeVideo {
+		kind = "Video"
+	}
 	return YTMResult{
 		VideoID:    ytm.CleanSongID(s.ID),
 		Title:      s.Name,
@@ -977,12 +981,14 @@ func ytmSongToResult(s ytm.Song) YTMResult {
 		Album:      ytmAlbum(s.Album),
 		DurationMs: s.DurationMs,
 		Thumbnail:  ytmThumb(s.Thumbnail),
-		Kind:       "Song",
+		Kind:       kind,
 		Playable:   s.ID != "",
+		mediaKind:  ytmSongMediaKind(s.Type),
 	}
 }
 
 func (y *ytmSource) upsertYTMTrack(row YTMResult, coverID string) (string, error) {
+	mediaKind := firstNonEmpty(row.mediaKind, normalizeYTMMediaKind(row.Kind))
 	if y.svc.ytm != nil {
 		y.svc.ytm.put(ytmTrack{
 			ID:           row.VideoID,
@@ -993,6 +999,7 @@ func (y *ytmSource) upsertYTMTrack(row YTMResult, coverID string) (string, error
 			ThumbnailURL: row.Thumbnail,
 			ArtistID:     row.ArtistID,
 			CoverID:      coverID,
+			MediaKind:    mediaKind,
 		})
 	}
 	if _, err := y.store.UpsertRemoteTrack(y.id, library.KindYTM, sqlite.TrackRow{
@@ -1004,6 +1011,7 @@ func (y *ytmSource) upsertYTMTrack(row YTMResult, coverID string) (string, error
 		CoverID:      coverID,
 		ThumbnailURL: row.Thumbnail,
 		ArtistID:     row.ArtistID,
+		MediaKind:    mediaKind,
 	}); err != nil {
 		return "", err
 	}

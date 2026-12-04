@@ -143,7 +143,7 @@ func (s *PlayerService) YTMPlaylistTracks(playlistID string) ([]YTMArtistTrack, 
 		if song.ID == "" {
 			continue
 		}
-		tr := s.indexYTMSong(song, "", pl.Name)
+		tr := s.indexYTMSong(song, "", pl.Name, ytmSongMediaKind(song.Type))
 		out = append(out, tr)
 	}
 
@@ -237,7 +237,7 @@ func (s *PlayerService) mapYTMArtist(artist *ytm.Artist) YTMArtistViewData {
 					continue
 				}
 				if strings.Contains(titleLower, "video") || v.Type == ytm.SongTypeVideo {
-					tr := s.indexYTMSong(v, artist.Name, "")
+					tr := s.indexYTMSong(v, artist.Name, "", ytmMediaVideo)
 					data.Videos = append(data.Videos, YTMArtistVideo{
 						ID:           v.ID,
 						Ref:          tr.Ref,
@@ -247,14 +247,14 @@ func (s *PlayerService) mapYTMArtist(artist *ytm.Artist) YTMArtistViewData {
 						ThumbnailURL: tr.ImageURL,
 					})
 				} else {
-					data.TopSongs = append(data.TopSongs, s.indexYTMSong(v, artist.Name, ""))
+					data.TopSongs = append(data.TopSongs, s.indexYTMSong(v, artist.Name, "", ytmMediaSong))
 				}
 			case ytm.Song:
 				if v.ID == "" {
 					continue
 				}
 				if strings.Contains(titleLower, "video") || v.Type == ytm.SongTypeVideo {
-					tr := s.indexYTMSong(&v, artist.Name, "")
+					tr := s.indexYTMSong(&v, artist.Name, "", ytmMediaVideo)
 					data.Videos = append(data.Videos, YTMArtistVideo{
 						ID:           v.ID,
 						Ref:          tr.Ref,
@@ -264,7 +264,7 @@ func (s *PlayerService) mapYTMArtist(artist *ytm.Artist) YTMArtistViewData {
 						ThumbnailURL: tr.ImageURL,
 					})
 				} else {
-					data.TopSongs = append(data.TopSongs, s.indexYTMSong(&v, artist.Name, ""))
+					data.TopSongs = append(data.TopSongs, s.indexYTMSong(&v, artist.Name, "", ytmMediaSong))
 				}
 			case *ytm.Playlist:
 				if v == nil || v.ID == "" {
@@ -325,7 +325,7 @@ func (s *PlayerService) mapYTMArtist(artist *ytm.Artist) YTMArtistViewData {
 	return data
 }
 
-func (s *PlayerService) indexYTMSong(song *ytm.Song, fallbackArtist, fallbackAlbum string) YTMArtistTrack {
+func (s *PlayerService) indexYTMSong(song *ytm.Song, fallbackArtist, fallbackAlbum, mediaKind string) YTMArtistTrack {
 	artist := firstNonEmpty(joinYTMArtists(song.Artists), fallbackArtist)
 	album := fallbackAlbum
 	if song.Album != nil && song.Album.Name != "" {
@@ -347,6 +347,7 @@ func (s *PlayerService) indexYTMSong(song *ytm.Song, fallbackArtist, fallbackAlb
 		ArtistID:     artistID,
 		DurationMs:   song.DurationMs,
 		ThumbnailURL: thumb,
+		MediaKind:    firstNonEmpty(mediaKind, ytmSongMediaKind(song.Type)),
 	})
 
 	return YTMArtistTrack{

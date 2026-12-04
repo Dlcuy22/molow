@@ -68,6 +68,7 @@ export const EMPTY: Snapshot = {
   upNext: [],
   autoMixDisabled: false,
   autoMixLoading: false,
+  hasVideo: false,
 };
 
 export const player = writable<Snapshot>(EMPTY);

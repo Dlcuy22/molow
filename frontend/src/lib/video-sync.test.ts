@@ -99,6 +99,11 @@ describe("videoStreamUrl", () => {
       "http://127.0.0.1:41234/abc/video/ytm%3ABFSmN6fQ_04?q=480p",
     );
   });
+
+  it("returns null when track hasVideo is false (songs)", () => {
+    expect(videoStreamUrl("ytm:fNiVZZSg3r4", "720p", "", false)).toBeNull();
+    expect(videoStreamUrl("ytm:fNiVZZSg3r4", "720p", "http://127.0.0.1:41234/abc/", false)).toBeNull();
+  });
 });
 
 describe("releaseVideoElement", () => {

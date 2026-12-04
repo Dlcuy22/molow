@@ -685,13 +685,15 @@ type TrackRow struct {
 	CoverID      string
 	ThumbnailURL string
 	ArtistID     string
+	MediaKind    string
 }
 
-// RemoteMeta holds the provider-facing URLs and IDs persisted alongside a
-// remote track so presence and art lookups survive restarts without a re-query.
+// RemoteMeta holds the provider-facing URLs, IDs, and media classification persisted
+// alongside a remote track so presence, art, and video gating survive restarts.
 type RemoteMeta struct {
 	ThumbnailURL string
 	ArtistID     string
+	MediaKind    string
 }
 
 // TouchIfUnchanged checks whether f.Path is indexed under libraryID with
@@ -922,8 +924,8 @@ func (s *Store) UpsertRemoteTrack(libraryID string, kind library.Kind, t TrackRo
 		`INSERT INTO track
 		 (library_id, kind, native_id, title, artist, album, album_artist, genre,
 		  year, track_no, disc_no, duration_ms, cover_id, thumbnail_url, artist_id,
-		  added_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		  media_kind, added_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(library_id, native_id) DO UPDATE SET
 		  kind = excluded.kind, title = excluded.title, artist = excluded.artist,
 		  album = COALESCE(NULLIF(excluded.album, ''), track.album),
@@ -933,10 +935,11 @@ func (s *Store) UpsertRemoteTrack(libraryID string, kind library.Kind, t TrackRo
 		  cover_id = COALESCE(NULLIF(excluded.cover_id, ''), track.cover_id),
 		  thumbnail_url = COALESCE(NULLIF(excluded.thumbnail_url, ''), track.thumbnail_url),
 		  artist_id = COALESCE(NULLIF(excluded.artist_id, ''), track.artist_id),
+		  media_kind = COALESCE(NULLIF(excluded.media_kind, ''), track.media_kind),
 		  updated_at = excluded.updated_at`,
 		libraryID, string(kind), t.NativeID, t.Title, t.Artist, t.Album,
 		t.AlbumArtist, t.Genre, t.Year, t.TrackNo, t.DiscNo, t.DurationMs,
-		t.CoverID, t.ThumbnailURL, t.ArtistID, now, now,
+		t.CoverID, t.ThumbnailURL, t.ArtistID, t.MediaKind, now, now,
 	)
 	if err != nil {
 		return 0, err
@@ -965,16 +968,16 @@ func (s *Store) TrackRemoteMeta(ref string) (RemoteMeta, bool, error) {
 	)
 	if libID != "" {
 		err = s.db.QueryRow(
-			`SELECT thumbnail_url, artist_id FROM track
+			`SELECT thumbnail_url, artist_id, media_kind FROM track
 			 WHERE library_id = ? AND kind = ? AND native_id = ? LIMIT 1`,
 			libID, string(kind), native,
-		).Scan(&out.ThumbnailURL, &out.ArtistID)
+		).Scan(&out.ThumbnailURL, &out.ArtistID, &out.MediaKind)
 	} else {
 		err = s.db.QueryRow(
-			`SELECT thumbnail_url, artist_id FROM track
+			`SELECT thumbnail_url, artist_id, media_kind FROM track
 			 WHERE kind = ? AND native_id = ? ORDER BY id LIMIT 1`,
 			string(kind), native,
-		).Scan(&out.ThumbnailURL, &out.ArtistID)
+		).Scan(&out.ThumbnailURL, &out.ArtistID, &out.MediaKind)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return RemoteMeta{}, false, nil
@@ -1007,6 +1010,24 @@ func (s *Store) BackfillTrackRemoteMeta(ref, thumbnailURL, artistID, album strin
 		time.Now().Unix(),
 		string(kind), native,
 		thumbnailURL, artistID, album,
+	)
+
+	return err
+}
+
+// BackfillTrackMediaKind records resolved media_kind ('song' or 'video') on
+// catalogued rows matching ref when currently empty.
+func (s *Store) BackfillTrackMediaKind(ref, mediaKind string) error {
+	kind, _, native, ok := library.ParseRemoteRef(ref)
+	if !ok || mediaKind == "" {
+		return nil
+	}
+	_, err := s.db.Exec(
+		`UPDATE track
+		 SET media_kind = ?,
+		     updated_at = ?
+		 WHERE kind = ? AND native_id = ? AND media_kind = ''`,
+		mediaKind, time.Now().Unix(), string(kind), native,
 	)
 
 	return err

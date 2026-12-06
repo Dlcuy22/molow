@@ -87,6 +87,7 @@ func (s *PlayerService) libraryStore() (*sqlite.Store, bool) {
 	return s.libStore, true
 }
 
+// This is a generic helper that fetches a library source by ID and then checks whether it supports a specific capability
 func librarySourceAs[T any](s *PlayerService, id, verb string) (T, error) {
 	var zero T
 	src, ok := s.librarySource(id)
@@ -1424,8 +1425,12 @@ func (s *PlayerService) Playlists(libraryID string) ([]library.Playlist, error) 
 	return reader.Playlists(s.ctx)
 }
 
-// CreatePlaylist creates a playlist in a library.
+// CreatePlaylist creates a playlist in a library, rejecting blank input.
 func (s *PlayerService) CreatePlaylist(libraryID, name string) (library.Playlist, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return library.Playlist{}, fmt.Errorf("playlist: a name is required")
+	}
 	writer, err := librarySourceAs[library.PlaylistWriter](s, libraryID, "cannot edit playlists")
 	if err != nil {
 		return library.Playlist{}, err

@@ -73,6 +73,51 @@ describe("Sidebar", () => {
     expect(body).toContain("Create library");
     expect(body).not.toContain('aria-haspopup="menu"');
     expect(body).not.toContain("No playlists yet.");
+    expect(body).not.toContain('aria-label="New playlist"');
+  });
+
+  it("renders the New playlist pill above the playlist list when editable", () => {
+    const { body } = render(Sidebar, {
+      props: {
+        libraries: [{ ...makeLibrary("lib-1", "Main Archive", 12), capabilities: ["playlist.edit"] }],
+        activeLibrary: "lib-1",
+        playlists: [makePlaylist("pl-1", "Late Night")],
+      },
+    });
+
+    const newBtnIndex = body.indexOf('aria-label="New playlist"');
+    const firstPlaylistIndex = body.indexOf("Late Night");
+    expect(newBtnIndex).toBeGreaterThan(-1);
+    expect(firstPlaylistIndex).toBeGreaterThan(newBtnIndex);
+    expect(body).toContain("rounded-full");
+    expect(body).toContain(">New playlist<");
+  });
+
+  it("hides the New playlist button when the active library lacks playlist.edit", () => {
+    const { body } = render(Sidebar, {
+      props: {
+        libraries: [{ ...makeLibrary("lib-1", "Readonly", 12), capabilities: ["playlist"] }],
+        activeLibrary: "lib-1",
+        playlists: [makePlaylist("pl-1", "Late Night")],
+      },
+    });
+
+    expect(body).not.toContain('aria-label="New playlist"');
+  });
+
+  it("renders icon-only circular New playlist button when collapsed", () => {
+    const { body } = render(Sidebar, {
+      props: {
+        width: 56,
+        libraries: [{ ...makeLibrary("lib-1", "Main Archive", 12), capabilities: ["playlist.edit"] }],
+        activeLibrary: "lib-1",
+        playlists: [],
+      },
+    });
+
+    expect(body).toContain('aria-label="New playlist"');
+    expect(body).toContain('title="New playlist"');
+    expect(body).not.toContain(">New playlist<");
   });
 
   it("renders honest loading and empty states for playlists", () => {

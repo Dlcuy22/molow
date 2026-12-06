@@ -69,7 +69,7 @@
         bind:this={field}
         value={value}
         oninput={(e) => (text = e.currentTarget.value)}
-        class="rounded-[4px] border border-line bg-bg px-2.5 py-1.5 text-xs text-fg transition-colors hover:bg-hover"
+        class="rounded-[4px] border border-line bg-bg px-2.5 py-1.5 text-xs text-fg transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         type="text"
         autocomplete="off"
         spellcheck="false"
@@ -78,13 +78,13 @@
     </label>
     <div class="mt-4 flex justify-end gap-2">
       <button
-        class="h-7 rounded-md px-3 text-[12px] text-muted transition-colors hover:bg-hover hover:text-fg"
+        class="h-7 rounded-md px-3 text-[12px] text-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         onclick={oncancel}
       >
         Cancel
       </button>
       <button
-        class="h-7 rounded-md bg-fg px-3 text-[12px] font-medium text-bg-dark transition-opacity disabled:opacity-40"
+        class="h-7 rounded-md bg-fg px-3 text-[12px] font-medium text-bg-dark transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-40"
         disabled={!canSubmit}
         onclick={submit}
       >

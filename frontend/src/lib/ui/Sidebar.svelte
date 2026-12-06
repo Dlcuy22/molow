@@ -19,6 +19,7 @@
     name: string;
     description?: string;
     status?: string;
+    capabilities?: string[];
     coverId: string;
     trackCount?: number;
   }
@@ -36,6 +37,7 @@
     onswitch = (_id: string) => {},
     onopenplaylist = (_list: Playlist) => {},
     onnewlibrary = () => {},
+    onnewplaylist = () => {},
     oneffects = () => {},
     onsettings = () => {},
     onwidthcommit = (_width: number) => {},
@@ -52,6 +54,7 @@
     onswitch?: (id: string) => void;
     onopenplaylist?: (list: Playlist) => void;
     onnewlibrary?: () => void;
+    onnewplaylist?: () => void;
     oneffects?: () => void;
     onsettings?: () => void;
     onwidthcommit?: (width: number) => void;
@@ -60,6 +63,12 @@
   const collapsed = $derived(width < 100);
   const currentLibrary = $derived(
     libraries.find((lib) => lib.id === activeLibrary) ?? libraries[0] ?? null,
+  );
+  const canCreatePlaylist = $derived(
+    Boolean(
+      currentLibrary &&
+        (!currentLibrary.capabilities || currentLibrary.capabilities.includes("playlist.edit")),
+    ),
   );
   const hasActivePlaylist = $derived(
     activePlaylistId !== "" && playlists.some((list) => list.id === activePlaylistId),
@@ -404,6 +413,24 @@
     {#if !collapsed}
       <div class="flex items-center justify-between px-3">
         <h2 class="text-[10px] text-muted">Playlists</h2>
+      </div>
+    {/if}
+    {#if canCreatePlaylist}
+      <div class={!collapsed ? "mt-2 px-3" : "px-3"}>
+        <button
+          type="button"
+          class="flex items-center justify-center rounded-full bg-surface text-fg transition-[background-color,transform] duration-120 hover:bg-hover active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {collapsed
+            ? 'mx-auto size-8'
+            : 'h-8 w-full gap-2 px-3 text-[12px] font-medium'}"
+          title="New playlist"
+          aria-label="New playlist"
+          onclick={onnewplaylist}
+        >
+          <Plus size="16" class="shrink-0" />
+          {#if !collapsed}
+            <span class="truncate">New playlist</span>
+          {/if}
+        </button>
       </div>
     {/if}
     <div class="scroll-thin mt-2 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-3">

@@ -334,3 +334,22 @@ func TestCoverAccentsCachesByCoverID(t *testing.T) {
 		t.Fatalf("cached CoverAccents = %v (err=%v), want %v", second, err, first)
 	}
 }
+
+func TestCreatePlaylistTrimsAndRejectsBlank(t *testing.T) {
+	ext := moloTestExt(t)
+	root := t.TempDir()
+	writeTestFiles(t, filepath.Join(root, "01"+ext))
+	svc, _ := newTestLibraries(t, root)
+
+	if _, err := svc.CreatePlaylist(defaultLibraryID, "   "); err == nil {
+		t.Fatal("CreatePlaylist with blank name = nil, want error")
+	}
+
+	pl, err := svc.CreatePlaylist(defaultLibraryID, "  Late Night  ")
+	if err != nil {
+		t.Fatalf("CreatePlaylist = %v", err)
+	}
+	if pl.Name != "Late Night" {
+		t.Fatalf("CreatePlaylist name = %q, want %q", pl.Name, "Late Night")
+	}
+}

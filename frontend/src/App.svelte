@@ -575,7 +575,7 @@
   }
 
   let renaming = $state<Playlist | null>(null);
-  let creatingPlaylist = $state<string[] | null>(null);
+  let creatingPlaylist = $state<{ refs: string[]; open?: boolean } | null>(null);
   let confirming = $state<{ title: string; body: string; confirmLabel?: string; run: () => void } | null>(null);
   let libraryDialog = $state<
     | { mode: "create"; initialKind: "local" | "ytm" | "navidrome" }
@@ -755,7 +755,7 @@
     createPlaylistWithTracks:
       $libraryId !== ""
         ? (refs) => {
-            creatingPlaylist = refs;
+            creatingPlaylist = { refs };
           }
         : undefined,
     albumRefs,
@@ -1134,6 +1134,7 @@
         name: l.name,
         description: l.description,
         status: l.status,
+        capabilities: l.capabilities,
         coverId: l.coverId || l.logoCovers[0] || "",
         trackCount: l.trackCount,
       }))}
@@ -1152,6 +1153,11 @@
         void openPlaylist(list);
       }}
       onnewlibrary={() => openCreateLibrary("local")}
+      onnewplaylist={() => {
+        if ($libraryId !== "") {
+          creatingPlaylist = { refs: [], open: true };
+        }
+      }}
       onwidthcommit={commitSidebarWidth}
       onnav={(next) => {
         closeYtmArtist();
@@ -1485,10 +1491,17 @@
     value=""
     confirmLabel="Create"
     onsubmit={(name) => {
-      const refs = creatingPlaylist;
+      const req = creatingPlaylist;
+      const targetLib = $libraryId;
       creatingPlaylist = null;
-      if (refs) {
-        void createPlaylistAndAdd(name, refs);
+      if (req) {
+        void createPlaylistAndAdd(name, req.refs).then((created) => {
+          if (req.open && created && created.id !== "" && $libraryId === targetLib) {
+            closeYtmArtist();
+            searchOpen = false;
+            void openPlaylist(created);
+          }
+        });
       }
     }}
     oncancel={() => (creatingPlaylist = null)}

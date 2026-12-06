@@ -996,11 +996,11 @@ export async function addToPlaylist(playlistID: string, refs: string[]): Promise
   }
 }
 
-export async function createPlaylistAndAdd(name: string, refs: string[]): Promise<void> {
+export async function createPlaylistAndAdd(name: string, refs: string[]): Promise<Playlist | null> {
   const id = get(libraryId);
   const trimmed = name.trim();
   if (id === "" || trimmed === "") {
-    return;
+    return null;
   }
   try {
     const created = toPlaylist(await PlayerService.CreatePlaylist(id, trimmed));
@@ -1009,6 +1009,8 @@ export async function createPlaylistAndAdd(name: string, refs: string[]): Promis
     }
     invalidateLibraryCache(id);
     await Promise.all([loadHome(), loadLibrary(currentLibraryTab, { force: true, silent: true })]);
+
+    return created;
   } catch (err) {
     showToast({
       key: "playlist-create",
@@ -1016,6 +1018,8 @@ export async function createPlaylistAndAdd(name: string, refs: string[]): Promis
       label: libraryErrorText(err, "Could not create that playlist"),
       icon: WarningCircle,
     });
+
+    return null;
   }
 }
 

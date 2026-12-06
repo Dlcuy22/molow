@@ -191,6 +191,9 @@ type PlayerService struct {
 	// transport simply stays inert.
 	systemMedia systemMediaState
 
+	// tray manages the desktop system tray icon and dynamic playback menu.
+	tray trayState
+
 	// appSettingsMu guards the persisted settings document, which the panel
 	// edits and the settings file stores. The engine's own copy is the source
 	// of truth for playback; this is the UI's view of it, kept so a save writes
@@ -502,6 +505,7 @@ func (s *PlayerService) pumpEvents() {
 			s.emitState(snap)
 			s.syncPresence(snap)
 			s.syncSystemMedia(snap)
+			s.syncTray(snap)
 		case <-ticker.C:
 			// A tick with no track is a wasted payload, but it is what lets the
 			// UI show a first "Ready" and recover if a push was ever missed.
@@ -513,6 +517,7 @@ func (s *PlayerService) pumpEvents() {
 			s.emitTick(snap)
 			s.syncPresence(snap)
 			s.syncSystemMedia(snap)
+			s.syncTray(snap)
 		}
 	}
 }

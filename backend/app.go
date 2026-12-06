@@ -30,10 +30,10 @@ const (
 )
 
 // Run builds the application, binds the service and blocks until it exits. The
-// embedded frontend is passed in rather than declared here: //go:embed cannot
-// reach a parent directory, so the directive has to sit in the root package
-// next to frontend/.
-func Run(assets embed.FS) {
+// embedded frontend and tray icon are passed in rather than declared here:
+// //go:embed cannot reach a parent directory, so the directives have to sit in
+// the root package next to frontend/ and build/.
+func Run(assets embed.FS, trayIcon []byte) {
 	// Attach to the launching terminal, if there is one, before the logger is
 	// built so slog captures the console's handles. A GUI launch with no parent
 	// console leaves stderr pointing nowhere and allocates nothing, so a
@@ -87,10 +87,14 @@ func Run(assets embed.FS) {
 	defer stopProfiler()
 
 	service := newPlayerService()
+	if !isServerBuild {
+		service.effectWindowPresent = desktopEffectWindowPresent
+	}
 
 	app := application.New(application.Options{
 		Name:        appName,
 		Description: appDescription,
+		OnShutdown:  service.stopTray,
 		// Wails' own lines (build info, platform info, the asset server's
 		// requests) go through the app's sinks, so the console and the log
 		// file see them like any other record. The redirect keeps them
@@ -109,13 +113,15 @@ func Run(assets embed.FS) {
 			// GNOME resolve the icon from <application id>.desktop, and GTK4
 			// has no per-window icon API. The id is also what the installed
 			// entry is named after, so bin/molo and a packaged molo agree.
-			ApplicationID: appID,
+			ApplicationID:                 appID,
+			DisableQuitOnLastWindowClosed: true,
 		},
 		Mac: application.MacOptions{
-			ApplicationShouldTerminateAfterLastWindowClosed: true,
+			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
 		Windows: application.WindowsOptions{
-			AdditionalBrowserArgs: profilerBrowserArgs,
+			AdditionalBrowserArgs:         profilerBrowserArgs,
+			DisableQuitOnLastWindowClosed: true,
 		},
 		Server: application.ServerOptions{
 			Host: "127.0.0.1",
@@ -128,10 +134,24 @@ func Run(assets embed.FS) {
 	// theme name so both surfaces agree.
 	setWindowIconName(appID)
 
+	initTray(app, service, trayIcon)
+
 	// The effect window is created on demand from the main window (see
 	// PlayerService.OpenEffectWindow). It is not created hidden here: a closed
 	// window leaves a stale handle, so the service looks it up by name and
 	// rebuilds it if it is gone.
+	newMainWindow(app, service)
+
+	if err := app.Run(); err != nil {
+		slog.Error("application exited", "error", err)
+		// os.Exit skips defers, so flush any suppressed repeat summary here too.
+		flushConsoleLog()
+		os.Exit(1)
+	}
+}
+
+func newMainWindow(app *application.App, service *PlayerService) *application.WebviewWindow {
+	service.setMainWindowMinimised(false)
 
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:             mainWindowName,
@@ -174,13 +194,33 @@ func Run(assets embed.FS) {
 	window.OnWindowEvent(events.Common.WindowFocus, func(*application.WindowEvent) {
 		service.notifyWindowFocused()
 	})
+	// Closing the main window tears down the WebView renderer instead of hiding
+	// it, freeing DOM/GPU memory while playback and the tray keep running.
+	window.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) {
+		service.setMainWindowMinimised(true)
+		service.SetAlbumPlayerOpen(false)
+		service.SetAlbumPlayerQueueOpen(false)
+		slog.Debug("window: main closed to tray")
+	})
 
-	if err := app.Run(); err != nil {
-		slog.Error("application exited", "error", err)
-		// os.Exit skips defers, so flush any suppressed repeat summary here too.
-		flushConsoleLog()
-		os.Exit(1)
+	return window
+}
+
+func showOrCreateMainWindow(app *application.App, service *PlayerService) {
+	if app == nil {
+		return
 	}
+	if w, ok := app.Window.GetByName(mainWindowName); ok {
+		if w.IsMinimised() {
+			w.UnMinimise()
+		}
+		w.Show()
+		w.Focus()
+		return
+	}
+	w := newMainWindow(app, service)
+	w.Show()
+	w.Focus()
 }
 
 // openEffectWindow shows the effect window, creating it the first time and
@@ -224,6 +264,16 @@ func (s *PlayerService) openEffectWindow() {
 // the tick keeps feeding; so does a service with no application (tests).
 // Only the window's existence is polled: IsVisible would synchronously hop
 // to the main thread at the tick's rate.
+func desktopEffectWindowPresent() bool {
+	app := application.Get()
+	if app == nil {
+		return true
+	}
+	_, ok := app.Window.GetByName(effectWindowName)
+
+	return ok
+}
+
 func effectWindowPresent() bool {
 	app := application.Get()
 	if app == nil {

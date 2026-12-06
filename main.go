@@ -9,6 +9,9 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
+//go:embed build/appicon.png
+var trayIcon []byte
+
 func main() {
-	backend.Run(assets)
+	backend.Run(assets, trayIcon)
 }

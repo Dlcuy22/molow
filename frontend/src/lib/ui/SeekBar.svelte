@@ -27,10 +27,37 @@
   let pendingSeek = $state<number | null>(null);
   let hovered = $state(false);
   let focused = $state(false);
+  let inputEl: HTMLInputElement | undefined = $state();
+  let pointerActive = false;
 
   const value = $derived(scrubbing ? scrubValue : (pendingSeek ?? position));
   const fill = $derived(fillFrac(value, 0, duration));
   const disabled = $derived(duration === 0);
+
+  function blurIfFocused() {
+    if (inputEl && typeof document !== "undefined" && document.activeElement === inputEl) {
+      inputEl.blur();
+    }
+  }
+
+  function releasePointerFocus() {
+    if (!pointerActive) return;
+    pointerActive = false;
+    blurIfFocused();
+  }
+
+  function onPointerDown() {
+    pointerActive = true;
+  }
+
+  function onClick(e: MouseEvent) {
+    // Drop pointer-acquired focus so ArrowUp/ArrowDown keep adjusting volume
+    // instead of seeking the range input; keyboard Tab focus is untouched.
+    if (e.detail > 0 || pointerActive) {
+      pointerActive = false;
+      blurIfFocused();
+    }
+  }
 
   // Only reposition the thumb while the user is interacting with the bar, so
   // 4 Hz playback ticks do not mutate `left` on an invisible (opacity: 0) node.
@@ -80,6 +107,38 @@
   const trackColor = $derived(tone === "fg" ? "bg-track/27" : "bg-track");
 </script>
 
+<svelte:window
+  onpointerup={releasePointerFocus}
+  onpointercancel={releasePointerFocus}
+  onblur={releasePointerFocus}
+/>
+
+{#snippet seekInput()}
+  <input
+    bind:this={inputEl}
+    class="seek-input absolute inset-0 m-0 h-full w-full cursor-pointer appearance-none bg-transparent opacity-0 disabled:cursor-default"
+    type="range"
+    min="0"
+    max={duration || 1}
+    step="1000"
+    value={value}
+    {disabled}
+    aria-label="Seek"
+    aria-valuetext="{formatTime(value)} of {formatTime(duration)}"
+    onpointerenter={() => (hovered = true)}
+    onpointerleave={() => (hovered = false)}
+    onpointerdown={onPointerDown}
+    onclick={onClick}
+    onfocus={() => (focused = true)}
+    onblur={() => {
+      focused = false;
+      pointerActive = false;
+    }}
+    oninput={onInput}
+    onchange={onCommit}
+  />
+{/snippet}
+
 {#if variant === "edge"}
   <!-- Docked bars have no second row, so the progress is the top edge. The hit
        area is taller than the line and the line grows on hover, which is where
@@ -99,23 +158,7 @@
         style="left: {thumbFill * 100}%"
       ></div>
     </div>
-    <input
-      class="seek-input absolute inset-0 m-0 h-full w-full cursor-pointer appearance-none bg-transparent opacity-0 disabled:cursor-default"
-      type="range"
-      min="0"
-      max={duration || 1}
-      step="1000"
-      value={value}
-      {disabled}
-      aria-label="Seek"
-      aria-valuetext="{formatTime(value)} of {formatTime(duration)}"
-      onpointerenter={() => (hovered = true)}
-      onpointerleave={() => (hovered = false)}
-      onfocus={() => (focused = true)}
-      onblur={() => (focused = false)}
-      oninput={onInput}
-      onchange={onCommit}
-    />
+    {@render seekInput()}
   </div>
 {:else}
   <div
@@ -132,22 +175,6 @@
         style="left: {thumbFill * 100}%"
       ></div>
     </div>
-    <input
-      class="seek-input absolute inset-0 m-0 h-full w-full cursor-pointer appearance-none bg-transparent opacity-0 disabled:cursor-default"
-      type="range"
-      min="0"
-      max={duration || 1}
-      step="1000"
-      value={value}
-      {disabled}
-      aria-label="Seek"
-      aria-valuetext="{formatTime(value)} of {formatTime(duration)}"
-      onpointerenter={() => (hovered = true)}
-      onpointerleave={() => (hovered = false)}
-      onfocus={() => (focused = true)}
-      onblur={() => (focused = false)}
-      oninput={onInput}
-      onchange={onCommit}
-    />
+    {@render seekInput()}
   </div>
 {/if}

@@ -143,4 +143,30 @@ describe("loadLibrary tab cache", () => {
 
     expect(get(libraryLoading)).toBe(true);
   });
+
+  it("evicts least-recently-used tab entries beyond the cap", async () => {
+    libraryFeedCall.mockImplementation((_id: string, tab: string) =>
+      Promise.resolve(makePage(`shelf-${tab}`)),
+    );
+    playlistsCall.mockResolvedValue([]);
+
+    for (let i = 0; i < 16; i++) {
+      await loadLibrary(`tab-${i}`);
+    }
+    expect(libraryFeedCall).toHaveBeenCalledTimes(16);
+
+    // Touch tab-0 so tab-1 becomes the oldest entry.
+    await loadLibrary("tab-0");
+    expect(libraryFeedCall).toHaveBeenCalledTimes(16);
+
+    // Loading a 17th distinct tab evicts tab-1, keeping tab-0 cached.
+    await loadLibrary("tab-16");
+    expect(libraryFeedCall).toHaveBeenCalledTimes(17);
+
+    await loadLibrary("tab-0");
+    expect(libraryFeedCall).toHaveBeenCalledTimes(17);
+
+    await loadLibrary("tab-1");
+    expect(libraryFeedCall).toHaveBeenCalledTimes(18);
+  });
 });

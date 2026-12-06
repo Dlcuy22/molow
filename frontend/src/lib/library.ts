@@ -60,8 +60,31 @@ export function closeImportSongModal(): void {
 let currentLibraryTab = "all";
 let playlistSeq = 0;
 let librarySeq = 0;
+const LIBRARY_TAB_CACHE_MAX = 16;
+const LIBRARY_PLAYLISTS_CACHE_MAX = 8;
 const libraryTabCache = new Map<string, Page>();
 const libraryPlaylistsCache = new Map<string, Playlist[]>();
+
+function getLRU<K, V>(map: Map<K, V>, key: K): V | undefined {
+  const hit = map.get(key);
+  if (hit !== undefined) {
+    map.delete(key);
+    map.set(key, hit);
+  }
+  return hit;
+}
+
+function setLRU<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= max) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) {
+      map.delete(oldest);
+    }
+  }
+  map.set(key, value);
+}
 
 /** invalidateLibraryCache drops cached tab pages so the next load fetches fresh data. */
 export function invalidateLibraryCache(id?: string): void {
@@ -456,8 +479,8 @@ export async function loadLibrary(
   }
   const cacheKey = `${id}:${tab}`;
   if (!force) {
-    const cachedPage = libraryTabCache.get(cacheKey);
-    const cachedLists = libraryPlaylistsCache.get(id);
+    const cachedPage = getLRU(libraryTabCache, cacheKey);
+    const cachedLists = getLRU(libraryPlaylistsCache, id);
     if (cachedPage !== undefined && cachedLists !== undefined) {
       librarySeq++;
       libraryPage.set(cachedPage);
@@ -478,8 +501,8 @@ export async function loadLibrary(
     ]);
     const mappedPage = toPage(page);
     const mappedLists = (lists ?? []).map(toPlaylist);
-    libraryTabCache.set(cacheKey, mappedPage);
-    libraryPlaylistsCache.set(id, mappedLists);
+    setLRU(libraryTabCache, cacheKey, mappedPage, LIBRARY_TAB_CACHE_MAX);
+    setLRU(libraryPlaylistsCache, id, mappedLists, LIBRARY_PLAYLISTS_CACHE_MAX);
     if (seq !== librarySeq) {
       return;
     }

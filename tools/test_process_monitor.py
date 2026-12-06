@@ -275,6 +275,24 @@ class ProcessMonitorProfilerTests(unittest.TestCase):
         finally:
             srv.close()
 
+    def test_resolve_out_target_defaults_to_debug_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path.cwd()
+            try:
+                import os
+                os.chdir(tmp)
+                started = pm.datetime(2026, 12, 6, 20, 20, 0)
+                resolved = pm.resolve_out_target(None, started)
+                self.assertEqual(
+                    Path(resolved),
+                    Path(".debug") / "molow-profile-stats-20261206-202000.json",
+                )
+                self.assertTrue((Path(tmp) / ".debug").is_dir())
+                self.assertEqual(pm.resolve_out_target("custom.json", started), "custom.json")
+                self.assertEqual(pm.resolve_out_target("-", started), "-")
+            finally:
+                os.chdir(cwd)
+
 
 if __name__ == "__main__":
     unittest.main()

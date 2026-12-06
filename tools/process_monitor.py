@@ -2007,7 +2007,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "-o", "--out",
         default=None,
-        help="JSON report/artifact path ('-' for stdout; auto-named in --profiler mode, omitted otherwise)",
+        help="JSON report/artifact path ('-' for stdout; defaults to .debug/molow-profile-stats-<timestamp>.json)",
     )
     parser.add_argument(
         "-p", "--profiler",
@@ -2085,15 +2085,21 @@ def resolve_initial_target(args: argparse.Namespace, should_stop, stream) -> tup
 
 
 def default_artifact_path(started: datetime) -> str:
-    return f"molow-profile-stats-{started.strftime('%Y%m%d-%H%M%S')}.json"
+    return str(Path(".debug") / f"molow-profile-stats-{started.strftime('%Y%m%d-%H%M%S')}.json")
+
+
+def resolve_out_target(out_arg: str | None, started: datetime) -> str:
+    if out_arg is not None:
+        return out_arg
+    target = default_artifact_path(started)
+    Path(target).parent.mkdir(parents=True, exist_ok=True)
+    return target
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     window_start = now_dt()
-    out_target = args.out
-    if args.profiler and out_target is None:
-        out_target = default_artifact_path(window_start)
+    out_target = resolve_out_target(args.out, window_start)
 
     # Keep stdout clean when JSON is written to '-'.
     stream = sys.stderr if out_target == "-" else sys.stdout

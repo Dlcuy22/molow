@@ -918,7 +918,8 @@ func updateTrack(tx *sql.Tx, id int64, t TrackRow, now int64) error {
 // so importing the same hit twice refreshes one row instead of duplicating it.
 func (s *Store) UpsertRemoteTrack(libraryID string, kind library.Kind, t TrackRow) (int64, error) {
 	now := time.Now().Unix()
-	_, err := s.db.Exec(
+	var id int64
+	err := s.db.QueryRow(
 		`INSERT INTO track
 		 (library_id, kind, native_id, title, artist, album, album_artist, genre,
 		  year, track_no, disc_no, duration_ms, cover_id, thumbnail_url, artist_id,
@@ -934,20 +935,11 @@ func (s *Store) UpsertRemoteTrack(libraryID string, kind library.Kind, t TrackRo
 		  thumbnail_url = COALESCE(NULLIF(excluded.thumbnail_url, ''), track.thumbnail_url),
 		  artist_id = COALESCE(NULLIF(excluded.artist_id, ''), track.artist_id),
 		  media_kind = COALESCE(NULLIF(excluded.media_kind, ''), track.media_kind),
-		  updated_at = excluded.updated_at`,
+		  updated_at = excluded.updated_at
+		 RETURNING id`,
 		libraryID, string(kind), t.NativeID, t.Title, t.Artist, t.Album,
 		t.AlbumArtist, t.Genre, t.Year, t.TrackNo, t.DiscNo, t.DurationMs,
 		t.CoverID, t.ThumbnailURL, t.ArtistID, t.MediaKind, now, now,
-	)
-	if err != nil {
-		return 0, err
-	}
-
-	// On a conflict LastInsertId is not the updated row, so read the id back by
-	// the identity the insert just wrote.
-	var id int64
-	err = s.db.QueryRow(
-		`SELECT id FROM track WHERE library_id = ? AND native_id = ?`, libraryID, t.NativeID,
 	).Scan(&id)
 
 	return id, err

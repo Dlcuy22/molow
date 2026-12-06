@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -635,11 +636,15 @@ func (s *Store) UpsertRemotePlaylist(libraryID, name, remoteID string, owned boo
 	if remoteID == "" {
 		return s.CreatePlaylist(libraryID, name)
 	}
-	var id string
+	var (
+		id            string
+		existingName  string
+		existingOwned int
+	)
 	err := s.db.QueryRow(
-		`SELECT id FROM playlist WHERE library_id = ? AND remote_id = ? LIMIT 1`,
+		`SELECT id, name, owned FROM playlist WHERE library_id = ? AND remote_id = ? LIMIT 1`,
 		libraryID, remoteID,
-	).Scan(&id)
+	).Scan(&id, &existingName, &existingOwned)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s.createPlaylistWithRemoteOwned(libraryID, name, remoteID, owned)
 	}
@@ -650,11 +655,22 @@ func (s *Store) UpsertRemotePlaylist(libraryID, name, remoteID string, owned boo
 	if owned {
 		ownedInt = 1
 	}
-	if _, err := s.db.Exec(
-		`UPDATE playlist SET name = ?, owned = ?, updated_at = ? WHERE id = ?`,
-		name, ownedInt, time.Now().Unix(), id,
-	); err != nil {
-		return library.Playlist{}, err
+	// Avoid bumping updated_at when sync sees an unchanged playlist so it does
+	// not jump ahead of older catalogue entries.
+	if existingName != name {
+		if _, err := s.db.Exec(
+			`UPDATE playlist SET name = ?, owned = ?, updated_at = ? WHERE id = ?`,
+			name, ownedInt, time.Now().Unix(), id,
+		); err != nil {
+			return library.Playlist{}, err
+		}
+	} else if existingOwned != ownedInt {
+		if _, err := s.db.Exec(
+			`UPDATE playlist SET owned = ? WHERE id = ?`,
+			ownedInt, id,
+		); err != nil {
+			return library.Playlist{}, err
+		}
 	}
 	return library.Playlist{ID: id, LibraryID: libraryID, Name: name, RemoteID: remoteID, Owned: owned}, nil
 }
@@ -867,13 +883,9 @@ func (s *Store) ReplacePlaylistEntries(playlistID string, refs []string) error {
 	if err := tx.QueryRow(`SELECT library_id FROM playlist WHERE id = ?`, playlistID).Scan(&libraryID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM playlist_entry WHERE playlist_id = ?`, playlistID); err != nil {
-		return err
-	}
 
-	now := time.Now().Unix()
 	seen := make(map[int64]bool, len(refs))
-	pos := 0
+	targetIDs := make([]int64, 0, len(refs))
 	for _, ref := range refs {
 		id, err := refTrackIDInLibrary(tx, libraryID, ref)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -886,17 +898,74 @@ func (s *Store) ReplacePlaylistEntries(playlistID string, refs []string) error {
 			continue
 		}
 		seen[id] = true
+		targetIDs = append(targetIDs, id)
+	}
+
+	rows, err := tx.Query(
+		`SELECT track_id, added_at FROM playlist_entry WHERE playlist_id = ? ORDER BY position ASC`,
+		playlistID,
+	)
+	if err != nil {
+		return err
+	}
+	var existingIDs []int64
+	addedAtByID := make(map[int64]int64)
+	for rows.Next() {
+		var (
+			trackID int64
+			addedAt int64
+		)
+		if err := rows.Scan(&trackID, &addedAt); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		existingIDs = append(existingIDs, trackID)
+		if _, ok := addedAtByID[trackID]; !ok {
+			addedAtByID[trackID] = addedAt
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	_ = rows.Close()
+
+	if slices.Equal(existingIDs, targetIDs) {
+		return nil
+	}
+
+	membershipChanged := len(existingIDs) != len(targetIDs) || len(addedAtByID) != len(targetIDs)
+	if !membershipChanged {
+		for _, id := range targetIDs {
+			if _, ok := addedAtByID[id]; !ok {
+				membershipChanged = true
+				break
+			}
+		}
+	}
+
+	if _, err := tx.Exec(`DELETE FROM playlist_entry WHERE playlist_id = ?`, playlistID); err != nil {
+		return err
+	}
+
+	now := time.Now().Unix()
+	for pos, id := range targetIDs {
+		entryAddedAt := now
+		if prev, ok := addedAtByID[id]; ok && prev > 0 {
+			entryAddedAt = prev
+		}
 		if _, err := tx.Exec(
 			`INSERT INTO playlist_entry (playlist_id, position, track_id, added_at)
 			 VALUES (?, ?, ?, ?)`,
-			playlistID, pos, id, now,
+			playlistID, pos, id, entryAddedAt,
 		); err != nil {
 			return err
 		}
-		pos++
 	}
-	if _, err := tx.Exec(`UPDATE playlist SET updated_at = ? WHERE id = ?`, now, playlistID); err != nil {
-		return err
+	if membershipChanged {
+		if _, err := tx.Exec(`UPDATE playlist SET updated_at = ? WHERE id = ?`, now, playlistID); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/dlcuy22/molow/internal/artwork"
 	"github.com/dlcuy22/molow/internal/library"
@@ -654,6 +655,10 @@ func TestToggleLikeRoutesToActiveYTMLibraryAndUpsertsTrack(t *testing.T) {
 		t.Fatalf("CreateYTMLibraryWithCookie: %v", err)
 	}
 	<-initSyncDone
+	deadline := time.Now().Add(2 * time.Second)
+	for svc.isScanningLibrary(ytmLib.ID) && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
 	lm, err := store.UpsertRemotePlaylist(ytmLib.ID, "Liked Music", "LM", false)
 	if err != nil {
 		t.Fatal(err)

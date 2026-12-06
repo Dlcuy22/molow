@@ -1289,3 +1289,105 @@ func TestReconcileLibraryLikesAndPruneOrphanedRemoteTracks(t *testing.T) {
 		}
 	}
 }
+
+func TestSyncPreservesUnchangedPlaylistOrder(t *testing.T) {
+	s := newTestStore(t)
+	if _, err := s.AddLibrary(library.Library{ID: "ytm_order", Kind: library.KindYTM, Name: "YTM"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertRemoteTrack("ytm_order", library.KindYTM, TrackRow{NativeID: "v1", Title: "One"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertRemoteTrack("ytm_order", library.KindYTM, TrackRow{NativeID: "v2", Title: "Two"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertRemoteTrack("ytm_order", library.KindYTM, TrackRow{NativeID: "v3", Title: "Three"}); err != nil {
+		t.Fatal(err)
+	}
+
+	older, err := s.UpsertRemotePlaylist("ytm_order", "Older", "PLold", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer, err := s.UpsertRemotePlaylist("ytm_order", "Newer", "PLnew", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Backdate Older so Playlists() deterministically puts Newer first, Older second.
+	if _, err := s.db.Exec(`UPDATE playlist SET updated_at = 1000 WHERE id = ?`, older.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE playlist SET updated_at = 2000 WHERE id = ?`, newer.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	r1 := library.ScopedRemoteRef(library.KindYTM, "ytm_order", "v1")
+	r2 := library.ScopedRemoteRef(library.KindYTM, "ytm_order", "v2")
+	r3 := library.ScopedRemoteRef(library.KindYTM, "ytm_order", "v3")
+	if err := s.ReplacePlaylistEntries(older.ID, []string{r1, r2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE playlist SET updated_at = 1000 WHERE id = ?`, older.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE playlist_entry SET added_at = 500 WHERE playlist_id = ?`, older.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unchanged UpsertRemotePlaylist (and ownership-only reconciliation) must not bump updated_at.
+	if _, err := s.UpsertRemotePlaylist("ytm_order", "Older", "PLold", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertRemotePlaylist("ytm_order", "Older", "PLold", true); err != nil {
+		t.Fatal(err)
+	}
+	// Identical ReplacePlaylistEntries and reorder-only ReplacePlaylistEntries must not bump updated_at.
+	if err := s.ReplacePlaylistEntries(older.ID, []string{r1, r2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReplacePlaylistEntries(older.ID, []string{r2, r1}); err != nil {
+		t.Fatal(err)
+	}
+
+	var updatedAt int64
+	if err := s.db.QueryRow(`SELECT updated_at FROM playlist WHERE id = ?`, older.ID).Scan(&updatedAt); err != nil {
+		t.Fatal(err)
+	}
+	if updatedAt != 1000 {
+		t.Fatalf("older playlist updated_at = %d after unchanged sync, want 1000", updatedAt)
+	}
+
+	var minAddedAt int64
+	if err := s.db.QueryRow(`SELECT MIN(added_at) FROM playlist_entry WHERE playlist_id = ?`, older.ID).Scan(&minAddedAt); err != nil {
+		t.Fatal(err)
+	}
+	if minAddedAt != 500 {
+		t.Fatalf("surviving entry added_at = %d after reorder, want 500", minAddedAt)
+	}
+
+	lists, err := s.Playlists("ytm_order")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lists) != 2 || lists[0].ID != newer.ID || lists[1].ID != older.ID {
+		t.Fatalf("Playlists order after unchanged sync = [%s, %s], want [%s, %s]", lists[0].ID, lists[1].ID, newer.ID, older.ID)
+	}
+
+	// Adding a track must bump updated_at and move the updated playlist ahead.
+	if err := s.ReplacePlaylistEntries(older.ID, []string{r2, r1, r3}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRow(`SELECT updated_at FROM playlist WHERE id = ?`, older.ID).Scan(&updatedAt); err != nil {
+		t.Fatal(err)
+	}
+	if updatedAt <= 2000 {
+		t.Fatalf("older playlist updated_at = %d after adding a track, want > 2000", updatedAt)
+	}
+	lists, err = s.Playlists("ytm_order")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lists) != 2 || lists[0].ID != older.ID {
+		t.Fatalf("Playlists order after track addition = [%s, %s], want %s first", lists[0].ID, lists[1].ID, older.ID)
+	}
+}

@@ -19,6 +19,8 @@
   import PlaylistCard from "../lib/ui/PlaylistCard.svelte";
   import PlaylistView from "../lib/ui/PlaylistView.svelte";
   import TrackTile from "../lib/ui/TrackTile.svelte";
+  import { librarySyncRev } from "../lib/library";
+  import { stabilizeSyncedOrder } from "../lib/catalogue-order";
   import { sessionState } from "../lib/store";
   import { orderPinned, type Pin } from "../lib/pins";
 
@@ -167,10 +169,87 @@
       void triggerRefreshShake();
     }
   }
-  const albums = $derived(shelves.find((s) => s.kind === "albums")?.albums ?? []);
-  const artists = $derived(shelves.find((s) => s.kind === "artists")?.artists ?? []);
-  const playlists = $derived(shelves.find((s) => s.kind === "playlists")?.playlists ?? []);
-  const tracks = $derived(shelves.flatMap((s) => s.items));
+  let albums = $state.raw<Album[]>([]);
+  let artists = $state.raw<Artist[]>([]);
+  let playlists = $state.raw<Playlist[]>([]);
+  let tracks = $state.raw<Track[]>([]);
+
+  let prevLibId = "";
+  let prevFilter = "";
+  let prevShelves: Shelf[] | undefined;
+  let prevRefreshing = false;
+  let lastSyncRev = -1;
+  let stabilizeNextShelves = false;
+  let albumOrder: string[] = [];
+  let artistOrder: string[] = [];
+  let playlistOrder: string[] = [];
+  let trackOrder: string[] = [];
+
+  // Keep existing catalogue order when a sync finishes without adding or
+  // removing entries so untouched rows do not jump behind pinned items.
+  $effect.pre(() => {
+    const curLibId = library?.id ?? "";
+    const curFilter = filter;
+    const curShelves = shelves;
+    const curRefreshing = isRefreshing;
+    const curSyncRev = $librarySyncRev;
+
+    if (curRefreshing && !prevRefreshing) {
+      stabilizeNextShelves = true;
+    }
+    prevRefreshing = curRefreshing;
+
+    if (lastSyncRev < 0) {
+      lastSyncRev = curSyncRev;
+    } else if (curSyncRev !== lastSyncRev) {
+      lastSyncRev = curSyncRev;
+      stabilizeNextShelves = true;
+    }
+
+    const nextAlbums = curShelves.find((s) => s.kind === "albums")?.albums ?? [];
+    const nextArtists = curShelves.find((s) => s.kind === "artists")?.artists ?? [];
+    const nextPlaylists = curShelves.find((s) => s.kind === "playlists")?.playlists ?? [];
+    const nextTracks = curShelves.flatMap((s) => s.items);
+
+    const contextChanged = curLibId !== prevLibId || curFilter !== prevFilter;
+    if (contextChanged) {
+      prevLibId = curLibId;
+      prevFilter = curFilter;
+      prevShelves = curShelves;
+      stabilizeNextShelves = curRefreshing;
+      albums = nextAlbums;
+      artists = nextArtists;
+      playlists = nextPlaylists;
+      tracks = nextTracks;
+      albumOrder = nextAlbums.map((a) => a.id);
+      artistOrder = nextArtists.map((a) => a.id);
+      playlistOrder = nextPlaylists.map((p) => p.id);
+      trackOrder = nextTracks.map((t) => t.ref);
+      return;
+    }
+
+    if (curShelves !== prevShelves) {
+      const preserve = stabilizeNextShelves || curRefreshing;
+      stabilizeNextShelves = false;
+      prevShelves = curShelves;
+
+      const al = stabilizeSyncedOrder(albumOrder, nextAlbums, (a) => a.id, preserve);
+      albums = al.items;
+      albumOrder = al.keys;
+
+      const ar = stabilizeSyncedOrder(artistOrder, nextArtists, (a) => a.id, preserve);
+      artists = ar.items;
+      artistOrder = ar.keys;
+
+      const pl = stabilizeSyncedOrder(playlistOrder, nextPlaylists, (p) => p.id, preserve);
+      playlists = pl.items;
+      playlistOrder = pl.keys;
+
+      const tr = stabilizeSyncedOrder(trackOrder, nextTracks, (t) => t.ref, preserve);
+      tracks = tr.items;
+      trackOrder = tr.keys;
+    }
+  });
 
   const pins = $derived(($sessionState.pins ?? []) as Pin[]);
 

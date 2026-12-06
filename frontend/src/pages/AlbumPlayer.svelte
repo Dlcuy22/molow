@@ -71,6 +71,8 @@
     onopenArtist,
     oneffects = () => {},
     onsettings = () => {},
+    onentered = () => {},
+    onexited = () => {},
   }: {
     snap: Snapshot;
     lyrics?: Lyrics | null;
@@ -89,6 +91,8 @@
     onopenArtist?: (path: string, artist: string, artistId: string) => void;
     oneffects?: () => void;
     onsettings?: () => void;
+    onentered?: () => void;
+    onexited?: () => void;
   } = $props();
 
   const queue = $derived(snap.queue ?? []);
@@ -125,7 +129,7 @@
   const trackVideoSrc = $derived(
     videoStreamUrl(snap.path, videoQuality, $videoBaseUrl, Boolean(snap.hasVideo)),
   );
-  const videoSrc = $derived(open && !$windowMinimized ? trackVideoSrc : null);
+  const videoSrc = $derived(!$windowMinimized ? trackVideoSrc : null);
 
   let stageEl = $state<HTMLDivElement | null>(null);
   let videoWrapEl = $state<HTMLDivElement | null>(null);
@@ -149,7 +153,12 @@
 
   const videoActive = $derived(Boolean(videoSrc && videoReady && !videoFailed));
   const videoLoading = $derived(Boolean(videoSrc && !videoFailed && (!videoReady || videoWaiting)));
-  const isPortraitVideo = $derived(videoDims !== null && videoDims.height > videoDims.width);
+  const inlineVideo = $derived(videoActive && !videoFullscreen);
+  const videoAspectRatio = $derived(
+    videoDims && videoDims.width > 0 && videoDims.height > 0
+      ? videoDims.width / videoDims.height
+      : 1,
+  );
   const videoAspect = $derived(
     videoDims ? `${videoDims.width} / ${videoDims.height}` : "1 / 1",
   );
@@ -159,7 +168,7 @@
   });
 
   $effect(() => {
-    if (videoFullscreen && (!open || !trackVideoSrc || videoFailed)) {
+    if (videoFullscreen && (!trackVideoSrc || videoFailed)) {
       videoFullscreen = false;
     }
   });
@@ -762,6 +771,23 @@
     }
     return "0";
   });
+  const stageWidthClass = $derived.by(() => {
+    if (videoFullscreen) {
+      return "absolute inset-0 z-10";
+    }
+    if (videoActive) {
+      if (centerPlayer) {
+        return queueVisible
+          ? "player-stage absolute left-1/2 top-1/2 w-[clamp(320px,42vw,760px)]"
+          : "player-stage absolute left-1/2 top-1/2 w-[clamp(320px,48vw,820px)]";
+      }
+      return "player-stage absolute left-1/2 top-1/2 w-[clamp(300px,38vw,700px)]";
+    }
+    return "player-stage absolute left-1/2 top-1/2 w-[clamp(240px,min(28.2vw,50vh),520px)]";
+  });
+  const videoMaxH = $derived(
+    centerPlayer ? "clamp(240px, 56vh, 560px)" : "clamp(220px, 52vh, 520px)",
+  );
   // lyricsFade masks the bottom of the lyrics column, transparent under the
   // band and solid above it, so scrolled text dissolves into the visualizer.
   const lyricsFade = [
@@ -770,6 +796,7 @@
   ].join("; ");
 
   let viewport: HTMLDivElement | undefined = $state();
+  let lyricsListEl: HTMLDivElement | undefined = $state();
   let pairEls: HTMLDivElement[] = [];
 
   // The lyric column scrolls like a document: any wheel, touch drag or scroll
@@ -905,7 +932,16 @@
   });
 
   // Re-anchor the active lyric immediately when queueVisible reflows the column
-  // width so the viewport never jumps to a stale scroll offset before the next line.
+  // width or while the padding ease wraps lines, so the viewport never jumps
+  // or drifts off the active line.
+  function anchorActiveLyric() {
+    if (!lyricsVisible || userScrolling || showSpinner || glideRaf !== undefined) return;
+    const el = pairEls[active];
+    if (el && el.isConnected) {
+      snapCenterOn(el);
+    }
+  }
+
   let prevQueueVisible = untrack(() => queueVisible);
   $effect(() => {
     const nextQueue = queueVisible;
@@ -920,6 +956,22 @@
     });
   });
 
+  $effect(() => {
+    const list = lyricsListEl;
+    if (!list || typeof ResizeObserver === "undefined") return;
+    let first = true;
+    const ro = new ResizeObserver(() => {
+      // Skip initial observe fire; the active-line $effect handles mount positioning.
+      if (first) {
+        first = false;
+        return;
+      }
+      untrack(anchorActiveLyric);
+    });
+    ro.observe(list);
+    return () => ro.disconnect();
+  });
+
   // The pointer dims out when the mouse rests: the artwork shows clean while
   // the hand is still. Any input, a move, a press, a wheel turn or a key
   // wakes it again.
@@ -932,6 +984,58 @@
     clearTimeout(cursorTimer);
     cursorTimer = setTimeout(() => (cursorIdle = true), CURSOR_IDLE_MS);
   }
+
+  let sheetEl = $state<HTMLDivElement | null>(null);
+  let enterRaf = 0;
+
+  function cancelEnterRaf() {
+    if (enterRaf !== 0) {
+      cancelAnimationFrame(enterRaf);
+      enterRaf = 0;
+    }
+  }
+
+  function handleSheetAnimationEnd(e: AnimationEvent) {
+    if (e.target !== e.currentTarget || e.animationName !== "sheet-in" || !open) {
+      return;
+    }
+    cancelEnterRaf();
+    // Wait one compositor frame after animationend so the final translateY(0)
+    // frame has painted before the caller hides the background shell.
+    enterRaf = requestAnimationFrame(() => {
+      enterRaf = 0;
+      if (open) onentered();
+    });
+  }
+
+  function handleSheetTransitionEnd(e: TransitionEvent) {
+    if (e.target !== e.currentTarget || e.propertyName !== "transform" || open) {
+      return;
+    }
+    onexited();
+  }
+
+  $effect(() => {
+    const el = sheetEl;
+    if (!el) return;
+    if (open) {
+      if (
+        getComputedStyle(el).animationName === "none" ||
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+      ) {
+        onentered();
+      }
+    } else {
+      cancelEnterRaf();
+      if (
+        getComputedStyle(el).transitionDuration === "0s" ||
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+      ) {
+        onexited();
+      }
+    }
+    return cancelEnterRaf;
+  });
 
   // The idle clock runs from the moment the sheet is up and is torn down with
   // it, so a closing sheet never leaves the pointer hidden.
@@ -972,10 +1076,13 @@
 {/snippet}
 
 <div
+  bind:this={sheetEl}
   class="album-sheet relative h-full w-full overflow-clip text-fg"
   class:open
   class:cursor-idle={cursorIdle}
   style="background:{background}; --video-fs-duration:{VIDEO_FULLSCREEN_DURATION_MS}ms"
+  onanimationend={handleSheetAnimationEnd}
+  ontransitionend={handleSheetTransitionEnd}
 >
   {#if bgGenerator === "image" && heldCoverId !== ""}
     <PlayerBackdrop
@@ -1023,9 +1130,7 @@
 
   <div
     bind:this={stageEl}
-    class={videoFullscreen
-      ? "absolute inset-0 z-10"
-      : "player-stage absolute left-1/2 top-1/2 w-[clamp(240px,min(28.2vw,50vh),520px)]"}
+    class={stageWidthClass}
     style={videoFullscreen ? undefined : `transform: translate3d(${playerStageX}, -50%, 0)`}
   >
       {#if !videoActive}
@@ -1057,11 +1162,10 @@
               ? "absolute inset-0 overflow-hidden"
               : "pointer-events-none absolute h-px w-px overflow-hidden opacity-0"
             : videoActive
-              ? isPortraitVideo
-                ? "group relative mx-auto h-[clamp(240px,min(28.2vw,50vh),520px)] max-w-full overflow-hidden bg-black/40"
-                : "group relative w-full overflow-hidden bg-black/40"
+              ? "group relative mx-auto max-w-full overflow-hidden bg-black/40"
               : "pointer-events-none absolute h-px w-px overflow-hidden opacity-0"}
-          style:aspect-ratio={!videoFullscreen && videoActive ? videoAspect : undefined}
+          style:aspect-ratio={inlineVideo ? videoAspect : undefined}
+          style:width={inlineVideo ? `min(100%, calc(${videoMaxH} * ${videoAspectRatio}))` : undefined}
         >
         {#key videoSrc}
           <video
@@ -1162,20 +1266,25 @@
 
       <div
         class={videoFullscreen
-          ? `absolute bottom-0 left-0 z-10 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-6 pt-16 pb-5 transition-[opacity,right] duration-200 ${queueVisible ? 'right-[var(--queue-pane-w)]' : 'right-0'} ${cursorIdle ? 'pointer-events-none opacity-0' : 'opacity-100'}`
+          ? `video-fs-hud absolute bottom-0 left-0 z-10 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-6 pt-16 pb-5 ${cursorIdle ? 'pointer-events-none opacity-0' : 'opacity-100'}`
           : ""}
+        class:queue-open={videoFullscreen && queueVisible}
       >
       <div class="{videoFullscreen ? '' : 'mt-[clamp(10px,1.2vh,16px)]'} flex items-center gap-2">
         <div class="min-w-0 flex-1">
           <Marquee
             text={snap.title || "Nothing playing"}
             selectable={snap.title !== ""}
-            class="font-display text-[clamp(20px,1.55vw,28px)] font-[600] leading-tight"
+            class="font-display {inlineVideo
+              ? 'text-[clamp(22px,1.85vw,34px)]'
+              : 'text-[clamp(20px,1.55vw,28px)]'} font-[600] leading-tight"
           />
         </div>
         <button
           type="button"
-          class="dock-btn dock-chip grid size-[1.7em] shrink-0 place-items-center rounded-md text-[clamp(18px,1.45vw,22px)] text-fg transition-[color,opacity,background-color] hover:opacity-100 disabled:text-disabled disabled:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          class="dock-btn dock-chip grid size-[1.7em] shrink-0 place-items-center rounded-md {inlineVideo
+            ? 'text-[clamp(20px,1.7vw,28px)]'
+            : 'text-[clamp(18px,1.45vw,22px)]'} text-fg transition-[color,opacity,background-color] hover:opacity-100 disabled:text-disabled disabled:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           class:opacity-65={!liked}
           disabled={snap.path === ""}
           aria-label={liked ? "Unlike" : "Like"}
@@ -1189,16 +1298,28 @@
       {#if onopenArtist && snap.path.startsWith("ytm:") && snap.artist}
         <button
           type="button"
-          class="max-w-full cursor-pointer truncate rounded-sm text-left text-[clamp(12px,0.95vw,16px)] leading-tight text-fg/56 transition-colors hover:text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          class="max-w-full cursor-pointer truncate rounded-sm text-left {inlineVideo
+            ? 'text-[clamp(13px,1.1vw,19px)]'
+            : 'text-[clamp(12px,0.95vw,16px)]'} leading-tight text-fg/56 transition-colors hover:text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           onclick={() => onopenArtist(snap.path, snap.artist, snap.artistId)}
         >
           {snap.artist}
         </button>
       {:else}
-        <p class="truncate text-[clamp(12px,0.95vw,16px)] leading-tight text-fg/56">{snap.artist}</p>
+        <p
+          class="truncate {inlineVideo
+            ? 'text-[clamp(13px,1.1vw,19px)]'
+            : 'text-[clamp(12px,0.95vw,16px)]'} leading-tight text-fg/56"
+        >
+          {snap.artist}
+        </p>
       {/if}
 
-      <div class="mt-[clamp(14px,1.8vh,22px)] flex items-center justify-between text-[clamp(10px,0.8vw,13px)] tabular-nums">
+      <div
+        class="flex items-center justify-between tabular-nums {inlineVideo
+          ? 'mt-[clamp(16px,2vh,26px)] text-[clamp(11px,0.92vw,15px)]'
+          : 'mt-[clamp(14px,1.8vh,22px)] text-[clamp(10px,0.8vw,13px)]'}"
+      >
         <span>{formatTime(position)}</span>
         <span>{formatTime(remaining)}</span>
       </div>
@@ -1211,7 +1332,11 @@
         />
       </div>
 
-      <div class="mx-auto mt-[clamp(14px,1.8vh,22px)] flex w-[clamp(240px,22vw,340px)] max-w-full items-center justify-between text-[clamp(24px,2.05vw,32px)]">
+      <div
+        class="mx-auto flex max-w-full items-center justify-between {inlineVideo
+          ? 'mt-[clamp(16px,2vh,26px)] w-[clamp(280px,28vw,460px)] text-[clamp(28px,2.5vw,40px)]'
+          : 'mt-[clamp(14px,1.8vh,22px)] w-[clamp(240px,22vw,340px)] text-[clamp(24px,2.05vw,32px)]'}"
+      >
         <button
           class="dock-btn dock-chip -m-[0.22em] grid size-[1.5em] place-items-center rounded-md text-fg transition-[color,opacity,background-color] hover:opacity-100 disabled:text-disabled disabled:opacity-100"
           class:opacity-50={!snap.shuffled}
@@ -1302,6 +1427,7 @@
         </div>
       {:else if lines.length > 0}
         <div
+          bind:this={lyricsListEl}
           class="flex flex-col gap-[clamp(20px,2.6vh,34px)] py-[calc(50vh-22px)] pl-2 pr-[clamp(8px,2vw,40px)]"
           in:fade={{ duration: SPINNER_FADE_MS }}
         >
@@ -1452,9 +1578,10 @@
     {@const activeLine = lines[active]}
     {@const activeTiers = lyricTiers(activeLine)}
     <div
-      class="pointer-events-none absolute left-0 z-10 flex justify-center px-6 transition-[bottom,right,opacity] duration-200 ease-out {queueVisible
-        ? 'right-[var(--queue-pane-w)]'
-        : 'right-0'} {cursorIdle ? 'bottom-5' : 'bottom-[clamp(132px,19vh,168px)]'}"
+      class="video-fs-lyrics pointer-events-none absolute left-0 z-10 flex justify-center px-6 {cursorIdle
+        ? 'bottom-5'
+        : 'bottom-[clamp(132px,19vh,168px)]'}"
+      class:queue-open={queueVisible}
       aria-live="off"
     >
       <div
@@ -1515,31 +1642,75 @@
 <style>
   .album-sheet {
     --queue-pane-w: clamp(256px, 21vw, 310px);
+    --queue-duration: 120ms;
+    --queue-enter-ease: cubic-bezier(0, 0, 0.58, 1);
+    --queue-exit-ease: cubic-bezier(0.42, 0, 1, 1);
   }
 
   .video-fs-backdrop {
     transition: opacity var(--video-fs-duration, 420ms) cubic-bezier(0.22, 1, 0.36, 1);
   }
 
+  .video-fs-hud {
+    right: 0;
+    transition:
+      opacity 200ms ease,
+      right var(--queue-duration) var(--queue-exit-ease);
+  }
+
+  .video-fs-hud.queue-open {
+    right: var(--queue-pane-w);
+    transition:
+      opacity 200ms ease,
+      right var(--queue-duration) var(--queue-enter-ease);
+  }
+
+  .video-fs-lyrics {
+    right: 0;
+    transition:
+      bottom 200ms ease-out,
+      opacity 200ms ease-out,
+      right var(--queue-duration) var(--queue-exit-ease);
+  }
+
+  .video-fs-lyrics.queue-open {
+    right: var(--queue-pane-w);
+    transition:
+      bottom 200ms ease-out,
+      opacity 200ms ease-out,
+      right var(--queue-duration) var(--queue-enter-ease);
+  }
+
   .player-stage {
     will-change: transform;
     backface-visibility: hidden;
-    transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition:
+      transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
+      width 300ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .lyrics-pane {
     padding-left: 6vw;
     padding-right: 2.25rem;
-    transition: opacity 300ms ease-out;
+    transition:
+      opacity 300ms ease-out,
+      padding-left var(--queue-duration) var(--queue-exit-ease),
+      padding-right var(--queue-duration) var(--queue-exit-ease);
   }
 
   .lyrics-pane.queue-open {
     padding-left: 0;
     padding-right: calc(var(--queue-pane-w) + 1.5rem);
+    transition:
+      opacity 300ms ease-out,
+      padding-left var(--queue-duration) var(--queue-enter-ease),
+      padding-right var(--queue-duration) var(--queue-enter-ease);
   }
 
   @media (prefers-reduced-motion: reduce) {
     .video-fs-backdrop,
+    .video-fs-hud,
+    .video-fs-lyrics,
     .player-stage,
     .lyrics-pane {
       transition: none;

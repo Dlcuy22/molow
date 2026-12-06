@@ -105,6 +105,8 @@ describe("AlbumPlayerQueue", () => {
     expect(body).not.toContain("drop-shadow-");
     expect(body).not.toContain("border-l");
     expect(body).not.toMatch(/<aside[^>]*bg-surface/);
+    expect(body).toMatch(/<aside[^>]*class="[^"]*\bopen\b/);
+    expect(body).not.toMatch(/<aside[^>]*opacity:/);
   });
 
   it("uses spectrum bars when useSpectrumBars is true while playing", () => {

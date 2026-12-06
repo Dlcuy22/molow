@@ -190,7 +190,6 @@
   let playerMounted = $state(false);
   let playerCovered = $state(false);
   let playerTimer: ReturnType<typeof setTimeout> | undefined;
-  let coverTimer: ReturnType<typeof setTimeout> | undefined;
 
   let lyricsDoc = $state<{ path: string; doc: Lyrics | null }>({ path: "", doc: null });
   let lyricsSettledPath = $state("");
@@ -516,14 +515,23 @@
 
   function showPlayer() {
     clearTimeout(playerTimer);
-    clearTimeout(coverTimer);
+    playerCovered = false;
     playerOpen = true;
     playerMounted = true;
-    coverTimer = setTimeout(() => {
-      if (playerOpen) {
-        playerCovered = true;
-      }
-    }, 340);
+  }
+
+  function finishEnterPlayer() {
+    if (playerOpen) {
+      playerCovered = true;
+    }
+  }
+
+  function finishClosePlayer() {
+    clearTimeout(playerTimer);
+    if (!playerOpen) {
+      playerMounted = false;
+      playerVideoFullscreen = false;
+    }
   }
 
   function openPlayer() {
@@ -542,18 +550,12 @@
   }
 
   // closePlayer lowers the sheet before unmounting it: the CSS transition owns
-  // the motion, and the timeout only decides when the node can go away.
+  // the motion, and the timer only acts as a fallback if transitionend is skipped.
   function closePlayer() {
-    clearTimeout(coverTimer);
     playerCovered = false;
     playerOpen = false;
-    playerVideoFullscreen = false;
     clearTimeout(playerTimer);
-    playerTimer = setTimeout(() => {
-      if (!playerOpen) {
-        playerMounted = false;
-      }
-    }, 340);
+    playerTimer = setTimeout(finishClosePlayer, 600);
   }
 
   function playLibraryTrack(track: Track) {
@@ -1390,6 +1392,8 @@
     bind:videoFullscreen={playerVideoFullscreen}
     bind:videoAvailable={playerVideoActive}
     onclose={closePlayer}
+    onentered={finishEnterPlayer}
+    onexited={finishClosePlayer}
     onseek={(ms) => commands.seek(ms)}
     onlike={toggleLike}
     onopenArtist={openYtmArtistFromTrack}

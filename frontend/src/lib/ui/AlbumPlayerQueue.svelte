@@ -45,15 +45,15 @@
     onopenArtist?: (path: string, artist: string) => void;
   } = $props();
 
-  const EXIT_MS = 260;
+  const EXIT_FALLBACK_MS = 200;
   const listFade = [
     "-webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 96px), transparent 100%)",
     "mask-image: linear-gradient(to bottom, #000 calc(100% - 96px), transparent 100%)",
   ].join("; ");
 
   let rendered = $state(untrack(() => open));
-  let shown = $state(untrack(() => open));
   let animating = $state(false);
+  let paneEl: HTMLElement | undefined = $state();
   let listEl: HTMLDivElement | undefined = $state();
   let lastOpen = untrack(() => open);
   let wasOpen = false;
@@ -108,36 +108,38 @@
     };
   });
 
+  function finishExit() {
+    if (open) return;
+    rendered = false;
+    animating = false;
+  }
+
   $effect(() => {
-    let rafId: number | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let settleTimer: ReturnType<typeof setTimeout> | undefined;
+    const reduced =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
     if (open !== lastOpen) {
-      animating = true;
+      animating = !reduced;
       lastOpen = open;
     }
 
     if (open) {
       rendered = true;
-      rafId = requestAnimationFrame(() => {
-        shown = true;
-      });
-      settleTimer = setTimeout(() => {
-        animating = false;
-      }, EXIT_MS + 40);
-    } else {
-      shown = false;
-      timer = setTimeout(() => {
-        rendered = false;
-        animating = false;
-      }, EXIT_MS);
+    } else if (rendered) {
+      if (
+        reduced ||
+        (paneEl && typeof getComputedStyle === "function" && getComputedStyle(paneEl).transitionDuration === "0s")
+      ) {
+        finishExit();
+      } else {
+        timer = setTimeout(finishExit, EXIT_FALLBACK_MS);
+      }
     }
 
     return () => {
-      if (rafId !== undefined) cancelAnimationFrame(rafId);
       if (timer !== undefined) clearTimeout(timer);
-      if (settleTimer !== undefined) clearTimeout(settleTimer);
     };
   });
 
@@ -212,18 +214,24 @@
 
 {#if rendered}
   <aside
+    bind:this={paneEl}
     class="queue-pane absolute inset-y-0 right-0 z-10 flex flex-col pt-[54px] pb-[72px] pl-3 pr-3"
+    class:open
     class:queue-pane-animating={animating}
     class:queue-pane-backdrop={translucentBg}
-    class:pointer-events-none={!shown}
-    style="transform: translate3d({shown ? '0' : '100%'}, 0, 0); opacity: {shown ? 1 : 0};"
+    class:pointer-events-none={!open}
     aria-label="Queue"
     aria-hidden={!open}
     inert={!open}
     oncontextmenu={openBlankMenu}
-    ontransitionend={(e) => {
-      if (e.target === e.currentTarget && e.propertyName === "transform") {
+    onanimationend={(e) => {
+      if (e.target === e.currentTarget && e.animationName === "queue-in" && open) {
         animating = false;
+      }
+    }}
+    ontransitionend={(e) => {
+      if (e.target === e.currentTarget && e.propertyName === "transform" && !open) {
+        finishExit();
       }
     }}
   >
@@ -376,10 +384,24 @@
 <style>
   .queue-pane {
     width: var(--queue-pane-w, clamp(256px, 21vw, 310px));
+    transform: translate3d(100%, 0, 0);
     transition:
-      transform 250ms cubic-bezier(0.2, 0.9, 0.2, 1),
-      opacity 250ms cubic-bezier(0.2, 0.9, 0.2, 1),
-      background-color 300ms ease-out;
+      transform var(--queue-duration, 120ms) var(--queue-exit-ease, cubic-bezier(0.42, 0, 1, 1)),
+      background-color 120ms ease-out;
+  }
+
+  .queue-pane.open {
+    transform: translate3d(0, 0, 0);
+    animation: queue-in var(--queue-duration, 120ms) var(--queue-enter-ease, cubic-bezier(0, 0, 0.58, 1));
+  }
+
+  @keyframes queue-in {
+    from {
+      transform: translate3d(100%, 0, 0);
+    }
+    to {
+      transform: translate3d(0, 0, 0);
+    }
   }
 
   .queue-pane-backdrop {
@@ -390,13 +412,16 @@
   }
 
   .queue-pane-animating {
-    will-change: transform, opacity;
+    will-change: transform;
     backface-visibility: hidden;
   }
 
   @media (prefers-reduced-motion: reduce) {
     .queue-pane {
       transition: none;
+    }
+    .queue-pane.open {
+      animation: none;
     }
   }
 </style>

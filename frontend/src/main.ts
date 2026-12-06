@@ -4,8 +4,10 @@ import App from "./App.svelte";
 import EffectWindow from "./lib/components/EffectWindow.svelte";
 import { isEffectWindow } from "./lib/store";
 import { installTabFocusRing } from "./lib/tab-focus";
+import { installSelectionClear } from "./lib/text-selection";
 
 installTabFocusRing();
+installSelectionClear();
 
 // One bundle serves both windows. The route decides which shell mounts, so the
 // effect window is not a second build to keep in step.

@@ -1169,6 +1169,7 @@
         <div class="min-w-0 flex-1">
           <Marquee
             text={snap.title || "Nothing playing"}
+            selectable={snap.title !== ""}
             class="font-display text-[clamp(20px,1.55vw,28px)] font-[600] leading-tight"
           />
         </div>

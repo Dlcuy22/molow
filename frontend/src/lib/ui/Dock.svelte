@@ -178,6 +178,7 @@
     <div class="flex min-w-0 flex-1 flex-col gap-[2px]">
       <Marquee
         text={snap.title || "Nothing playing"}
+        selectable={snap.title !== ""}
         class="font-display text-[15px] font-bold leading-none"
       />
       {#if onopenArtist && snap.path.startsWith("ytm:") && snap.artist}

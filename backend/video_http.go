@@ -475,7 +475,7 @@ func (s *PlayerService) proxyVideoChunkedWithCap(w http.ResponseWriter, r *http.
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Accept-Ranges", "bytes")
-	w.Header().Set("Cache-Control", "private, max-age=300")
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Length", strconv.FormatInt(end-start+1, 10))
 	status := http.StatusOK
 	if isRange {
@@ -621,7 +621,7 @@ func (s *PlayerService) proxyVideoSingle(w http.ResponseWriter, r *http.Request,
 		}
 		w.Header().Set("Content-Type", contentType)
 		w.Header().Set("Accept-Ranges", "bytes")
-		w.Header().Set("Cache-Control", "private, max-age=300")
+		w.Header().Set("Cache-Control", "private, max-age=60")
 		if cl := resp.Header.Get("Content-Length"); cl != "" {
 			w.Header().Set("Content-Length", cl)
 		}

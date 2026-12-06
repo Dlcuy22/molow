@@ -377,6 +377,8 @@
   function mountVideoPipeline(el: HTMLVideoElement) {
     return {
       destroy() {
+        clearTimeout(initialSeekTimer);
+        initialSeekTimer = undefined;
         releaseVideoElement(el);
       },
     };

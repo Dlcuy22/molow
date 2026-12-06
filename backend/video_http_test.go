@@ -181,8 +181,8 @@ func TestVideoHTTPProxyChunked(t *testing.T) {
 	if rec.Header().Get("Content-Range") != "bytes 3-7/16" {
 		t.Fatalf("Content-Range = %q, want bytes 3-7/16", rec.Header().Get("Content-Range"))
 	}
-	if rec.Header().Get("Cache-Control") != "private, max-age=300" {
-		t.Fatalf("Cache-Control = %q, want private, max-age=300", rec.Header().Get("Cache-Control"))
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
 	}
 	if rec.Body.String() != "34567" {
 		t.Fatalf("body = %q, want 34567", rec.Body.String())

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dlcuy22/molo"
+	"github.com/dlcuy22/molo/meta"
 	"github.com/dlcuy22/molow/internal/discordrpc"
 )
 
@@ -47,6 +48,11 @@ type presenceManager interface {
 	Clear()
 }
 
+type imageUploader interface {
+	GetImageURL(ctx context.Context, raw []byte) (string, error)
+	GetImageURLByID(ctx context.Context, id string) (string, error)
+}
+
 // presenceState is the mutable half of the integration. It is kept in one
 // struct so the guard covers the manager, the uploader and the track the last
 // activity described.
@@ -54,7 +60,7 @@ type presenceState struct {
 	mu       sync.Mutex
 	enabled  bool
 	manager  presenceManager
-	uploader *discordrpc.ImageUploader
+	uploader imageUploader
 
 	// opMu serializes Start and Stop calls on manager so an async idle
 	// disconnect cannot overlap a reconnect, disable, or shutdown.
@@ -67,6 +73,7 @@ type presenceState struct {
 	idleSince        time.Time
 	idleDisconnected bool
 	now              func() time.Time
+	resolveMeta      func(context.Context, string) (*meta.Meta, error)
 
 	// wg tracks background art-resolution and connection-transition goroutines,
 	// so shutdown waits for them instead of letting one touch a torn-down
@@ -82,6 +89,14 @@ func (p *presenceState) clockNow() time.Time {
 	}
 
 	return time.Now()
+}
+
+func (p *presenceState) resolveTrackMeta(ctx context.Context, path string) (*meta.Meta, error) {
+	if p.resolveMeta != nil {
+		return p.resolveMeta(ctx, path)
+	}
+
+	return meta.Resolve(ctx, path)
 }
 
 func (s *PlayerService) syncPresenceConnection(mgr presenceManager) {
@@ -513,28 +528,55 @@ func (s *PlayerService) coverURL(ctx context.Context, snap Snapshot) string {
 		return ""
 	}
 
-	// Read the live engine snapshot and confirm it is still the same track, so
-	// a change mid-resolution cannot attach the next track's cover to this one.
-	live := s.player.Snapshot()
-	if live.Path != snap.Path {
-		return ""
-	}
-	raw := live.Meta.Tags.Cover
-	if len(raw) == 0 {
-		return ""
-	}
-
 	s.presence.mu.Lock()
 	up := s.presence.uploader
 	s.presence.mu.Unlock()
 	if up == nil {
 		return ""
 	}
+
+	var raw []byte
+	if s.player != nil {
+		// Read the live engine snapshot and confirm it is still the same track, so
+		// a change mid-resolution cannot attach the next track's cover to this one.
+		live := s.player.Snapshot()
+		if live.Path != snap.Path {
+			return ""
+		}
+		raw = live.Meta.Tags.Cover
+	}
+
+	if snap.CoverID != "" && s.art != nil {
+		url, err := up.GetImageURLByID(ctx, snap.CoverID)
+		if err != nil {
+			s.logger().Debug("discord: cover upload failed", "error", err)
+
+			return ""
+		}
+		if url != "" {
+			return url
+		}
+	}
+
+	// The engine emits TrackChanged before its async tag resolver finishes, so
+	// read the local file's tags directly when the snapshot has no cover yet.
+	if len(raw) == 0 && snap.Path != "" && !isNavidromeRef(snap.Path) {
+		if m, err := s.presence.resolveTrackMeta(ctx, snap.Path); err == nil && m != nil {
+			raw = m.Tags.Cover
+		}
+		if s.player != nil && s.player.Snapshot().Path != snap.Path {
+			return ""
+		}
+	}
+	if len(raw) == 0 {
+		return ""
+	}
+
 	// The uploader hashes these bytes, so the same album cover across many
 	// tracks is uploaded once and reused while its link stays alive.
-	url, err := up.GetImageURL(raw)
+	url, err := up.GetImageURL(ctx, raw)
 	if err != nil {
-		s.log.Debug("discord: cover upload failed", "error", err)
+		s.logger().Debug("discord: cover upload failed", "error", err)
 
 		return ""
 	}

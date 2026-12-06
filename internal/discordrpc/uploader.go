@@ -20,6 +20,7 @@ package discordrpc
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -49,7 +50,7 @@ const uploadTimeout = 20 * time.Second
 // checkTimeout bounds the liveness probe of a cached URL. It is shorter than an
 // upload because a slow answer is treated as "not alive" and the art is simply
 // re-uploaded.
-const checkTimeout = 8 * time.Second
+const checkTimeout = 5 * time.Second
 
 // urlTTL bounds how long a cached upload URL is trusted. The temporary host
 // expires links, and Discord silently refuses a dead one, so a stale entry is
@@ -89,8 +90,8 @@ type ImageUploader struct {
 	// upload posts a resized cover and returns its link; alive reports whether a
 	// cached link still serves an image. They are fields so a test can drive the
 	// cache without the network; production sets them in NewImageUploader.
-	upload func(raw []byte) (string, error)
-	alive  func(url string) bool
+	upload func(ctx context.Context, raw []byte) (string, error)
+	alive  func(ctx context.Context, url string) bool
 
 	mu        sync.Mutex
 	urls      map[string]cachedUpload // cover hash -> resolved URL
@@ -132,13 +133,44 @@ func NewImageUploader(art *artwork.Store, log *slog.Logger) *ImageUploader {
 // copy the first time. The key is a hash of the original bytes, so identical
 // covers map to one upload. A cached URL is reused while it is unexpired and
 // still answers as an image; otherwise the art is re-uploaded.
-func (u *ImageUploader) GetImageURL(raw []byte) (string, error) {
+func (u *ImageUploader) GetImageURL(ctx context.Context, raw []byte) (string, error) {
 	if len(raw) == 0 {
 		return "", nil
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	key := contentKey(raw)
 
-	if url, ok := u.cachedAlive(key); ok {
+	return u.getOrUpload(ctx, key, func(ctx context.Context) (string, error) {
+		return u.upload(ctx, raw)
+	})
+}
+
+// GetImageURLByID returns an https URL for an already-cached artwork store ID,
+// reusing a live link or uploading the stored normalized image without
+// re-decoding the original cover bytes. Returns ("", nil) when the store does
+// not hold id.
+func (u *ImageUploader) GetImageURLByID(ctx context.Context, id string) (string, error) {
+	if id == "" || u.art == nil {
+		return "", nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	return u.getOrUpload(ctx, id, func(ctx context.Context) (string, error) {
+		data, mime, ok := u.art.Bytes(id)
+		if !ok || len(data) == 0 {
+			return "", nil
+		}
+
+		return u.UploadImage(ctx, data, mime)
+	})
+}
+
+func (u *ImageUploader) getOrUpload(ctx context.Context, key string, fn func(context.Context) (string, error)) (string, error) {
+	if url, ok := u.cachedAlive(ctx, key); ok {
 		return url, nil
 	}
 
@@ -147,15 +179,18 @@ func (u *ImageUploader) GetImageURL(raw []byte) (string, error) {
 	u.mu.Lock()
 	if call, ok := u.inflight[key]; ok {
 		u.mu.Unlock()
-		<-call.done
-
-		return call.url, call.err
+		select {
+		case <-call.done:
+			return call.url, call.err
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
 	}
 	call := &uploadCall{done: make(chan struct{})}
 	u.inflight[key] = call
 	u.mu.Unlock()
 
-	url, err := u.upload(raw)
+	url, err := fn(ctx)
 
 	u.mu.Lock()
 	call.url, call.err = url, err
@@ -176,14 +211,14 @@ func (u *ImageUploader) GetImageURL(raw []byte) (string, error) {
 
 // cachedAlive returns a cached URL when it is unexpired and still serves an
 // image. A dead or expired link returns false so the caller re-uploads.
-func (u *ImageUploader) cachedAlive(key string) (string, bool) {
+func (u *ImageUploader) cachedAlive(ctx context.Context, key string) (string, bool) {
 	u.mu.Lock()
 	entry, ok := u.urls[key]
 	u.mu.Unlock()
 	if !ok || time.Since(entry.SavedAt) >= urlTTL {
 		return "", false
 	}
-	if !u.alive(entry.URL) {
+	if !u.alive(ctx, entry.URL) {
 		u.mu.Lock()
 		delete(u.urls, key)
 		u.mu.Unlock()
@@ -196,7 +231,7 @@ func (u *ImageUploader) cachedAlive(key string) (string, bool) {
 
 // uploadCover ensures the artwork is normalized in the store and posts it,
 // returning the direct link without re-decoding already cached covers.
-func (u *ImageUploader) uploadCover(raw []byte) (string, error) {
+func (u *ImageUploader) uploadCover(ctx context.Context, raw []byte) (string, error) {
 	if u.art != nil {
 		id, err := u.art.Put(raw)
 		if err != nil {
@@ -207,7 +242,7 @@ func (u *ImageUploader) uploadCover(raw []byte) (string, error) {
 			return "", nil
 		}
 
-		return u.UploadImage(data, mime)
+		return u.UploadImage(ctx, data, mime)
 	}
 	img, err := artwork.Decode(raw)
 	if err != nil {
@@ -221,22 +256,32 @@ func (u *ImageUploader) uploadCover(raw []byte) (string, error) {
 		return "", nil
 	}
 
-	return u.UploadImage(thumb, mime)
+	return u.UploadImage(ctx, thumb, mime)
+}
+
+func (u *ImageUploader) httpClient() *http.Client {
+	if u.client != nil {
+		return u.client
+	}
+
+	return &http.Client{Timeout: uploadTimeout}
 }
 
 // urlAlive probes a cached URL: a 2xx answer whose content type is an image
 // means Discord can still fetch it. Any other outcome, including a network
 // error, reads as "not alive", so the cover is re-uploaded rather than shown
 // broken.
-func (u *ImageUploader) urlAlive(url string) bool {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+func (u *ImageUploader) urlAlive(ctx context.Context, url string) bool {
+	probeCtx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, url, nil)
 	if err != nil {
 		return false
 	}
 	req.Header.Set("User-Agent", "molo/1.0")
 
-	client := &http.Client{Timeout: checkTimeout}
-	resp, err := client.Do(req)
+	resp, err := u.httpClient().Do(req)
 	if err != nil {
 		return false
 	}
@@ -250,7 +295,10 @@ func (u *ImageUploader) urlAlive(url string) bool {
 }
 
 // UploadImage posts the encoded bytes and resolves the direct download link.
-func (u *ImageUploader) UploadImage(raw []byte, mime string) (string, error) {
+func (u *ImageUploader) UploadImage(ctx context.Context, raw []byte, mime string) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ext := "jpg"
 	if strings.Contains(mime, "png") {
 		ext = "png"
@@ -266,19 +314,23 @@ func (u *ImageUploader) UploadImage(raw []byte, mime string) (string, error) {
 	}
 	writer.Close()
 
-	req, err := http.NewRequest(http.MethodPost, uploadAPI, body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, uploadAPI, body)
 	if err != nil {
 		return "", fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 
-	resp, err := u.client.Do(req)
+	resp, err := u.httpClient().Do(req)
 	if err != nil {
 		return "", fmt.Errorf("upload request: %w", err)
 	}
 	defer resp.Body.Close()
 
-	payload, err := io.ReadAll(resp.Body)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("upload HTTP %d", resp.StatusCode)
+	}
+
+	payload, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return "", fmt.Errorf("read response: %w", err)
 	}
@@ -299,8 +351,10 @@ func (u *ImageUploader) UploadImage(raw []byte, mime string) (string, error) {
 	// tmpfiles.org serves the raw file only at a timestamped download link;
 	// the page URL returns HTML, which Discord will not render. Scrape the real
 	// href, and fall back to the legacy /dl/ rewrite if the page changes.
-	if dlURL, err := u.scrapeDownloadURL(pageURL); err == nil {
+	if dlURL, err := u.scrapeDownloadURL(ctx, pageURL); err == nil {
 		return dlURL, nil
+	} else if ctx.Err() != nil {
+		return "", ctx.Err()
 	}
 
 	fallback := strings.Replace(pageURL, "org/", "org/dl/", 1)
@@ -331,18 +385,22 @@ var dlHrefRe = regexp.MustCompile(`href="([^"]*dl/[^"]+)"`)
 
 // scrapeDownloadURL fetches the temporary file page and extracts the direct
 // download link it embeds.
-func (u *ImageUploader) scrapeDownloadURL(pageURL string) (string, error) {
-	req, err := http.NewRequest(http.MethodGet, pageURL, nil)
+func (u *ImageUploader) scrapeDownloadURL(ctx context.Context, pageURL string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
 	if err != nil {
 		return "", fmt.Errorf("build scrape request: %w", err)
 	}
 	req.Header.Set("User-Agent", "molo/1.0")
 
-	resp, err := u.client.Do(req)
+	resp, err := u.httpClient().Do(req)
 	if err != nil {
 		return "", fmt.Errorf("scrape page request: %w", err)
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("scrape HTTP %d", resp.StatusCode)
+	}
 
 	html, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {

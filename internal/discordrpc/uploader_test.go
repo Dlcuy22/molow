@@ -2,9 +2,13 @@ package discordrpc
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/color"
 	"image/png"
+	"io"
+	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -41,19 +45,19 @@ func TestUploaderUploadsOncePerCoverHash(t *testing.T) {
 	u := &ImageUploader{
 		urls:     make(map[string]cachedUpload),
 		inflight: make(map[string]*uploadCall),
-		upload: func([]byte) (string, error) {
+		upload: func(context.Context, []byte) (string, error) {
 			uploads++
 
 			return "https://host/art.jpg", nil
 		},
-		alive: func(string) bool { return true },
+		alive: func(context.Context, string) bool { return true },
 	}
 
-	first, err := u.GetImageURL(raw)
+	first, err := u.GetImageURL(context.Background(), raw)
 	if err != nil {
 		t.Fatalf("first: %v", err)
 	}
-	second, err := u.GetImageURL(raw)
+	second, err := u.GetImageURL(context.Background(), raw)
 	if err != nil {
 		t.Fatalf("second: %v", err)
 	}
@@ -77,20 +81,20 @@ func TestUploaderReuploadsWhenLinkDies(t *testing.T) {
 	u := &ImageUploader{
 		urls:     make(map[string]cachedUpload),
 		inflight: make(map[string]*uploadCall),
-		upload: func([]byte) (string, error) {
+		upload: func(context.Context, []byte) (string, error) {
 			uploads++
 
 			return "https://host/art.jpg", nil
 		},
-		alive: func(string) bool { return alive },
+		alive: func(context.Context, string) bool { return alive },
 	}
 
-	if _, err := u.GetImageURL(raw); err != nil {
+	if _, err := u.GetImageURL(context.Background(), raw); err != nil {
 		t.Fatalf("first: %v", err)
 	}
 	// The link stops answering, so the next ask must re-upload.
 	alive = false
-	if _, err := u.GetImageURL(raw); err != nil {
+	if _, err := u.GetImageURL(context.Background(), raw); err != nil {
 		t.Fatalf("second: %v", err)
 	}
 
@@ -109,15 +113,15 @@ func TestUploaderReuploadsWhenLinkExpires(t *testing.T) {
 	u := &ImageUploader{
 		urls:     make(map[string]cachedUpload),
 		inflight: make(map[string]*uploadCall),
-		upload: func([]byte) (string, error) {
+		upload: func(context.Context, []byte) (string, error) {
 			uploads++
 
 			return "https://host/art.jpg", nil
 		},
-		alive: func(string) bool { return true },
+		alive: func(context.Context, string) bool { return true },
 	}
 
-	if _, err := u.GetImageURL(raw); err != nil {
+	if _, err := u.GetImageURL(context.Background(), raw); err != nil {
 		t.Fatalf("first: %v", err)
 	}
 	// Backdate the entry past the TTL.
@@ -126,7 +130,7 @@ func TestUploaderReuploadsWhenLinkExpires(t *testing.T) {
 	u.urls[key] = cachedUpload{URL: u.urls[key].URL, SavedAt: time.Now().Add(-2 * urlTTL)}
 	u.mu.Unlock()
 
-	if _, err := u.GetImageURL(raw); err != nil {
+	if _, err := u.GetImageURL(context.Background(), raw); err != nil {
 		t.Fatalf("second: %v", err)
 	}
 
@@ -147,7 +151,7 @@ func TestUploaderCoalescesConcurrentAsks(t *testing.T) {
 	u := &ImageUploader{
 		urls:     make(map[string]cachedUpload),
 		inflight: make(map[string]*uploadCall),
-		upload: func([]byte) (string, error) {
+		upload: func(context.Context, []byte) (string, error) {
 			<-release
 			mu.Lock()
 			uploads++
@@ -155,7 +159,7 @@ func TestUploaderCoalescesConcurrentAsks(t *testing.T) {
 
 			return "https://host/art.jpg", nil
 		},
-		alive: func(string) bool { return true },
+		alive: func(context.Context, string) bool { return true },
 	}
 
 	const n = 8
@@ -164,7 +168,7 @@ func TestUploaderCoalescesConcurrentAsks(t *testing.T) {
 	for i := 0; i < n; i++ {
 		go func() {
 			defer wg.Done()
-			if _, err := u.GetImageURL(raw); err != nil {
+			if _, err := u.GetImageURL(context.Background(), raw); err != nil {
 				t.Errorf("GetImageURL: %v", err)
 			}
 		}()
@@ -249,5 +253,104 @@ func TestValidateTmpfilesURL(t *testing.T) {
 		if got, err := validateTmpfilesURL(raw); err == nil {
 			t.Fatalf("validateTmpfilesURL(%q) = %q, want error", raw, got)
 		}
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestUploaderGetImageURLByIDReusesStoreAndCache(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+
+	raw := jpegCover(t)
+	art, err := artwork.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := art.Put(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var postCalls int
+	u := NewImageUploader(art, nil)
+	u.client = &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			switch {
+			case req.Method == http.MethodPost && req.URL.String() == uploadAPI:
+				postCalls++
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"status":"success","data":{"url":"https://tmpfiles.org/999/art.jpg"}}`)),
+				}, nil
+			case req.Method == http.MethodGet && req.URL.String() == "https://tmpfiles.org/999/art.jpg":
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"text/html"}},
+					Body:       io.NopCloser(strings.NewReader(`<a href="https://tmpfiles.org/dl/999/art.jpg">dl</a>`)),
+				}, nil
+			case req.Method == http.MethodGet && req.URL.String() == "https://tmpfiles.org/dl/999/art.jpg":
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"image/jpeg"}},
+					Body:       io.NopCloser(strings.NewReader("jpg")),
+				}, nil
+			default:
+				return &http.Response{
+					StatusCode: http.StatusNotFound,
+					Body:       io.NopCloser(strings.NewReader("")),
+				}, nil
+			}
+		}),
+	}
+
+	got, err := u.GetImageURLByID(context.Background(), id)
+	if err != nil {
+		t.Fatalf("GetImageURLByID: %v", err)
+	}
+	want := "https://tmpfiles.org/dl/999/art.jpg"
+	if got != want {
+		t.Fatalf("url = %q, want %q", got, want)
+	}
+
+	// GetImageURL with the original cover bytes shares the same key and cache entry.
+	got2, err := u.GetImageURL(context.Background(), raw)
+	if err != nil {
+		t.Fatalf("GetImageURL: %v", err)
+	}
+	if got2 != want {
+		t.Fatalf("cached url = %q, want %q", got2, want)
+	}
+	if postCalls != 1 {
+		t.Fatalf("upload POST calls = %d, want 1", postCalls)
+	}
+}
+
+func TestUploaderHTTPStatusAndContextCancellation(t *testing.T) {
+	u := NewImageUploader(nil, nil)
+	u.client = &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if err := req.Context().Err(); err != nil {
+				return nil, err
+			}
+			return &http.Response{
+				StatusCode: http.StatusServiceUnavailable,
+				Body:       io.NopCloser(strings.NewReader("<html>busy</html>")),
+			}, nil
+		}),
+	}
+
+	if _, err := u.UploadImage(context.Background(), []byte("jpg"), "image/jpeg"); err == nil || !strings.Contains(err.Error(), "HTTP 503") {
+		t.Fatalf("err = %v, want HTTP 503 error", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := u.GetImageURL(ctx, jpegCover(t)); err == nil {
+		t.Fatal("expected error for canceled context")
 	}
 }

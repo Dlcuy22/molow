@@ -1,13 +1,20 @@
 package backend
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/color"
+	"image/png"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/dlcuy22/molo"
+	"github.com/dlcuy22/molo/meta"
+	"github.com/dlcuy22/molow/internal/artwork"
 	"github.com/dlcuy22/molow/internal/discordrpc"
 	"github.com/dlcuy22/molow/internal/library"
 	"github.com/dlcuy22/molow/internal/library/sqlite"
@@ -687,5 +694,159 @@ func TestSyncPresenceStopDiscordPreventsReconnectOnPlay(t *testing.T) {
 	}
 	if st := svc.DiscordStatus(); st.Enabled || st.Connected {
 		t.Fatalf("status after stopDiscord = %+v, want disabled & disconnected", st)
+	}
+}
+
+type fakeImageUploader struct {
+	mu      sync.Mutex
+	byRaw   int
+	byID    int
+	lastID  string
+	lastRaw []byte
+	url     string
+	err     error
+}
+
+func (f *fakeImageUploader) GetImageURL(_ context.Context, raw []byte) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.byRaw++
+	f.lastRaw = append([]byte(nil), raw...)
+
+	return f.url, f.err
+}
+
+func (f *fakeImageUploader) GetImageURLByID(_ context.Context, id string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.byID++
+	f.lastID = id
+
+	return f.url, f.err
+}
+
+func testCoverBytes(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	img.Set(0, 0, color.RGBA{R: 0xaa, G: 0x44, B: 0x88, A: 0xff})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode cover: %v", err)
+	}
+
+	return buf.Bytes()
+}
+
+// TestSyncPresenceLocalFallsBackToResolveMetaWhenSnapshotCoverEmpty verifies
+// that when a local track starts and the engine has not yet populated
+// Meta.Tags.Cover on TrackChanged, presence still resolves the embedded cover
+// from disk and uploads it.
+func TestSyncPresenceLocalFallsBackToResolveMetaWhenSnapshotCoverEmpty(t *testing.T) {
+	cover := testCoverBytes(t)
+	fp := newFakePlayer()
+	fp.mu.Lock()
+	fp.state = molo.Playing
+	fp.path = "/music/track.flac"
+	fp.meta = meta.Meta{Path: "/music/track.flac"}
+	fp.mu.Unlock()
+
+	mgr := &fakePresenceManager{}
+	up := &fakeImageUploader{url: "https://tmpfiles.org/dl/123/art.jpg"}
+	resolveCalls := 0
+	svc := &PlayerService{
+		ctx:    context.Background(),
+		player: fp,
+		presence: presenceState{
+			enabled:  true,
+			manager:  mgr,
+			uploader: up,
+			resolveMeta: func(_ context.Context, path string) (*meta.Meta, error) {
+				resolveCalls++
+				return &meta.Meta{
+					Path: path,
+					Tags: meta.Tags{Cover: cover},
+				}, nil
+			},
+		},
+	}
+
+	svc.syncPresence(Snapshot{
+		State:  "playing",
+		Path:   "/music/track.flac",
+		Title:  "Obscure",
+		Artist: "TUYU",
+	})
+	svc.presence.wg.Wait()
+
+	if resolveCalls != 1 {
+		t.Fatalf("resolveMeta calls = %d, want 1", resolveCalls)
+	}
+	if up.byRaw != 1 || !bytes.Equal(up.lastRaw, cover) {
+		t.Fatalf("upload byRaw=%d len=%d, want 1 with cover bytes", up.byRaw, len(up.lastRaw))
+	}
+	updates := mgr.snapshot()
+	if len(updates) != 2 {
+		t.Fatalf("updates = %d, want 2 (%+v)", len(updates), updates)
+	}
+	if updates[0].LargeImage != "" {
+		t.Fatalf("first LargeImage = %q, want empty placeholder", updates[0].LargeImage)
+	}
+	if updates[1].LargeImage != "https://tmpfiles.org/dl/123/art.jpg" {
+		t.Fatalf("second LargeImage = %q, want uploaded url", updates[1].LargeImage)
+	}
+}
+
+// TestSyncPresenceLocalUsesCachedArtworkStoreByCoverID verifies that when
+// CoverID is already cached in the artwork store, presence uploads directly by
+// ID without waiting on engine tags or re-reading the audio file.
+func TestSyncPresenceLocalUsesCachedArtworkStoreByCoverID(t *testing.T) {
+	art, err := artwork.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := art.Put(testCoverBytes(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fp := newFakePlayer()
+	fp.mu.Lock()
+	fp.state = molo.Playing
+	fp.path = "/music/cached.flac"
+	fp.meta = meta.Meta{Path: "/music/cached.flac"}
+	fp.mu.Unlock()
+
+	mgr := &fakePresenceManager{}
+	up := &fakeImageUploader{url: "https://tmpfiles.org/dl/456/art.jpg"}
+	svc := &PlayerService{
+		ctx:    context.Background(),
+		player: fp,
+		art:    art,
+		presence: presenceState{
+			enabled:  true,
+			manager:  mgr,
+			uploader: up,
+			resolveMeta: func(context.Context, string) (*meta.Meta, error) {
+				t.Fatal("resolveMeta should not be called when CoverID is cached")
+				return nil, nil
+			},
+		},
+	}
+
+	svc.syncPresence(Snapshot{
+		State:   "playing",
+		Path:    "/music/cached.flac",
+		Title:   "Cached",
+		Artist:  "TUYU",
+		CoverID: id,
+	})
+	svc.presence.wg.Wait()
+
+	if up.byID != 1 || up.lastID != id || up.byRaw != 0 {
+		t.Fatalf("uploader counts byID=%d (%q) byRaw=%d, want 1 (%q) / 0", up.byID, up.lastID, up.byRaw, id)
+	}
+	updates := mgr.snapshot()
+	if len(updates) != 2 || updates[1].LargeImage != "https://tmpfiles.org/dl/456/art.jpg" {
+		t.Fatalf("updates = %+v, want uploaded url on second update", updates)
 	}
 }

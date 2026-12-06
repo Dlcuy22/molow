@@ -395,4 +395,16 @@ func TestYTMQueueCoverMaterializesBeforePlayback(t *testing.T) {
 	if !art.Has(artwork.ID(raw)) {
 		t.Fatal("queued YTM cover was not stored in artwork.Store")
 	}
+
+	// Cover hint lookup materializes the cover even without ?path= in the URL.
+	svc.ytm.put(ytmTrack{ID: "vidHinted", Title: "Hinted Hit", ThumbnailURL: thumbURL})
+	hintRow := ytmQueueRow(1, "ytm:vidHinted", -1, svc.ytm)
+	svc.recordCoverHint(hintRow.CoverID, hintRow.Path)
+
+	hintRec := httptest.NewRecorder()
+	hintReq := httptest.NewRequest(http.MethodGet, "/art/"+hintRow.CoverID+"?s=64", nil)
+	handler.ServeHTTP(hintRec, hintReq)
+	if hintRec.Code != http.StatusOK {
+		t.Fatalf("GET hinted cover without ?path= status = %d, want 200", hintRec.Code)
+	}
 }

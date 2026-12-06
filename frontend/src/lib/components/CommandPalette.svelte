@@ -173,7 +173,7 @@
       return ytmSearchArtUrl(row.ytm.videoId, 32);
     }
 
-    return artUrl(row.coverId, 32, undefined, row.path);
+    return artUrl(row.coverId, 32);
   }
 
   // previewingPath is the row the Go preview is currently sounding, or "".

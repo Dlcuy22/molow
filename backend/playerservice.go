@@ -103,6 +103,9 @@ type PlayerService struct {
 	ytm     *ytmIndex
 	ytmProv *ytmProvider
 
+	coverHintsMu sync.Mutex
+	coverHints   map[string]string
+
 	// search caches the last search per query, so arrowing back through a
 	// half-typed query does not spend a request. It is bounded and cleared on
 	// shutdown with the rest.
@@ -2396,6 +2399,7 @@ func (s *PlayerService) queueRows(paths []string, active int) []QueueRow {
 				}
 			}
 			rows[i] = ytmQueueRow(i, p, active, s.ytm)
+			s.recordCoverHint(rows[i].CoverID, rows[i].Path)
 			continue
 		}
 		if isNavidromeRef(p) {
@@ -2406,6 +2410,7 @@ func (s *PlayerService) queueRows(paths []string, active int) []QueueRow {
 				row.Album = tr.Album
 				row.CoverID = tr.CoverID
 			}
+			s.recordCoverHint(row.CoverID, row.Path)
 			rows[i] = row
 			continue
 		}
@@ -2420,9 +2425,35 @@ func (s *PlayerService) queueRows(paths []string, active int) []QueueRow {
 			CoverID: tags.CoverID,
 			Active:  i == active,
 		}
+		s.recordCoverHint(rows[i].CoverID, rows[i].Path)
 	}
 
 	return rows
+}
+
+const maxCoverHints = 2048
+
+func (s *PlayerService) recordCoverHint(coverID, trackPath string) {
+	if coverID == "" || trackPath == "" {
+		return
+	}
+	s.coverHintsMu.Lock()
+	defer s.coverHintsMu.Unlock()
+	if s.coverHints == nil {
+		s.coverHints = make(map[string]string)
+	} else if _, exists := s.coverHints[coverID]; !exists && len(s.coverHints) >= maxCoverHints {
+		clear(s.coverHints)
+	}
+	s.coverHints[coverID] = trackPath
+}
+
+func (s *PlayerService) lookupCoverHint(coverID string) string {
+	if coverID == "" {
+		return ""
+	}
+	s.coverHintsMu.Lock()
+	defer s.coverHintsMu.Unlock()
+	return s.coverHints[coverID]
 }
 
 // ytmQueueRow describes one remote row from the catalogue index. Name stays

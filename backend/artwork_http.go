@@ -131,9 +131,14 @@ func (s *PlayerService) serveArtwork(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Fallback 2: a queued row passed its track path so its embedded or remote
-	// cover can be materialized on first view.
-	if trackPath := r.URL.Query().Get("path"); trackPath != "" {
+	// Fallback 2: a queued row's track path (via in-memory cover hint or
+	// explicit ?path= fallback) materializes its embedded or remote cover on
+	// first view without busting the browser's URL-keyed image cache.
+	trackPath := r.URL.Query().Get("path")
+	if trackPath == "" {
+		trackPath = s.lookupCoverHint(id)
+	}
+	if trackPath != "" {
 		if _, _, _, isRemote := library.ParseRemoteRef(trackPath); isRemote {
 			if data, mime, ok := s.coverBytesForRemoteRef(r.Context(), trackPath, edge); ok {
 				writeImageBytes(w, r, data, mime, artImmutableCacheHdr)

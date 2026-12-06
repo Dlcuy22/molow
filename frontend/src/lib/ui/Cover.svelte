@@ -23,7 +23,7 @@
   } = $props();
 
   const src = $derived(
-    srcOverride ? resizeRemoteArtUrl(srcOverride, size) : artUrl(id, size, undefined, path),
+    srcOverride ? resizeRemoteArtUrl(srcOverride, size) : artUrl(id, size),
   );
   const style = $derived(
     fill

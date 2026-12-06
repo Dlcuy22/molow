@@ -51,16 +51,12 @@ describe("snapArtSize", () => {
 describe("artUrl", () => {
   it("returns empty string for empty id", () => {
     expect(artUrl("", 40, 1)).toBe("");
-    expect(artUrl("", 40, 1, "/music/song.flac")).toBe("");
   });
 
-  it("includes snapped size and encodes path cleanly without double ?", () => {
+  it("includes snapped size without cache-busting query params", () => {
     expect(artUrl("abc123", 40, 1)).toBe("/art/abc123?s=64");
-    expect(artUrl("abc123", 40, 1, "/music/a&b.mp3")).toBe(
-      "/art/abc123?s=64&path=%2Fmusic%2Fa%26b.mp3",
-    );
+    expect(artUrl("abc123", 166, 1)).toBe("/art/abc123?s=256");
     expect(artUrl("abc123", 166, 1).match(/\?/g)?.length).toBe(1);
-    expect(artUrl("abc123", 166, 1, "ytm:vid").match(/\?/g)?.length).toBe(1);
   });
 
   it("formats search and avatar URLs with snapped size", () => {

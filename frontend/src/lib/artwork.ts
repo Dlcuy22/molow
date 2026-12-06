@@ -27,17 +27,11 @@ export function artUrl(
   id: string,
   cssPx: number,
   dpr = deviceDpr(),
-  pathQuery = "",
 ): string {
   if (id === "") {
     return "";
   }
-  const params = new URLSearchParams();
-  params.set("s", String(snapArtSize(cssPx, dpr)));
-  if (pathQuery !== "") {
-    params.set("path", pathQuery);
-  }
-  return `/art/${encodeURIComponent(id)}?${params.toString()}`;
+  return `/art/${encodeURIComponent(id)}?s=${snapArtSize(cssPx, dpr)}`;
 }
 
 export function ytmSearchArtUrl(

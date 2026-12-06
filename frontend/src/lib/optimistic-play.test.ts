@@ -11,10 +11,10 @@ vi.mock("../../bindings/github.com/dlcuy22/molow/backend", () => ({
   },
 }));
 
-import {
+import type {
   PlaybackSnapshot,
   QueueSnapshot,
-  type Snapshot,
+  Snapshot,
 } from "../../bindings/github.com/dlcuy22/molow/backend/models";
 import {
   EMPTY,
@@ -150,12 +150,15 @@ describe("split playback and queue snapshots", () => {
   it("applyPlaybackSnapshot updates playback fields while preserving queue and upNext", () => {
     const initial = get(player);
     const prevQueue = initial.queue;
-    const pb = new PlaybackSnapshot({
+    const { queue: _q, upNext: _u, ...basePb } = EMPTY;
+    const pb: PlaybackSnapshot = {
+      ...basePb,
       state: "playing",
       path: "/music/track.flac",
       position: 4250,
       duration: 180000,
-    });
+      queueIdx: 0,
+    };
 
     applyPlaybackSnapshot(pb);
 
@@ -166,7 +169,7 @@ describe("split playback and queue snapshots", () => {
   });
 
   it("applyQueueSnapshot updates queue fields while preserving playback state", () => {
-    const qs = new QueueSnapshot({
+    const qs: QueueSnapshot = {
       queue: [
         ...makeSnap("playing").queue,
         {
@@ -184,7 +187,7 @@ describe("split playback and queue snapshots", () => {
       upNext: [],
       autoMixDisabled: true,
       autoMixLoading: false,
-    });
+    };
 
     applyQueueSnapshot(qs);
 

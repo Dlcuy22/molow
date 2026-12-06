@@ -604,6 +604,7 @@ func (s *PlayerService) fetchAutoMixPage(gen uint64, seedRef string, continuatio
 
 	for _, t := range toCache {
 		s.ytm.put(t)
+		s.recordCoverHint(t.coverID(), ytmRef(t.ID))
 	}
 	if notify && s.player != nil {
 		s.emitState(s.Snapshot())

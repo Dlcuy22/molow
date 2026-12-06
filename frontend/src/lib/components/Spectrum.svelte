@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { onSpectrum } from "../store";
+  import { onSpectrum, type SpectrumBands } from "../store";
 
   // The visualizer brief: bar shape, 150 points by default, a 200px tall bar
   // area, 3.8px bars with rounded ends, and a display that re-ranges to the
@@ -80,7 +80,7 @@
     // judder whenever events bunch up, so arrivals only publish the latest
     // frame and schedule one rAF callback to paint on the next vsync. When
     // paused or silent, no rAF loop spins in the background.
-    let latest: Float64Array | null = null;
+    let latest: SpectrumBands | null = null;
     let seq = 0;
     let drawnSeq = -1;
 

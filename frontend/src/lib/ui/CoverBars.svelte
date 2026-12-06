@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onSpectrum } from "../store";
+  import { onSpectrum, type SpectrumBands } from "../store";
   import { bucketSpectrum } from "./album-player-queue";
 
   let {
@@ -51,7 +51,7 @@
 
     if (useSpectrum) {
       paint(STATIC_LEVELS);
-      let latest: Float64Array | null = null;
+      let latest: SpectrumBands | null = null;
       let dirty = false;
       let raf = 0;
       let lastDraw = 0;

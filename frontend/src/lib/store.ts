@@ -585,22 +585,145 @@ export function connect(): () => void {
   };
 }
 
-const spectrumListeners = new Set<(bands: Float64Array) => void>();
+export type SpectrumBands = Float32Array | Float64Array;
+
+const spectrumListeners = new Set<(bands: SpectrumBands) => void>();
 let spectrumUnsub: (() => void) | null = null;
 let spectrumBuf = new Float64Array(0);
+let spectrumFloat32 = new Float32Array(0);
+let spectrumSocket: WebSocket | null = null;
+let spectrumSocketGen = 0;
+let spectrumReconnectTimer: ReturnType<typeof setTimeout> | undefined;
+let spectrumRetryMs = 250;
+let spectrumWsOpen = false;
+
+const IS_LITTLE_ENDIAN =
+  typeof Uint32Array !== "undefined" &&
+  typeof Uint8Array !== "undefined" &&
+  new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+
+function decodeSpectrumBinary(buf: ArrayBuffer): Float32Array | null {
+  if (buf.byteLength === 0 || buf.byteLength % 4 !== 0) {
+    return null;
+  }
+  if (IS_LITTLE_ENDIAN) {
+    return new Float32Array(buf);
+  }
+  const count = buf.byteLength / 4;
+  if (spectrumFloat32.length !== count) {
+    spectrumFloat32 = new Float32Array(count);
+  }
+  const view = new DataView(buf);
+  for (let i = 0; i < count; i++) {
+    spectrumFloat32[i] = view.getFloat32(i * 4, true);
+  }
+  return spectrumFloat32;
+}
+
+function dispatchSpectrumBands(bands: SpectrumBands): void {
+  for (const fn of spectrumListeners) {
+    fn(bands);
+  }
+}
+
+function stopSpectrumSocket(): void {
+  spectrumSocketGen++;
+  spectrumWsOpen = false;
+  clearTimeout(spectrumReconnectTimer);
+  spectrumReconnectTimer = undefined;
+  spectrumRetryMs = 250;
+  if (spectrumSocket !== null) {
+    const ws = spectrumSocket;
+    spectrumSocket = null;
+    ws.onopen = null;
+    ws.onmessage = null;
+    ws.onclose = null;
+    ws.onerror = null;
+    ws.close();
+  }
+}
+
+function scheduleSpectrumReconnect(gen: number): void {
+  if (spectrumReconnectTimer !== undefined || gen !== spectrumSocketGen || spectrumListeners.size === 0) {
+    return;
+  }
+  const delay = spectrumRetryMs;
+  spectrumRetryMs = Math.min(2000, spectrumRetryMs * 2);
+  spectrumReconnectTimer = setTimeout(() => {
+    spectrumReconnectTimer = undefined;
+    if (gen === spectrumSocketGen && spectrumListeners.size > 0) {
+      connectSpectrumSocket(gen);
+    }
+  }, delay);
+}
+
+function connectSpectrumSocket(gen: number): void {
+  if (typeof WebSocket !== "function") {
+    return;
+  }
+  const streamUrlFn = (PlayerService as { SpectrumStreamURL?: () => Promise<string> }).SpectrumStreamURL;
+  if (typeof streamUrlFn !== "function") {
+    return;
+  }
+  void streamUrlFn()
+    .then((url) => {
+      if (gen !== spectrumSocketGen || spectrumListeners.size === 0 || !url) {
+        return;
+      }
+      const ws = new WebSocket(url);
+      ws.binaryType = "arraybuffer";
+      spectrumSocket = ws;
+      ws.onopen = () => {
+        if (gen !== spectrumSocketGen) {
+          ws.close();
+          return;
+        }
+        spectrumWsOpen = true;
+        spectrumRetryMs = 250;
+      };
+      ws.onmessage = (ev) => {
+        if (gen !== spectrumSocketGen || !(ev.data instanceof ArrayBuffer)) {
+          return;
+        }
+        const bands = decodeSpectrumBinary(ev.data);
+        if (bands) {
+          dispatchSpectrumBands(bands);
+        }
+      };
+      ws.onclose = () => {
+        if (spectrumSocket === ws) {
+          spectrumSocket = null;
+        }
+        if (gen !== spectrumSocketGen) {
+          return;
+        }
+        spectrumWsOpen = false;
+        scheduleSpectrumReconnect(gen);
+      };
+      ws.onerror = () => {};
+    })
+    .catch(() => {
+      if (gen === spectrumSocketGen && spectrumListeners.size > 0) {
+        scheduleSpectrumReconnect(gen);
+      }
+    });
+}
 
 /**
- * onSpectrum registers the visualizer frame listener. It multiplexes a single
- * Wails bridge listener across active consumers and reuses a shared buffer so
- * 60 Hz frames avoid duplicate bridge decoding and per-frame allocations.
+ * onSpectrum registers the visualizer frame listener. It opens an authenticated
+ * binary loopback WebSocket when available so 60 Hz frames avoid Wails script
+ * evaluation and JSON boxing, while keeping the molo:spectrum event as fallback.
  */
-export function onSpectrum(handler: (bands: Float64Array) => void): () => void {
+export function onSpectrum(handler: (bands: SpectrumBands) => void): () => void {
   spectrumListeners.add(handler);
   if (spectrumUnsub === null) {
     spectrumUnsub = Events.On(EVENT_FRAME, (ev) => {
-      const data = ev.data as number[] | Float64Array;
-      let buf: Float64Array;
-      if (data instanceof Float64Array) {
+      if (spectrumWsOpen) {
+        return;
+      }
+      const data = ev.data as number[] | Float32Array | Float64Array;
+      let buf: SpectrumBands;
+      if (data instanceof Float32Array || data instanceof Float64Array) {
         buf = data;
       } else {
         if (spectrumBuf.length !== data.length) {
@@ -611,17 +734,19 @@ export function onSpectrum(handler: (bands: Float64Array) => void): () => void {
         }
         buf = spectrumBuf;
       }
-      for (const fn of spectrumListeners) {
-        fn(buf);
-      }
+      dispatchSpectrumBands(buf);
     });
+    connectSpectrumSocket(++spectrumSocketGen);
   }
 
   return () => {
     spectrumListeners.delete(handler);
-    if (spectrumListeners.size === 0 && spectrumUnsub !== null) {
-      spectrumUnsub();
-      spectrumUnsub = null;
+    if (spectrumListeners.size === 0) {
+      if (spectrumUnsub !== null) {
+        spectrumUnsub();
+        spectrumUnsub = null;
+      }
+      stopSpectrumSocket();
     }
   };
 }

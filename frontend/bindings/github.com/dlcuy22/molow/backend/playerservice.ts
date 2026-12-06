@@ -935,6 +935,14 @@ export function SpectrumSchema(): $CancellablePromise<spectrum$0.Param[] | null>
 }
 
 /**
+ * SpectrumStreamURL returns the authenticated loopback WebSocket URL used for
+ * binary 60 Hz spectrum delivery, or empty when the socket server is inactive.
+ */
+export function SpectrumStreamURL(): $CancellablePromise<string> {
+    return $Call.ByID(1507865903);
+}
+
+/**
  * Stop ends playback but keeps the queue, so a later play reuses it.
  */
 export function Stop(): $CancellablePromise<void> {

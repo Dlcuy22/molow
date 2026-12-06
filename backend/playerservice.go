@@ -178,6 +178,7 @@ type PlayerService struct {
 	// read as silence, so the pump can skip a frame that carries nothing new.
 	spectrumLast       []float64
 	spectrumLastSilent bool
+	spectrumWS         spectrumWSServer
 
 	// presence is the Discord Rich Presence integration. It is inert until the
 	// user turns it on, so the snapshot pump always calls into it and the cost
@@ -410,6 +411,7 @@ func (s *PlayerService) ServiceStartup(_ context.Context, _ application.ServiceO
 	s.initLibraries()
 	s.startDebugPump()
 	s.startVideoHTTPProxy()
+	s.startSpectrumWS()
 
 	return nil
 }
@@ -459,6 +461,7 @@ func (s *PlayerService) ServiceShutdown() error {
 		_ = store.Close()
 	}
 
+	s.stopSpectrumWS()
 	s.stopVideoHTTPProxy()
 
 	if s.player != nil {
@@ -641,6 +644,9 @@ func (s *PlayerService) publishSpectrum() {
 
 	bands := runner.Frame()
 	if s.suppressSpectrum(bands) {
+		return
+	}
+	if s.broadcastSpectrumWS(bands) {
 		return
 	}
 	s.emit(eventFrame, roundSpectrumFrame(bands))

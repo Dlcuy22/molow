@@ -243,7 +243,7 @@ func (s *PlayerService) SetAutoMixDisabled(disabled bool) error {
 		s.syncAutoMix(snap)
 		snap = s.Snapshot()
 	}
-	s.emit(eventSnapshot, snap)
+	s.emitState(snap)
 
 	return nil
 }
@@ -338,7 +338,7 @@ func (s *PlayerService) RemoveUpNext(index int) error {
 	snap := s.Snapshot()
 	s.syncAutoMix(snap)
 	snap = s.Snapshot()
-	s.emit(eventSnapshot, snap)
+	s.emitState(snap)
 
 	return nil
 }
@@ -606,6 +606,6 @@ func (s *PlayerService) fetchAutoMixPage(gen uint64, seedRef string, continuatio
 		s.ytm.put(t)
 	}
 	if notify && s.player != nil {
-		s.emit(eventSnapshot, s.Snapshot())
+		s.emitState(s.Snapshot())
 	}
 }

@@ -296,7 +296,7 @@ func (s *PlayerService) applyPresetBytes(data []byte) (PresetImportResult, error
 		warnings = []string{}
 	}
 	s.clearError()
-	s.emit(eventSnapshot, s.Snapshot())
+	s.emitState(s.Snapshot())
 
 	return PresetImportResult{Stages: len(pipeline.Post), Warnings: warnings}, nil
 }
@@ -305,7 +305,7 @@ func (s *PlayerService) applyPresetBytes(data []byte) (PresetImportResult, error
 // rejects still surfaces the message in the UI error line.
 func (s *PlayerService) fail(err error) error {
 	s.setError(err.Error())
-	s.emit(eventSnapshot, s.Snapshot())
+	s.emitState(s.Snapshot())
 
 	return err
 }

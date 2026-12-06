@@ -33,11 +33,11 @@ import (
 // a string on either side of the bridge is a silent no-op that the generated
 // binding cannot catch.
 const (
-	// eventSnapshot carries PlayerService.Snapshot on every accepted change and
-	// on the display tick. It is the whole visible state in one payload,
-	// including the last error, so the UI has one subscription to reason about
-	// instead of one per field.
-	eventSnapshot = "molo:snapshot"
+	// eventPlayback carries the lean playback fields on every accepted change and
+	// on the 4 Hz display tick, staying well under Wails' 8 KB inline limit.
+	eventPlayback = "molo:playback"
+	// eventQueue carries queue and Up Next rows only when they change.
+	eventQueue = "molo:queue"
 	// eventFrame carries one spectrum frame from the visualizer goroutine.
 	eventFrame = "molo:spectrum"
 	// eventEffectMeters carries the lean effect meters on their own faster tick,
@@ -78,6 +78,12 @@ type PlayerService struct {
 	// indexedQueue is the queue the tag index was last reconciled against, so
 	// the 4 Hz snapshot does not re-walk an unchanged queue.
 	indexedQueue []string
+
+	emitMu       sync.Mutex
+	hasEmitted   bool
+	lastPlayback PlaybackSnapshot
+	lastQueue    QueueSnapshot
+	emitHook     func(name string, data any)
 
 	events  <-chan molo.Event
 	tap     molo.Tap
@@ -487,7 +493,7 @@ func (s *PlayerService) pumpEvents() {
 			snap = s.Snapshot()
 			s.syncAutoMix(snap)
 			s.syncPlaybackObserver(snap)
-			s.emit(eventSnapshot, snap)
+			s.emitState(snap)
 			s.syncPresence(snap)
 			s.syncSystemMedia(snap)
 		case <-ticker.C:
@@ -498,7 +504,7 @@ func (s *PlayerService) pumpEvents() {
 			s.syncVideoKind(snap)
 			s.syncAutoMix(snap)
 			s.syncPlaybackObserver(snap)
-			s.emit(eventSnapshot, snap)
+			s.emitTick(snap)
 			s.syncPresence(snap)
 			s.syncSystemMedia(snap)
 		}
@@ -999,7 +1005,7 @@ func (s *PlayerService) syncVideoKind(snap Snapshot) {
 		s.videoKindMu.Unlock()
 
 		if kind == ytmMediaVideo && s.player != nil && s.player.Snapshot().Path == ref {
-			s.emit(eventSnapshot, s.Snapshot())
+			s.emitState(s.Snapshot())
 		}
 	}()
 }
@@ -1556,7 +1562,7 @@ func (s *PlayerService) ConfigureSpectrum(cfg SpectrumConfig) error {
 		s.logger().Debug("visualizer: configured", "bars", next.Bars, "fft", next.FFT, "rate", next.Rate, "scale", next.Scale, "delayMs", next.DelayMs, "enabled", cfg.Enabled)
 	}
 	s.syncQueueBarsTap()
-	s.emit(eventSnapshot, s.Snapshot())
+	s.emitState(s.Snapshot())
 
 	return nil
 }
@@ -2067,6 +2073,45 @@ type Snapshot struct {
 	HasVideo        bool       `json:"hasVideo"`
 }
 
+// PlaybackSnapshot carries the non-queue fields emitted at 4 Hz.
+type PlaybackSnapshot struct {
+	State           string       `json:"state"`
+	Path            string       `json:"path"`
+	Title           string       `json:"title"`
+	Artist          string       `json:"artist"`
+	Album           string       `json:"album"`
+	ArtistID        string       `json:"artistId"`
+	CoverID         string       `json:"coverId"`
+	CoverMime       string       `json:"coverMime"`
+	Codec           string       `json:"codec"`
+	Container       string       `json:"container"`
+	Position        int64        `json:"position"`
+	Duration        int64        `json:"duration"`
+	Volume          float64      `json:"volume"`
+	QueueIdx        int          `json:"queueIdx"`
+	Shuffled        bool         `json:"shuffled"`
+	Repeat          string       `json:"repeat"`
+	Decoder         string       `json:"decoder"`
+	DecoderPref     string       `json:"decoderPref"`
+	Backend         string       `json:"backend"`
+	SampleRate      int          `json:"sampleRate"`
+	Channels        int          `json:"channels"`
+	Error           string       `json:"error"`
+	Preview         PreviewState `json:"preview"`
+	AutoMixDisabled bool         `json:"autoMixDisabled"`
+	AutoMixLoading  bool         `json:"autoMixLoading"`
+	HasVideo        bool         `json:"hasVideo"`
+}
+
+// QueueSnapshot carries queue and Up Next rows emitted only when they change.
+type QueueSnapshot struct {
+	Queue           []QueueRow `json:"queue"`
+	QueueIdx        int        `json:"queueIdx"`
+	UpNext          []QueueRow `json:"upNext"`
+	AutoMixDisabled bool       `json:"autoMixDisabled"`
+	AutoMixLoading  bool       `json:"autoMixLoading"`
+}
+
 // Options is the static chooser data.
 type Options struct {
 	Codecs   []CodecOption `json:"codecs"`
@@ -2109,7 +2154,7 @@ func (s *PlayerService) command(fn func() error) error {
 	if err := fn(); err != nil {
 		s.setError(err.Error())
 		snap := s.Snapshot()
-		s.emit(eventSnapshot, snap)
+		s.emitState(snap)
 		s.syncPresence(snap)
 
 		return err
@@ -2119,7 +2164,7 @@ func (s *PlayerService) command(fn func() error) error {
 	s.syncLyrics(snap)
 	s.syncAutoMix(snap)
 	snap.UpNext, snap.AutoMixDisabled, snap.AutoMixLoading = s.autoMix.snapshot()
-	s.emit(eventSnapshot, snap)
+	s.emitState(snap)
 	s.syncPresence(snap)
 
 	return nil
@@ -2131,7 +2176,7 @@ func (s *PlayerService) commandID(fn func() (string, error)) (string, error) {
 	if err != nil {
 		s.setError(err.Error())
 		snap := s.Snapshot()
-		s.emit(eventSnapshot, snap)
+		s.emitState(snap)
 		s.syncPresence(snap)
 
 		return "", err
@@ -2139,7 +2184,7 @@ func (s *PlayerService) commandID(fn func() (string, error)) (string, error) {
 	s.clearError()
 	snap := s.Snapshot()
 	s.syncLyrics(snap)
-	s.emit(eventSnapshot, snap)
+	s.emitState(snap)
 	s.syncPresence(snap)
 
 	return id, nil
@@ -2201,8 +2246,124 @@ func (s *PlayerService) clearError() {
 // emit publishes one event. It is safe to call from any goroutine, and inert
 // before the application exists, which makes it safe from a startup path.
 func (s *PlayerService) emit(name string, data any) {
+	if s.emitHook != nil {
+		s.emitHook(name, data)
+	}
 	if app := application.Get(); app != nil {
 		app.Event.Emit(name, data)
+	}
+}
+
+func playbackSnapshot(snap Snapshot) PlaybackSnapshot {
+	return PlaybackSnapshot{
+		State:           snap.State,
+		Path:            snap.Path,
+		Title:           snap.Title,
+		Artist:          snap.Artist,
+		Album:           snap.Album,
+		ArtistID:        snap.ArtistID,
+		CoverID:         snap.CoverID,
+		CoverMime:       snap.CoverMime,
+		Codec:           snap.Codec,
+		Container:       snap.Container,
+		Position:        snap.Position,
+		Duration:        snap.Duration,
+		Volume:          snap.Volume,
+		QueueIdx:        snap.QueueIdx,
+		Shuffled:        snap.Shuffled,
+		Repeat:          snap.Repeat,
+		Decoder:         snap.Decoder,
+		DecoderPref:     snap.DecoderPref,
+		Backend:         snap.Backend,
+		SampleRate:      snap.SampleRate,
+		Channels:        snap.Channels,
+		Error:           snap.Error,
+		Preview:         snap.Preview,
+		AutoMixDisabled: snap.AutoMixDisabled,
+		AutoMixLoading:  snap.AutoMixLoading,
+		HasVideo:        snap.HasVideo,
+	}
+}
+
+func queueSnapshot(snap Snapshot) QueueSnapshot {
+	return QueueSnapshot{
+		Queue:           snap.Queue,
+		QueueIdx:        snap.QueueIdx,
+		UpNext:          snap.UpNext,
+		AutoMixDisabled: snap.AutoMixDisabled,
+		AutoMixLoading:  snap.AutoMixLoading,
+	}
+}
+
+func queueRowsEqual(a, b []QueueRow) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func queueSnapshotEqual(a, b QueueSnapshot) bool {
+	return a.QueueIdx == b.QueueIdx &&
+		a.AutoMixDisabled == b.AutoMixDisabled &&
+		a.AutoMixLoading == b.AutoMixLoading &&
+		queueRowsEqual(a.Queue, b.Queue) &&
+		queueRowsEqual(a.UpNext, b.UpNext)
+}
+
+func cloneQueueSnapshot(q QueueSnapshot) QueueSnapshot {
+	q.Queue = slices.Clone(q.Queue)
+	q.UpNext = slices.Clone(q.UpNext)
+	return q
+}
+
+func (s *PlayerService) emitState(snap Snapshot) {
+	pb := playbackSnapshot(snap)
+	qs := queueSnapshot(snap)
+
+	s.emitMu.Lock()
+	queueChanged := !s.hasEmitted || !queueSnapshotEqual(s.lastQueue, qs)
+	s.lastPlayback = pb
+	if queueChanged {
+		s.lastQueue = cloneQueueSnapshot(qs)
+	}
+	s.hasEmitted = true
+	s.emitMu.Unlock()
+
+	s.emit(eventPlayback, pb)
+	if queueChanged {
+		s.emit(eventQueue, qs)
+	}
+}
+
+func (s *PlayerService) emitTick(snap Snapshot) {
+	pb := playbackSnapshot(snap)
+	qs := queueSnapshot(snap)
+
+	s.emitMu.Lock()
+	pbChanged := !s.hasEmitted || s.lastPlayback != pb
+	queueChanged := !s.hasEmitted || !queueSnapshotEqual(s.lastQueue, qs)
+	active := snap.State == "playing" || snap.Preview.Active
+	if !pbChanged && !queueChanged && !active {
+		s.emitMu.Unlock()
+		return
+	}
+	s.lastPlayback = pb
+	if queueChanged {
+		s.lastQueue = cloneQueueSnapshot(qs)
+	}
+	s.hasEmitted = true
+	s.emitMu.Unlock()
+
+	if pbChanged || active {
+		s.emit(eventPlayback, pb)
+	}
+	if queueChanged {
+		s.emit(eventQueue, qs)
 	}
 }
 

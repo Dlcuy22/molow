@@ -14,9 +14,11 @@ import type {
   EffectParamInfo,
   EffectStageInfo,
   Options,
+  PlaybackSnapshot,
   PresetImportResult,
   PreviewConfig,
   QueueRow,
+  QueueSnapshot,
   Snapshot,
   SpectrumConfig,
   YTMResult,
@@ -33,7 +35,8 @@ import { visualizerBars } from "./visualizer";
 // The event names mirror the Go constants. They are repeated here rather than
 // imported because the generator does not emit string constants for register
 // calls; the payload types below are the compile-time check that they match.
-const EVENT_SNAPSHOT = "molo:snapshot";
+const EVENT_PLAYBACK = "molo:playback";
+const EVENT_QUEUE = "molo:queue";
 const EVENT_FRAME = "molo:spectrum";
 const EVENT_EFFECT_METERS = "molo:effect-meters";
 const EVENT_SETTINGS = "molo:settings";
@@ -477,11 +480,25 @@ export function whenSessionStateReady(): Promise<void> {
  * connect subscribes to the Go push stream and loads the static data. It is
  * called once from the root component's onMount and returns the teardown.
  */
+export function applyPlaybackSnapshot(pb: PlaybackSnapshot): void {
+  const base = lastServerSnap ?? EMPTY;
+  applySnapshot({ ...base, ...pb });
+}
+
+export function applyQueueSnapshot(qs: QueueSnapshot): void {
+  const base = lastServerSnap ?? EMPTY;
+  applySnapshot({ ...base, ...qs });
+}
+
 export function connect(): () => void {
   const apply = applySnapshot;
 
-  const offSnapshot = Events.On(EVENT_SNAPSHOT, (ev) => {
-    apply(ev.data as Snapshot);
+  const offPlayback = Events.On(EVENT_PLAYBACK, (ev) => {
+    applyPlaybackSnapshot(ev.data as PlaybackSnapshot);
+  });
+
+  const offQueue = Events.On(EVENT_QUEUE, (ev) => {
+    applyQueueSnapshot(ev.data as QueueSnapshot);
   });
 
   // The fast meter tick is a lean payload, so it only touches the chain store.
@@ -560,7 +577,8 @@ export function connect(): () => void {
   }
 
   return () => {
-    offSnapshot();
+    offPlayback();
+    offQueue();
     offMeters();
     offSettings();
     offWindowMinimized();

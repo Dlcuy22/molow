@@ -29,14 +29,19 @@ export const MoloLibrary = "molo:library";
 export const MoloLyrics = "molo:lyrics";
 
 /**
+ * Name of the custom event "molo:playback".
+ */
+export const MoloPlayback = "molo:playback";
+
+/**
+ * Name of the custom event "molo:queue".
+ */
+export const MoloQueue = "molo:queue";
+
+/**
  * Name of the custom event "molo:settings".
  */
 export const MoloSettings = "molo:settings";
-
-/**
- * Name of the custom event "molo:snapshot".
- */
-export const MoloSnapshot = "molo:snapshot";
 
 /**
  * Name of the custom event "molo:spectrum".

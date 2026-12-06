@@ -11,8 +11,19 @@ vi.mock("../../bindings/github.com/dlcuy22/molow/backend", () => ({
   },
 }));
 
-import type { Snapshot } from "../../bindings/github.com/dlcuy22/molow/backend/models";
-import { EMPTY, applySnapshot, commands, player } from "./store";
+import {
+  PlaybackSnapshot,
+  QueueSnapshot,
+  type Snapshot,
+} from "../../bindings/github.com/dlcuy22/molow/backend/models";
+import {
+  EMPTY,
+  applyPlaybackSnapshot,
+  applyQueueSnapshot,
+  applySnapshot,
+  commands,
+  player,
+} from "./store";
 
 function makeSnap(state: string): Snapshot {
   return {
@@ -128,5 +139,60 @@ describe("optimistic togglePause", () => {
 
     vi.advanceTimersByTime(1800);
     expect(get(player).state).toBe("playing");
+  });
+});
+
+describe("split playback and queue snapshots", () => {
+  beforeEach(() => {
+    applySnapshot(makeSnap("playing"));
+  });
+
+  it("applyPlaybackSnapshot updates playback fields while preserving queue and upNext", () => {
+    const initial = get(player);
+    const prevQueue = initial.queue;
+    const pb = new PlaybackSnapshot({
+      state: "playing",
+      path: "/music/track.flac",
+      position: 4250,
+      duration: 180000,
+    });
+
+    applyPlaybackSnapshot(pb);
+
+    const next = get(player);
+    expect(next.position).toBe(4250);
+    expect(next.queue).toBe(prevQueue);
+    expect(next.queueIdx).toBe(0);
+  });
+
+  it("applyQueueSnapshot updates queue fields while preserving playback state", () => {
+    const qs = new QueueSnapshot({
+      queue: [
+        ...makeSnap("playing").queue,
+        {
+          index: 1,
+          path: "/music/track2.flac",
+          name: "track2.flac",
+          title: "Track 2",
+          artist: "Artist",
+          album: "Album",
+          coverId: "",
+          active: false,
+        },
+      ],
+      queueIdx: 1,
+      upNext: [],
+      autoMixDisabled: true,
+      autoMixLoading: false,
+    });
+
+    applyQueueSnapshot(qs);
+
+    const next = get(player);
+    expect(next.state).toBe("playing");
+    expect(next.path).toBe("/music/track.flac");
+    expect(next.queue).toHaveLength(2);
+    expect(next.queueIdx).toBe(1);
+    expect(next.autoMixDisabled).toBe(true);
   });
 });

@@ -73,7 +73,8 @@ func Run(assets embed.FS) {
 
 	// Registering the payload types is what gives the frontend a typed event
 	// envelope; an unregistered name still travels, but untyped.
-	application.RegisterEvent[Snapshot](eventSnapshot)
+	application.RegisterEvent[PlaybackSnapshot](eventPlayback)
+	application.RegisterEvent[QueueSnapshot](eventQueue)
 	application.RegisterEvent[[]float64](eventFrame)
 	application.RegisterEvent[[]EffectMetersInfo](eventEffectMeters)
 	application.RegisterEvent[LibraryProgress](eventLibrary)

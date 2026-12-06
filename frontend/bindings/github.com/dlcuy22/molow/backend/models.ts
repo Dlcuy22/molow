@@ -284,6 +284,38 @@ export interface PlaybackSettings {
 }
 
 /**
+ * PlaybackSnapshot carries the non-queue fields emitted at 4 Hz.
+ */
+export interface PlaybackSnapshot {
+    "state": string;
+    "path": string;
+    "title": string;
+    "artist": string;
+    "album": string;
+    "artistId": string;
+    "coverId": string;
+    "coverMime": string;
+    "codec": string;
+    "container": string;
+    "position": number;
+    "duration": number;
+    "volume": number;
+    "queueIdx": number;
+    "shuffled": boolean;
+    "repeat": string;
+    "decoder": string;
+    "decoderPref": string;
+    "backend": string;
+    "sampleRate": number;
+    "channels": number;
+    "error": string;
+    "preview": PreviewState;
+    "autoMixDisabled": boolean;
+    "autoMixLoading": boolean;
+    "hasVideo": boolean;
+}
+
+/**
  * PresetImportResult reports what an EasyEffects preset import installed. The
  * stages count is the chain the preset replaced; the warnings name every
  * setting the importer skipped, so a user is not left guessing why a preset
@@ -338,6 +370,17 @@ export interface QueueRow {
     "album": string;
     "coverId": string;
     "active": boolean;
+}
+
+/**
+ * QueueSnapshot carries queue and Up Next rows emitted only when they change.
+ */
+export interface QueueSnapshot {
+    "queue": QueueRow[] | null;
+    "queueIdx": number;
+    "upNext": QueueRow[] | null;
+    "autoMixDisabled": boolean;
+    "autoMixLoading": boolean;
 }
 
 /**

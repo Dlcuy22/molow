@@ -16,8 +16,9 @@ declare module "@wailsio/runtime" {
             "molo:effect-meters": backend$0.EffectMetersInfo[] | null;
             "molo:library": backend$0.LibraryProgress;
             "molo:lyrics": string;
+            "molo:playback": backend$0.PlaybackSnapshot;
+            "molo:queue": backend$0.QueueSnapshot;
             "molo:settings": backend$0.AppSettings;
-            "molo:snapshot": backend$0.Snapshot;
             "molo:spectrum": number[] | null;
             "molo:window-minimized": boolean;
         }

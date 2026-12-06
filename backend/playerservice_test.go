@@ -2,6 +2,7 @@ package backend
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"image"
 	imgcolor "image/color"
@@ -396,5 +397,82 @@ func TestTrackStartClearsTheFailedTrackMessage(t *testing.T) {
 	svc.mu.Unlock()
 	if got != "" {
 		t.Fatalf("track start left the previous failure in place: %q", got)
+	}
+}
+
+func TestEmitTickSkipsQueueAndIdleRepeats(t *testing.T) {
+	type emitted struct {
+		name string
+		data any
+	}
+	var events []emitted
+	svc := &PlayerService{
+		emitHook: func(name string, data any) {
+			events = append(events, emitted{name: name, data: data})
+		},
+	}
+
+	largeQueue := make([]QueueRow, 150)
+	for i := range largeQueue {
+		largeQueue[i] = QueueRow{
+			Index:   i,
+			Path:    "/music/artist/album/track-00000000000000000000.flac",
+			Name:    "track.flac",
+			Title:   "Track Title",
+			Artist:  "Artist Name",
+			Album:   "Album Name",
+			CoverID: "cover-hash",
+		}
+	}
+
+	snap := Snapshot{
+		State:    "playing",
+		Path:     largeQueue[0].Path,
+		Position: 1000,
+		Duration: 180000,
+		Queue:    largeQueue,
+		QueueIdx: 0,
+	}
+
+	// First tick emits both playback and queue.
+	svc.emitTick(snap)
+	if len(events) != 2 || events[0].name != eventPlayback || events[1].name != eventQueue {
+		t.Fatalf("first tick emitted %v, want [%s %s]", events, eventPlayback, eventQueue)
+	}
+	pbJSON, err := json.Marshal(events[0].data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pbJSON) >= 8192 {
+		t.Fatalf("playback payload = %d bytes, want < 8192 to stay inline in Wails", len(pbJSON))
+	}
+
+	// Second tick while playing with position change emits only playback (not queue).
+	events = nil
+	snap.Position = 1250
+	svc.emitTick(snap)
+	if len(events) != 1 || events[0].name != eventPlayback {
+		t.Fatalf("playing tick emitted %v, want [%s]", events, eventPlayback)
+	}
+
+	// Paused tick updates playback once, then repeats while paused/unchanged emit nothing.
+	events = nil
+	snap.State = "paused"
+	svc.emitTick(snap)
+	if len(events) != 1 || events[0].name != eventPlayback {
+		t.Fatalf("pause transition emitted %v, want [%s]", events, eventPlayback)
+	}
+	events = nil
+	svc.emitTick(snap)
+	if len(events) != 0 {
+		t.Fatalf("idle unchanged tick emitted %v, want none", events)
+	}
+
+	// Queue/UpNext mutation while paused emits only queue.
+	events = nil
+	snap.UpNext = []QueueRow{{Path: "/music/upnext.flac", Title: "Up Next"}}
+	svc.emitTick(snap)
+	if len(events) != 1 || events[0].name != eventQueue {
+		t.Fatalf("upNext change emitted %v, want [%s]", events, eventQueue)
 	}
 }

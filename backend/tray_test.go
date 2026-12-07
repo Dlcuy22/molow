@@ -30,7 +30,7 @@ func TestTrayMenuState(t *testing.T) {
 	if playing.playPauseLabel != "Pause" {
 		t.Fatalf("expected Pause label, got %q", playing.playPauseLabel)
 	}
-	if playing.tooltip != "MoLow — Track Name - Artist Name" {
+	if playing.tooltip != "MoLow Playing Track Name - Artist Name" {
 		t.Fatalf("unexpected tooltip %q", playing.tooltip)
 	}
 }

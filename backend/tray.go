@@ -41,9 +41,9 @@ func trayMenuState(snap Snapshot) trayViewState {
 	tooltip := appName
 	if snap.Title != "" {
 		if snap.Artist != "" {
-			tooltip = fmt.Sprintf("%s — %s - %s", appName, snap.Title, snap.Artist)
+			tooltip = fmt.Sprintf("%s Playing %s - %s", appName, snap.Title, snap.Artist)
 		} else {
-			tooltip = fmt.Sprintf("%s — %s", appName, snap.Title)
+			tooltip = fmt.Sprintf("%s Playing %s", appName, snap.Title)
 		}
 	}
 

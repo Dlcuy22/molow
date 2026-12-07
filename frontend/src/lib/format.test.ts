@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { baseName, displayTitle, fillFrac, formatTime, isRemoteRef } from "./format";
+import {
+  baseName,
+  displayTitle,
+  fillFrac,
+  formatDownloadProgress,
+  formatTime,
+  isRemoteRef,
+  normalizeStreamSizeUnit,
+} from "./format";
 
 // The range fill style takes a 0..1 fraction and meets the thumb centre only
 // when the fraction equals the value's position in [min, max]. These pin the
@@ -70,5 +78,26 @@ describe("formatTime", () => {
   it("renders m:ss, and h:mm:ss past an hour", () => {
     expect(formatTime(210000)).toBe("3:30");
     expect(formatTime(3_661_000)).toBe("1:01:01");
+  });
+});
+
+describe("formatDownloadProgress", () => {
+  it("normalizes unknown units to mb", () => {
+    expect(normalizeStreamSizeUnit(undefined)).toBe("mb");
+    expect(normalizeStreamSizeUnit("TB")).toBe("mb");
+    expect(normalizeStreamSizeUnit("KB")).toBe("kb");
+    expect(normalizeStreamSizeUnit("gb")).toBe("gb");
+  });
+
+  it("formats downloaded and total sizes in kb, mb, and gb", () => {
+    const dl = 12 * 1024 * 1024;
+    const total = 44 * 1024 * 1024;
+    expect(formatDownloadProgress(dl, total, "kb")).toBe("12288 / 45056 KB");
+    expect(formatDownloadProgress(dl, total, "mb")).toBe("12.0 / 44.0 MB");
+    expect(formatDownloadProgress(dl, total, "gb")).toBe("0.01 / 0.04 GB");
+  });
+
+  it("omits unknown totals", () => {
+    expect(formatDownloadProgress(5 * 1024 * 1024, 0, "mb")).toBe("5.0 MB");
   });
 });

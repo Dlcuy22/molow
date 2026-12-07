@@ -72,6 +72,10 @@ export const EMPTY: Snapshot = {
   autoMixDisabled: false,
   autoMixLoading: false,
   hasVideo: false,
+  seekLoading: false,
+  seekTargetMs: 0,
+  streamDownloadedBytes: 0,
+  streamTotalBytes: 0,
 };
 
 export const player = writable<Snapshot>(EMPTY);
@@ -152,7 +156,7 @@ export const appSettings = writable<AppSettings>({
       translationProvider: "auto",
     },
   },
-  stream: { trackCacheMaxMb: 512 },
+  stream: { trackCacheMaxMb: 512, downloadSizeUnit: "mb" },
   general: { bgGenerator: "image", bgShader: false, visualizerEnabled: true, visualizerStyle: "minimal", visualizerDelayMs: 25, logLevel: "info", logFileEnabled: false, logFile: "", ytmTrackAction: "play" },
   discord: { enabled: false },
 });

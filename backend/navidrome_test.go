@@ -51,6 +51,7 @@ func newNavidromeTestService(t *testing.T) (*PlayerService, *sqlite.Store, *Cred
 		scanning:  map[string]bool{},
 		art:       art,
 		tracks:    tracks,
+		streams:   newStreamTracker(nil),
 		credStore: cs,
 	}
 	svc.ensureSourceRouter()
@@ -279,4 +280,92 @@ func TestNavidromeRejectsUnsafeServerURLSchemes(t *testing.T) {
 			t.Fatalf("unexpected Navidrome library persisted on invalid URL: %+v", r)
 		}
 	}
+}
+
+func TestNavidromeChunkedStreamResolvesTotalFromGetSong(t *testing.T) {
+	streamHold := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-streamHold:
+		default:
+			close(streamHold)
+		}
+	})
+
+	const wantTotal int64 = 44 << 20
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "getSong.view"):
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"subsonic-response": map[string]any{
+					"status": "ok",
+					"song": map[string]any{
+						"id":       "s1",
+						"title":    "Catalog FLAC",
+						"artist":   "Artist",
+						"album":    "Album",
+						"duration": 200,
+						"size":     wantTotal,
+						"suffix":   "flac",
+					},
+				},
+			})
+		case strings.HasSuffix(r.URL.Path, "stream.view"):
+			w.Header().Set("Content-Type", "audio/flac")
+			w.WriteHeader(http.StatusOK)
+			if fl, ok := w.(http.Flusher); ok {
+				_, _ = w.Write([]byte("fLaC\x00\x00\x00\x22\x10\x00\x10\x00\x00\x00\x00\x00"))
+				fl.Flush()
+			}
+			select {
+			case <-streamHold:
+			case <-r.Context().Done():
+			}
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"subsonic-response": map[string]any{"status": "ok"}})
+		}
+	}))
+	defer srv.Close()
+
+	svc, store, _ := newNavidromeTestService(t)
+	lib, err := svc.AddNavidromeLibrary("ND", "", srv.URL, "u", "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UpsertTrack(lib.ID, sqlite.File{Path: "s1", Size: 0, Mtime: 1}, sqlite.TrackRow{
+		NativeID:   "s1",
+		Title:      "Catalog FLAC",
+		Artist:     "Artist",
+		Album:      "Album",
+		DurationMs: 200_000,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ref := library.ScopedRemoteRef(library.KindNavidrome, lib.ID, "s1")
+	src, err := svc.sources.Open(context.Background(), ref)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		dec, _ := src.Opener(stop)
+		if dec != nil {
+			_ = dec.Close()
+		}
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		_, tot, _, _, ok := svc.streams.progress(ref)
+		if ok && tot == wantTotal {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	_, tot, _, _, ok := svc.streams.progress(ref)
+	t.Fatalf("stream total = (%d, tracked=%v), want %d from GetSong fallback", tot, ok, wantTotal)
 }

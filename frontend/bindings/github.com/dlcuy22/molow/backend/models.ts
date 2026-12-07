@@ -312,6 +312,10 @@ export interface PlaybackSnapshot {
     "autoMixDisabled": boolean;
     "autoMixLoading": boolean;
     "hasVideo": boolean;
+    "seekLoading": boolean;
+    "seekTargetMs": number;
+    "streamDownloadedBytes": number;
+    "streamTotalBytes": number;
 }
 
 /**
@@ -455,6 +459,10 @@ export interface Snapshot {
     "autoMixDisabled": boolean;
     "autoMixLoading": boolean;
     "hasVideo": boolean;
+    "seekLoading": boolean;
+    "seekTargetMs": number;
+    "streamDownloadedBytes": number;
+    "streamTotalBytes": number;
 }
 
 /**
@@ -487,6 +495,7 @@ export interface SpectrumConfig {
  */
 export interface StreamSettings {
     "trackCacheMaxMb": number;
+    "downloadSizeUnit": string;
 }
 
 /**

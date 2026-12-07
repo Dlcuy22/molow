@@ -21,4 +21,17 @@ describe("SeekBar", () => {
     expect(body.match(/type="range"/g)).toHaveLength(1);
     expect(body).toContain("disabled");
   });
+
+  it("holds seekTarget in range value while seekLoading is active", () => {
+    const { body } = render(SeekBar, {
+      props: {
+        position: 10000,
+        duration: 240000,
+        seekLoading: true,
+        seekTarget: 180000,
+      },
+    });
+
+    expect(body).toContain('aria-valuetext="3:00 of 4:00"');
+  });
 });

@@ -476,3 +476,68 @@ func TestEmitTickSkipsQueueAndIdleRepeats(t *testing.T) {
 		t.Fatalf("upNext change emitted %v, want [%s]", events, eventQueue)
 	}
 }
+
+func TestSeekLoadingTracksDownloadProgressAndClearsOnSeeked(t *testing.T) {
+	svc := newPlayerService()
+	fp := newFakePlayer()
+	fp.state = molo.Playing
+	fp.path = "navidrome:lib1:song1"
+	fp.pos = 10 * time.Second
+	fp.duration = 200 * time.Second
+	svc.player = fp
+
+	buf := newYTMStreamBuffer("nav-key", nil, nil)
+	buf.setTotal(40 << 20)
+	if err := buf.initFile(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { buf.finish(nil) })
+
+	if err := buf.append(make([]byte, 4<<20)); err != nil {
+		t.Fatal(err)
+	}
+	svc.streams.track(fp.path, buf)
+
+	// Seeking backward inside downloaded range does not enter seek loading.
+	if err := svc.SeekTo(5000); err != nil {
+		t.Fatalf("SeekTo(5000): %v", err)
+	}
+	if snap := svc.Snapshot(); snap.SeekLoading {
+		t.Fatalf("backward seek unexpectedly set SeekLoading=true: %+v", snap)
+	}
+	svc.noteEvent(molo.Seeked{Position: 5 * time.Second})
+
+	// Seeking forward into an undownloaded chunk activates SeekLoading and exposes byte counts.
+	if err := svc.SeekTo(150_000); err != nil {
+		t.Fatalf("SeekTo(150000): %v", err)
+	}
+	snap := svc.Snapshot()
+	if !snap.SeekLoading {
+		t.Fatalf("forward seek past downloaded bytes did not set SeekLoading")
+	}
+	if snap.SeekTargetMs != 150_000 {
+		t.Fatalf("SeekTargetMs = %d, want 150000", snap.SeekTargetMs)
+	}
+	if snap.StreamDownloadedBytes != 4<<20 || snap.StreamTotalBytes != 40<<20 {
+		t.Fatalf("stream progress = %d/%d, want %d/%d", snap.StreamDownloadedBytes, snap.StreamTotalBytes, 4<<20, 40<<20)
+	}
+
+	// Completing the download while seek is still finishing holds loading until Seeked arrives.
+	buf.finish(nil)
+	if !svc.Snapshot().SeekLoading {
+		t.Fatal("SeekLoading cleared before Seeked landed")
+	}
+
+	// A stale Seeked for an earlier target must not clear a newer seek target.
+	svc.noteEvent(molo.Seeked{Position: 5 * time.Second})
+	if !svc.Snapshot().SeekLoading {
+		t.Fatal("stale Seeked cleared active seek target")
+	}
+
+	// Matching Seeked clears SeekLoading.
+	svc.noteEvent(molo.Seeked{Position: 150 * time.Second})
+	snap = svc.Snapshot()
+	if snap.SeekLoading || snap.StreamDownloadedBytes != 0 || snap.StreamTotalBytes != 0 {
+		t.Fatalf("expected cleared seek loading after Seeked, got %+v", snap)
+	}
+}

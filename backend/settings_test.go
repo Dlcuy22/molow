@@ -780,3 +780,42 @@ func TestYTMTrackActionSettingNormalizesAndPersists(t *testing.T) {
 		}
 	}
 }
+
+func TestDownloadSizeUnitSettingNormalizesAndPersists(t *testing.T) {
+	isolateConfig(t)
+
+	if got := defaultAppSettings().Stream.DownloadSizeUnit; got != defaultDownloadSizeUnit {
+		t.Fatalf("default downloadSizeUnit = %q, want %q", got, defaultDownloadSizeUnit)
+	}
+
+	p, err := settingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(`{"version":1,"stream":{"downloadSizeUnit":"tb"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadAppSettings(quietLog, "loaded").Stream.DownloadSizeUnit; got != "mb" {
+		t.Fatalf("bogus downloadSizeUnit = %q, want mb", got)
+	}
+
+	svc := newPlayerService()
+	svc.player = newFakePlayer()
+	for _, want := range []string{"kb", "gb", "mb"} {
+		next := defaultAppSettings()
+		next.Stream.DownloadSizeUnit = want
+		saved, err := svc.SetAppSettings(next)
+		if err != nil {
+			t.Fatalf("SetAppSettings(%q): %v", want, err)
+		}
+		if saved.Stream.DownloadSizeUnit != want {
+			t.Fatalf("saved downloadSizeUnit = %q, want %s", saved.Stream.DownloadSizeUnit, want)
+		}
+		if got := loadAppSettings(quietLog, "loaded").Stream.DownloadSizeUnit; got != want {
+			t.Fatalf("reloaded downloadSizeUnit = %q, want %s", got, want)
+		}
+	}
+}

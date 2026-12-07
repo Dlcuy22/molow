@@ -470,21 +470,27 @@ func (m *navidromeManager) OnTrackEnd(ctx context.Context, ref string, playedMs 
 
 // navidromeProvider resolves Navidrome track refs into progressive audio streams.
 type navidromeProvider struct {
-	art    *artwork.Store
-	tracks *trackcache.Store
-	log    *slog.Logger
-	mgr    *navidromeManager
+	art     *artwork.Store
+	tracks  *trackcache.Store
+	log     *slog.Logger
+	mgr     *navidromeManager
+	streams *streamTracker
 }
 
 func newNavidromeProvider(art *artwork.Store, tracks *trackcache.Store, log *slog.Logger, mgr *navidromeManager) *navidromeProvider {
 	if log == nil {
 		log = slog.Default()
 	}
+	var streams *streamTracker
+	if mgr != nil && mgr.svc != nil {
+		streams = mgr.svc.streams
+	}
 	return &navidromeProvider{
-		art:    art,
-		tracks: tracks,
-		log:    log,
-		mgr:    mgr,
+		art:     art,
+		tracks:  tracks,
+		log:     log,
+		mgr:     mgr,
+		streams: streams,
 	}
 }
 
@@ -520,6 +526,7 @@ func (p *navidromeProvider) Open(ctx context.Context, ref string) (provider.Sour
 	tr, _, hasMeta := p.catalogTrack(ref)
 	var suffix string
 	var coverRef string
+	var songSize int64
 	if !hasMeta && hasClient {
 		if song, err := client.GetSong(ctx, songID); err == nil {
 			tr = library.Track{
@@ -533,6 +540,7 @@ func (p *navidromeProvider) Open(ctx context.Context, ref string) (provider.Sour
 			}
 			coverRef = song.CoverArt
 			suffix = song.Suffix
+			songSize = song.Size
 			hasMeta = true
 		}
 	}
@@ -641,14 +649,35 @@ func (p *navidromeProvider) Open(ctx context.Context, ref string) (provider.Sour
 		ext := extFromStream(suffix, resp.Header.Get("Content-Type"))
 		b := newYTMStreamBuffer(cacheKey, p.tracks, p.log)
 		b.ext = ext
+		totalBytes := resp.ContentLength
+		if totalBytes <= 0 && songSize > 0 {
+			totalBytes = songSize
+		}
+		if totalBytes > 0 {
+			b.setTotal(totalBytes)
+		}
 		if err := b.initFile(); err != nil {
 			_ = resp.Body.Close()
 			cancel()
 			return nil, "", err
 		}
+		p.streams.track(ref, b)
 
 		buf = b
 		init = true
+
+		// Catalogued tracks skip GetSong on Open, and chunked proxies omit Content-Length;
+		// resolve song.Size in parallel so download progress still shows "downloaded / total".
+		if totalBytes <= 0 {
+			go func() {
+				song, serr := client.GetSong(dlCtx, songID)
+				if serr != nil || song.Size <= 0 {
+					return
+				}
+				b.setTotal(song.Size)
+				p.streams.notify()
+			}()
+		}
 
 		go func() {
 			defer cancel()

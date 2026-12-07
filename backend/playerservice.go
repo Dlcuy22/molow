@@ -50,6 +50,7 @@ type PlayerService struct {
 
 	mu        sync.Mutex
 	lastError string
+	seek      seekLoadState
 	// indexedQueue tracks the last queue seen by tagIndex so 4 Hz ticks skip unchanged queues.
 	indexedQueue []string
 
@@ -87,7 +88,9 @@ type PlayerService struct {
 	art *artwork.Store
 
 	// tracks owns the size-bounded on-disk LRU cache for streamed online tracks.
-	tracks *trackcache.Store
+	tracks   *trackcache.Store
+	streams  *streamTracker
+	seekWake chan struct{}
 
 	// videoCache caches resolved H.264 video stream URLs for /video/ range proxying.
 	videoCacheMu      sync.Mutex
@@ -218,6 +221,7 @@ func newPlayerService() *PlayerService {
 		rateChanged:         make(chan struct{}, 1),
 		art:                 art,
 		tracks:              tracks,
+		seekWake:            make(chan struct{}, 1),
 		index:               newTagIndex(),
 		ytm:                 ytmIndex,
 		ytmProv:             newYTMProvider(ytmIndex, art, ytmSeamlessSwap, nil),
@@ -227,11 +231,13 @@ func newPlayerService() *PlayerService {
 		cancel:              cancel,
 		log:                 slog.Default(),
 	}
+	s.streams = newStreamTracker(s.notifySeekWake)
 	s.romanizer = newRomanizer(func(msg string, args ...any) {
 		s.logger().Info(msg, args...)
 	})
 	s.romanizer.wants = s.romanizationWanted
 	s.ytmProv.tracks = tracks
+	s.ytmProv.streams = s.streams
 	s.ytmProv.catalogTrack = s.catalogYTMTrack
 	s.ytmProv.saveRemoteMeta = s.backfillYTMTrackMeta
 	s.ytmProv.saveRemoteMediaKind = s.backfillYTMTrackMediaKind
@@ -427,6 +433,10 @@ func (s *PlayerService) pumpEvents() {
 			s.syncSystemMedia(snap)
 			s.syncTray(snap)
 			s.syncSimpleUI(snap)
+		case <-s.seekWake:
+			snap := s.Snapshot()
+			s.emitTick(snap)
+			s.syncSimpleUI(snap)
 		case <-ticker.C:
 			// Idle ticks still emit so the UI sees an initial Ready state and recovers missed pushes.
 			snap := s.Snapshot()
@@ -448,10 +458,18 @@ func (s *PlayerService) noteEvent(ev molo.Event) {
 	switch e := ev.(type) {
 	case molo.Failed:
 		s.setError(e.Err.Error())
+		s.clearSeekState()
 	case molo.TrackChanged:
 		s.clearError()
+		s.clearSeekState()
+		s.streams.retainOnly(e.Path)
+	case molo.StateChanged:
+		if e.To == molo.Stopped || e.To == molo.Idle {
+			s.clearSeekState()
+		}
 	case molo.Seeked:
 		s.systemMediaSeeked(e.Position)
+		s.finishSeekState(e.Position.Milliseconds())
 	}
 }
 
@@ -466,6 +484,10 @@ func (s *PlayerService) pumpEffectMeters() {
 		select {
 		case <-s.closing:
 			return
+		case <-s.seekWake:
+			snap := s.Snapshot()
+			s.emitTick(snap)
+			s.syncSimpleUI(snap)
 		case <-ticker.C:
 			s.publishEffectMeters()
 		}
@@ -512,6 +534,10 @@ func (s *PlayerService) pumpSpectrum() {
 		case <-s.rateChanged:
 			// Reschedule in place so FPS changes keep the live audio window.
 			ticker.Reset(s.spectrumPeriod())
+		case <-s.seekWake:
+			snap := s.Snapshot()
+			s.emitTick(snap)
+			s.syncSimpleUI(snap)
 		case <-ticker.C:
 			s.publishSpectrum()
 		}
@@ -815,36 +841,41 @@ func (s *PlayerService) Snapshot() Snapshot {
 	rows := s.queueRows(queue, snap.QueueIndex)
 	title, artist, album, coverID := s.snapshotMeta(snap, rows)
 	upNext, autoMixDisabled, autoMixLoading := s.autoMix.snapshot()
+	seekLoading, seekTargetMs, streamDownloadedBytes, streamTotalBytes := s.seekProgressForSnapshot(snap)
 
 	return Snapshot{
-		State:           stateName(snap.State),
-		Path:            snap.Path,
-		Title:           title,
-		Artist:          artist,
-		Album:           album,
-		ArtistID:        s.currentArtistID(snap.Path),
-		CoverID:         coverID,
-		CoverMime:       snap.Meta.Tags.CoverMIME,
-		Codec:           snap.Meta.Codec,
-		Container:       snap.Meta.Container,
-		Position:        snap.Position.Milliseconds(),
-		Duration:        snap.Duration.Milliseconds(),
-		Volume:          snap.Volume,
-		Queue:           rows,
-		QueueIdx:        snap.QueueIndex,
-		Shuffled:        s.player.Shuffled(),
-		Repeat:          repeatName(snap.Repeat),
-		Decoder:         snap.Decoder,
-		DecoderPref:     s.player.Settings().Decoder,
-		Backend:         snap.Backend,
-		SampleRate:      snap.Format.Rate,
-		Channels:        snap.Format.Ch,
-		Error:           lastErr,
-		Preview:         preview,
-		UpNext:          upNext,
-		AutoMixDisabled: autoMixDisabled,
-		AutoMixLoading:  autoMixLoading,
-		HasVideo:        s.trackHasVideo(snap.Path),
+		State:                 stateName(snap.State),
+		Path:                  snap.Path,
+		Title:                 title,
+		Artist:                artist,
+		Album:                 album,
+		ArtistID:              s.currentArtistID(snap.Path),
+		CoverID:               coverID,
+		CoverMime:             snap.Meta.Tags.CoverMIME,
+		Codec:                 snap.Meta.Codec,
+		Container:             snap.Meta.Container,
+		Position:              snap.Position.Milliseconds(),
+		Duration:              snap.Duration.Milliseconds(),
+		Volume:                snap.Volume,
+		Queue:                 rows,
+		QueueIdx:              snap.QueueIndex,
+		Shuffled:              s.player.Shuffled(),
+		Repeat:                repeatName(snap.Repeat),
+		Decoder:               snap.Decoder,
+		DecoderPref:           s.player.Settings().Decoder,
+		Backend:               snap.Backend,
+		SampleRate:            snap.Format.Rate,
+		Channels:              snap.Format.Ch,
+		Error:                 lastErr,
+		Preview:               preview,
+		UpNext:                upNext,
+		AutoMixDisabled:       autoMixDisabled,
+		AutoMixLoading:        autoMixLoading,
+		HasVideo:              s.trackHasVideo(snap.Path),
+		SeekLoading:           seekLoading,
+		SeekTargetMs:          seekTargetMs,
+		StreamDownloadedBytes: streamDownloadedBytes,
+		StreamTotalBytes:      streamTotalBytes,
 	}
 }
 
@@ -1770,7 +1801,20 @@ func (s *PlayerService) SeekTo(ms int64) error {
 		ms = 0
 	}
 
-	return s.command(func() error { return s.player.Seek(time.Duration(ms) * time.Millisecond) })
+	cur := s.player.Snapshot()
+	if cur.State == molo.Playing || cur.State == molo.Paused {
+		s.startSeekState(cur.Path, cur.Position.Milliseconds(), ms)
+	}
+
+	err := s.command(func() error { return s.player.Seek(time.Duration(ms) * time.Millisecond) })
+	if err != nil {
+		s.clearSeekState()
+		return err
+	}
+	if snap := s.Snapshot(); snap.SeekLoading {
+		s.emitTick(snap)
+	}
+	return nil
 }
 
 // SetCodec validates and swaps the preferred decoder (empty selects Auto).
@@ -1839,40 +1883,48 @@ type Snapshot struct {
 	Preview     PreviewState `json:"preview"`
 
 	// UpNext holds staged Auto Mix suggestions kept outside the queue until needed.
-	UpNext          []QueueRow `json:"upNext"`
-	AutoMixDisabled bool       `json:"autoMixDisabled"`
-	AutoMixLoading  bool       `json:"autoMixLoading"`
-	HasVideo        bool       `json:"hasVideo"`
+	UpNext                []QueueRow `json:"upNext"`
+	AutoMixDisabled       bool       `json:"autoMixDisabled"`
+	AutoMixLoading        bool       `json:"autoMixLoading"`
+	HasVideo              bool       `json:"hasVideo"`
+	SeekLoading           bool       `json:"seekLoading"`
+	SeekTargetMs          int64      `json:"seekTargetMs"`
+	StreamDownloadedBytes int64      `json:"streamDownloadedBytes"`
+	StreamTotalBytes      int64      `json:"streamTotalBytes"`
 }
 
 // PlaybackSnapshot carries the non-queue fields emitted at 4 Hz.
 type PlaybackSnapshot struct {
-	State           string       `json:"state"`
-	Path            string       `json:"path"`
-	Title           string       `json:"title"`
-	Artist          string       `json:"artist"`
-	Album           string       `json:"album"`
-	ArtistID        string       `json:"artistId"`
-	CoverID         string       `json:"coverId"`
-	CoverMime       string       `json:"coverMime"`
-	Codec           string       `json:"codec"`
-	Container       string       `json:"container"`
-	Position        int64        `json:"position"`
-	Duration        int64        `json:"duration"`
-	Volume          float64      `json:"volume"`
-	QueueIdx        int          `json:"queueIdx"`
-	Shuffled        bool         `json:"shuffled"`
-	Repeat          string       `json:"repeat"`
-	Decoder         string       `json:"decoder"`
-	DecoderPref     string       `json:"decoderPref"`
-	Backend         string       `json:"backend"`
-	SampleRate      int          `json:"sampleRate"`
-	Channels        int          `json:"channels"`
-	Error           string       `json:"error"`
-	Preview         PreviewState `json:"preview"`
-	AutoMixDisabled bool         `json:"autoMixDisabled"`
-	AutoMixLoading  bool         `json:"autoMixLoading"`
-	HasVideo        bool         `json:"hasVideo"`
+	State                 string       `json:"state"`
+	Path                  string       `json:"path"`
+	Title                 string       `json:"title"`
+	Artist                string       `json:"artist"`
+	Album                 string       `json:"album"`
+	ArtistID              string       `json:"artistId"`
+	CoverID               string       `json:"coverId"`
+	CoverMime             string       `json:"coverMime"`
+	Codec                 string       `json:"codec"`
+	Container             string       `json:"container"`
+	Position              int64        `json:"position"`
+	Duration              int64        `json:"duration"`
+	Volume                float64      `json:"volume"`
+	QueueIdx              int          `json:"queueIdx"`
+	Shuffled              bool         `json:"shuffled"`
+	Repeat                string       `json:"repeat"`
+	Decoder               string       `json:"decoder"`
+	DecoderPref           string       `json:"decoderPref"`
+	Backend               string       `json:"backend"`
+	SampleRate            int          `json:"sampleRate"`
+	Channels              int          `json:"channels"`
+	Error                 string       `json:"error"`
+	Preview               PreviewState `json:"preview"`
+	AutoMixDisabled       bool         `json:"autoMixDisabled"`
+	AutoMixLoading        bool         `json:"autoMixLoading"`
+	HasVideo              bool         `json:"hasVideo"`
+	SeekLoading           bool         `json:"seekLoading"`
+	SeekTargetMs          int64        `json:"seekTargetMs"`
+	StreamDownloadedBytes int64        `json:"streamDownloadedBytes"`
+	StreamTotalBytes      int64        `json:"streamTotalBytes"`
 }
 
 // QueueSnapshot carries queue and Up Next rows emitted only when they change.
@@ -1988,6 +2040,105 @@ func (s *PlayerService) expand(paths []string) ([]string, error) {
 	return out, nil
 }
 
+type seekLoadState struct {
+	active  bool
+	loading bool
+	path    string
+	fromMs  int64
+	target  int64
+}
+
+func (s *PlayerService) notifySeekWake() {
+	if s == nil || s.seekWake == nil {
+		return
+	}
+	select {
+	case s.seekWake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *PlayerService) startSeekState(path string, fromMs, targetMs int64) {
+	s.mu.Lock()
+	// Keep the original position across rapid forward drags while buffering so
+	// forward-vs-backward comparison still measures from playback's real spot.
+	if s.seek.active && s.seek.path == path {
+		fromMs = s.seek.fromMs
+	}
+	s.seek = seekLoadState{
+		active: true,
+		path:   path,
+		fromMs: fromMs,
+		target: targetMs,
+	}
+	s.mu.Unlock()
+}
+
+func (s *PlayerService) clearSeekState() {
+	s.mu.Lock()
+	s.seek = seekLoadState{}
+	s.mu.Unlock()
+}
+
+func (s *PlayerService) finishSeekState(landedMs int64) {
+	s.mu.Lock()
+	if s.seek.active {
+		diff := s.seek.target - landedMs
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff <= 10 {
+			s.seek = seekLoadState{}
+		}
+	}
+	s.mu.Unlock()
+}
+
+func (s *PlayerService) seekProgressForSnapshot(snap molo.Snapshot) (loading bool, targetMs, downloaded, total int64) {
+	if snap.State != molo.Playing && snap.State != molo.Paused {
+		return false, 0, 0, 0
+	}
+
+	s.mu.Lock()
+	seek := s.seek
+	s.mu.Unlock()
+	if !seek.active || seek.path != snap.Path {
+		return false, 0, 0, 0
+	}
+
+	dl, tot, done, waiting, tracked := s.streams.progress(snap.Path)
+	if !tracked {
+		return false, 0, 0, 0
+	}
+
+	durMs := snap.Duration.Milliseconds()
+	activeLoad := seek.loading
+	if !activeLoad && !done {
+		if waiting {
+			activeLoad = true
+		} else if seek.target > seek.fromMs {
+			if tot <= 0 || durMs <= 0 {
+				activeLoad = true
+			} else if float64(tot)*(float64(seek.target)/float64(durMs)) > float64(dl) {
+				activeLoad = true
+			}
+		}
+	}
+	if !activeLoad {
+		return false, 0, 0, 0
+	}
+
+	if !seek.loading {
+		s.mu.Lock()
+		if s.seek.active && s.seek.path == seek.path && s.seek.target == seek.target {
+			s.seek.loading = true
+		}
+		s.mu.Unlock()
+	}
+
+	return true, seek.target, dl, tot
+}
+
 func (s *PlayerService) setError(msg string) {
 	s.mu.Lock()
 	s.lastError = msg
@@ -2035,9 +2186,13 @@ func playbackSnapshot(snap Snapshot) PlaybackSnapshot {
 		Channels:        snap.Channels,
 		Error:           snap.Error,
 		Preview:         snap.Preview,
-		AutoMixDisabled: snap.AutoMixDisabled,
-		AutoMixLoading:  snap.AutoMixLoading,
-		HasVideo:        snap.HasVideo,
+		AutoMixDisabled:       snap.AutoMixDisabled,
+		AutoMixLoading:        snap.AutoMixLoading,
+		HasVideo:              snap.HasVideo,
+		SeekLoading:           snap.SeekLoading,
+		SeekTargetMs:          snap.SeekTargetMs,
+		StreamDownloadedBytes: snap.StreamDownloadedBytes,
+		StreamTotalBytes:      snap.StreamTotalBytes,
 	}
 }
 

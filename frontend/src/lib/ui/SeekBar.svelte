@@ -9,6 +9,8 @@
   let {
     position = 0,
     duration = 0,
+    seekLoading = false,
+    seekTarget = null,
     onseek = (_ms: number) => {},
     variant = "bar",
     tone = "accent",
@@ -16,6 +18,8 @@
   }: {
     position?: number;
     duration?: number;
+    seekLoading?: boolean;
+    seekTarget?: number | null;
     onseek?: (ms: number) => void;
     variant?: "edge" | "bar";
     tone?: "accent" | "fg";
@@ -30,7 +34,10 @@
   let inputEl: HTMLInputElement | undefined = $state();
   let pointerActive = false;
 
-  const value = $derived(scrubbing ? scrubValue : (pendingSeek ?? position));
+  const heldTarget = $derived(
+    seekLoading && seekTarget !== null && seekTarget >= 0 ? seekTarget : pendingSeek,
+  );
+  const value = $derived(scrubbing ? scrubValue : (heldTarget ?? position));
   const fill = $derived(fillFrac(value, 0, duration));
   const disabled = $derived(duration === 0);
 
@@ -69,14 +76,14 @@
   });
 
   // A seek the engine clamped or rejected must not hold the bar forever, so the
-  // pending value also expires on its own.
+  // pending value also expires on its own once not waiting on stream chunks.
   $effect(() => {
-    if (pendingSeek !== null && Math.abs(position - pendingSeek) < 750) {
+    if (!seekLoading && pendingSeek !== null && Math.abs(position - pendingSeek) < 750) {
       pendingSeek = null;
     }
   });
   $effect(() => {
-    if (pendingSeek === null) {
+    if (pendingSeek === null || seekLoading) {
       return;
     }
     const timer = setTimeout(() => (pendingSeek = null), 1500);

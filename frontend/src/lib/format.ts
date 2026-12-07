@@ -136,3 +136,36 @@ export function fillFrac(v: number, min: number, max: number): number {
 export function isActive(state: string): boolean {
   return state === "playing" || state === "paused";
 }
+
+export type StreamSizeUnit = "kb" | "mb" | "gb";
+
+/** normalizeStreamSizeUnit resolves a persisted setting string to kb, mb, or gb. */
+export function normalizeStreamSizeUnit(unit: string | undefined): StreamSizeUnit {
+  const norm = (unit ?? "").trim().toLowerCase();
+  if (norm === "kb" || norm === "gb") {
+    return norm;
+  }
+
+  return "mb";
+}
+
+/** formatDownloadProgress renders downloaded/total bytes using the chosen unit. */
+export function formatDownloadProgress(
+  downloadedBytes: number,
+  totalBytes: number,
+  unit?: string,
+): string {
+  const u = normalizeStreamSizeUnit(unit);
+  const divisor = u === "kb" ? 1024 : u === "gb" ? 1024 * 1024 * 1024 : 1024 * 1024;
+  const decimals = u === "kb" ? 0 : u === "gb" ? 2 : 1;
+  const suffix = u.toUpperCase();
+  const dl = Math.max(0, Number.isFinite(downloadedBytes) ? downloadedBytes : 0) / divisor;
+  const dlText = dl.toFixed(decimals);
+  if (Number.isFinite(totalBytes) && totalBytes > 0) {
+    const totalText = (totalBytes / divisor).toFixed(decimals);
+
+    return `${dlText} / ${totalText} ${suffix}`;
+  }
+
+  return `${dlText} ${suffix}`;
+}

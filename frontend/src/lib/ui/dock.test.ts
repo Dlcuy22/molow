@@ -32,6 +32,10 @@ const emptySnap: Snapshot = {
   autoMixDisabled: false,
   autoMixLoading: false,
   hasVideo: false,
+  seekLoading: false,
+  seekTargetMs: 0,
+  streamDownloadedBytes: 0,
+  streamTotalBytes: 0,
 };
 
 describe("Dock", () => {
@@ -50,5 +54,29 @@ describe("Dock", () => {
     });
 
     expect(body).not.toContain('aria-label="Open Simple UI"');
+  });
+
+  it("replaces play/pause with spinner and download progress while seek buffering", () => {
+    const { body } = render(Dock, {
+      props: {
+        snap: {
+          ...emptySnap,
+          state: "playing",
+          path: "navidrome:lib1:song1",
+          duration: 240_000,
+          position: 10_000,
+          seekLoading: true,
+          seekTargetMs: 180_000,
+          streamDownloadedBytes: 12 * 1024 * 1024,
+          streamTotalBytes: 44 * 1024 * 1024,
+        },
+        simpleUISupported: false,
+      },
+    });
+
+    expect(body).toContain('aria-label="Buffering seek target"');
+    expect(body).toContain("12.0 / 44.0 MB");
+    expect(body).not.toContain('aria-label="Pause"');
+    expect(body).not.toContain('aria-label="Play"');
   });
 });

@@ -14,7 +14,7 @@
   import type { Snapshot } from "../../bindings/github.com/dlcuy22/molow/backend/models";
   import type { Lyrics, LyricLine, LyricWord } from "../lib/types";
   import { commands, spectrumConfig, appSettings, sessionState, videoBaseUrl, windowMinimized } from "../lib/store";
-  import { formatTime } from "../lib/format";
+  import { formatDownloadProgress, formatTime } from "../lib/format";
   import { cycleRepeatMode, repeatLabel } from "../lib/repeat";
   import {
     computeSyncAction,
@@ -100,8 +100,47 @@
   const autoMixDisabled = $derived(snap.autoMixDisabled ?? false);
   const autoMixLoading = $derived(snap.autoMixLoading ?? false);
   const duration = $derived(snap.duration > 0 ? snap.duration : 0);
-  const position = $derived(snap.position);
+  const seekLoading = $derived(Boolean(snap.seekLoading));
+  let lyricSeekHold = $state<{ path: string; targetMs: number } | null>(null);
+  const activeSeekTargetMs = $derived(
+    lyricSeekHold !== null && lyricSeekHold.path === snap.path
+      ? lyricSeekHold.targetMs
+      : seekLoading && snap.seekTargetMs >= 0
+        ? snap.seekTargetMs
+        : null,
+  );
+  const position = $derived(activeSeekTargetMs ?? snap.position);
   const remaining = $derived(duration > 0 ? Math.max(0, duration - position) : 0);
+  const downloadProgress = $derived(
+    seekLoading
+      ? formatDownloadProgress(
+          snap.streamDownloadedBytes ?? 0,
+          snap.streamTotalBytes ?? 0,
+          $appSettings.stream?.downloadSizeUnit,
+        )
+      : "",
+  );
+
+  $effect(() => {
+    if (lyricSeekHold === null) return;
+    if (lyricSeekHold.path !== snap.path) {
+      lyricSeekHold = null;
+      return;
+    }
+    if (seekLoading && snap.seekTargetMs === lyricSeekHold.targetMs) {
+      lyricSeekHold = null;
+      return;
+    }
+    if (!seekLoading && Math.abs(snap.position - lyricSeekHold.targetMs) < 750) {
+      lyricSeekHold = null;
+    }
+  });
+
+  $effect(() => {
+    if (lyricSeekHold === null || seekLoading) return;
+    const timer = setTimeout(() => (lyricSeekHold = null), 1500);
+    return () => clearTimeout(timer);
+  });
 
   // Hold the current cover across transient empty-metadata frames during track
   // switches; clear once idle/stopped or a loaded track genuinely has no cover.
@@ -519,7 +558,9 @@
   const activeWords = new Set<WordEntry>();
 
   const clockNow = (): number =>
-    snap.state === "playing" ? clockBase + (performance.now() - clockAt) : clockBase;
+    snap.state === "playing" && activeSeekTargetMs === null
+      ? clockBase + (performance.now() - clockAt)
+      : clockBase;
 
   function applyWordStyle(entry: WordEntry, t: number, quality: boolean) {
     if (quality) {
@@ -612,7 +653,7 @@
 
   function scheduleClock(t: number, idx: number) {
     stopClock();
-    if (!open || !lyricsVisible || snap.state !== "playing") {
+    if (!open || !lyricsVisible || snap.state !== "playing" || activeSeekTargetMs !== null) {
       return;
     }
     let wake = nextClockWakeMs(lines, idx, t);
@@ -659,9 +700,10 @@
 
   // Re-anchor only on snapshot updates; tracking active here would stamp a stale position.
   $effect(() => {
-    const pos = snap.position;
+    const heldTarget = activeSeekTargetMs;
+    const pos = heldTarget ?? snap.position;
     const sameTrack = snap.path === clockPath;
-    const playing = sameTrack && snap.state === "playing";
+    const playing = sameTrack && snap.state === "playing" && heldTarget === null;
     const now = performance.now();
     const prevNow = playing ? clockBase + (now - clockAt) : clockBase;
     clockPath = snap.path;
@@ -670,7 +712,9 @@
     untrack(() => {
       const forcePaint = !playing || clockRaf === undefined;
       const { t, idx } = syncClock(playing, forcePaint);
-      if (clockRaf === undefined) {
+      if (!playing) {
+        stopClock();
+      } else if (clockRaf === undefined) {
         scheduleClock(t, idx);
       }
     });
@@ -690,7 +734,7 @@
 
   $effect(() => {
     stopClock();
-    if (!open || !lyricsVisible || snap.state !== "playing") {
+    if (!open || !lyricsVisible || snap.state !== "playing" || activeSeekTargetMs !== null) {
       if (lyricsVisible) {
         untrack(() => syncClock(false, true));
       }
@@ -1327,6 +1371,8 @@
         <SeekBar
           position={snap.position}
           {duration}
+          {seekLoading}
+          seekTarget={activeSeekTargetMs}
           tone="fg"
           onseek={(ms) => onseek(ms)}
         />
@@ -1356,18 +1402,38 @@
         >
           <SkipBack size="1em" weight="fill" />
         </button>
-        <button
-          class="dock-btn dock-chip -m-[0.16em] grid size-[1.65em] place-items-center rounded-md text-fg transition-colors disabled:text-disabled"
-          disabled={queue.length === 0}
-          aria-label={snap.state === "playing" ? "Pause" : "Play"}
-          onclick={() => commands.togglePause()}
-        >
-          {#if snap.state === "playing"}
-            <Pause size="1.3em" weight="fill" />
+        <div class="relative -m-[0.16em] grid size-[1.65em] place-items-center">
+          {#if seekLoading}
+            <div
+              class="grid size-full place-items-center text-fg"
+              role="status"
+              aria-live="polite"
+              aria-label="Buffering seek target"
+            >
+              <LoadingSpinner inline size={inlineVideo ? 26 : 22} />
+            </div>
+            {#if downloadProgress}
+              <span
+                class="pointer-events-none absolute left-1/2 top-full mt-1 -translate-x-1/2 whitespace-nowrap text-[11px] leading-none tabular-nums text-fg/70"
+              >
+                {downloadProgress}
+              </span>
+            {/if}
           {:else}
-            <Play size="1.3em" weight="fill" class="-translate-x-[1.5px]" />
+            <button
+              class="dock-btn dock-chip grid size-[1.65em] place-items-center rounded-md text-fg transition-colors disabled:text-disabled"
+              disabled={queue.length === 0}
+              aria-label={snap.state === "playing" ? "Pause" : "Play"}
+              onclick={() => commands.togglePause()}
+            >
+              {#if snap.state === "playing"}
+                <Pause size="1.3em" weight="fill" />
+              {:else}
+                <Play size="1.3em" weight="fill" class="-translate-x-[1.5px]" />
+              {/if}
+            </button>
           {/if}
-        </button>
+        </div>
         <button
           class="dock-btn -m-[0.22em] grid size-[1.5em] place-items-center text-fg transition-colors disabled:text-disabled"
           disabled={queue.length === 0}
@@ -1457,7 +1523,15 @@
                       ? 'text-center'
                       : 'text-left'}"
                   onclick={() => {
-                    onseek(seekTargetMs(line.timeMs, lyricOffsetMs));
+                    const target = seekTargetMs(line.timeMs, lyricOffsetMs);
+                    lyricSeekHold = { path: snap.path, targetMs: target };
+                    active = i;
+                    clockPath = snap.path;
+                    clockBase = target;
+                    clockAt = performance.now();
+                    stopClock();
+                    paintWords(target - lyricOffsetMs);
+                    onseek(target);
                     endUserScroll();
                     const el = pairEls[i];
                     if (el && el.isConnected) centerOn(el);

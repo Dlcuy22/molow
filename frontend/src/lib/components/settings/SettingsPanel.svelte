@@ -392,6 +392,14 @@
     });
   }
 
+  const downloadSizeUnit = $derived($appSettings.stream?.downloadSizeUnit ?? "mb");
+  function setDownloadSizeUnit(unit: string) {
+    commands.setAppSettings({
+      ...$appSettings,
+      stream: { ...$appSettings.stream, downloadSizeUnit: unit },
+    });
+  }
+
   async function clearTrackCache() {
     try {
       const { files, bytes } = await PlayerService.ClearTrackCache();
@@ -1150,6 +1158,25 @@
                 >
                   {#snippet control()}
                     <Button label="Clear" busyLabel="Clearing" onclick={clearTrackCache} />
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow
+                  label="Download progress unit"
+                  description="Unit used under the seek spinner while buffering uncached tracks."
+                >
+                  {#snippet control()}
+                    <Picker
+                      label={null}
+                      ariaLabel="Download progress unit"
+                      value={downloadSizeUnit}
+                      options={[
+                        { value: "kb", label: "KB" },
+                        { value: "mb", label: "MB" },
+                        { value: "gb", label: "GB" },
+                      ]}
+                      onchange={setDownloadSizeUnit}
+                    />
                   {/snippet}
                 </SettingRow>
               </div>

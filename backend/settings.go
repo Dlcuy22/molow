@@ -59,7 +59,8 @@ type LyricsSettings struct {
 
 // StreamSettings is the Stream tab.
 type StreamSettings struct {
-	TrackCacheMaxMB int `json:"trackCacheMaxMb"`
+	TrackCacheMaxMB  int    `json:"trackCacheMaxMb"`
+	DownloadSizeUnit string `json:"downloadSizeUnit"`
 }
 
 // GeneralSettings is the General tab.
@@ -108,7 +109,8 @@ func defaultAppSettings() AppSettings {
 			Lyrics:                   defaultLyricsSettings(),
 		},
 		Stream: StreamSettings{
-			TrackCacheMaxMB: defaultTrackCacheMaxMB,
+			TrackCacheMaxMB:  defaultTrackCacheMaxMB,
+			DownloadSizeUnit: defaultDownloadSizeUnit,
 		},
 		General: GeneralSettings{
 			BgGenerator:       "image",
@@ -254,6 +256,7 @@ func normalizeAppSettings(s AppSettings, present *settingsFieldPresence) AppSett
 		s.Stream.TrackCacheMaxMB = def.Stream.TrackCacheMaxMB
 	}
 	s.Stream.TrackCacheMaxMB = clampTrackCacheMaxMB(s.Stream.TrackCacheMaxMB)
+	s.Stream.DownloadSizeUnit = oneOf(strings.ToLower(strings.TrimSpace(s.Stream.DownloadSizeUnit)), def.Stream.DownloadSizeUnit, "kb", "mb", "gb")
 
 	s.General.BgGenerator = oneOf(s.General.BgGenerator, def.General.BgGenerator, "gradient", "image")
 	if present != nil && !present.general["bgShader"] {
@@ -276,8 +279,9 @@ func normalizeAppSettings(s AppSettings, present *settingsFieldPresence) AppSett
 }
 
 const (
-	defaultTrackCacheMaxMB = 512
-	maxTrackCacheMaxMB     = 4096
+	defaultTrackCacheMaxMB  = 512
+	maxTrackCacheMaxMB      = 4096
+	defaultDownloadSizeUnit = "mb"
 )
 
 func clamp[T ~int | ~float64](v, lo, hi T) T {

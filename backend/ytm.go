@@ -499,6 +499,8 @@ type ytmProvider struct {
 
 	mediaKindMu       sync.Mutex
 	mediaKindInflight map[string]*mediaKindCall
+
+	streams *streamTracker
 }
 
 type mediaKindCall struct {
@@ -895,6 +897,10 @@ func (p *ytmProvider) Open(ctx context.Context, ref string) (provider.Source, er
 	}
 
 	buf := newYTMStreamBuffer(id, p.tracks, p.logger())
+	if contentLen > 0 {
+		buf.setTotal(contentLen)
+	}
+	p.streams.track(ref, buf)
 	var once sync.Once
 	start := func(stop <-chan struct{}) {
 		once.Do(func() {
@@ -1691,6 +1697,9 @@ func (p *ytmProvider) download(
 						return fmt.Errorf("ytm: unexpected range start %d, want %d", start, offset)
 					}
 					serverTotal = crTotal
+					if serverTotal > 0 {
+						buf.setTotal(serverTotal)
+					}
 				}
 			}
 
@@ -1880,6 +1889,68 @@ func (p *ytmProvider) doRange(
 	return consume(resp)
 }
 
+// streamTracker indexes active progressive stream buffers by track ref so
+// snapshot reads can inspect download progress and reader stalls during a seek.
+type streamTracker struct {
+	mu     sync.Mutex
+	byRef  map[string]*ytmStreamBuffer
+	onWait func()
+}
+
+func newStreamTracker(onWait func()) *streamTracker {
+	return &streamTracker{
+		byRef:  make(map[string]*ytmStreamBuffer),
+		onWait: onWait,
+	}
+}
+
+func (t *streamTracker) notify() {
+	if t == nil || t.onWait == nil {
+		return
+	}
+	t.onWait()
+}
+
+func (t *streamTracker) track(ref string, b *ytmStreamBuffer) {
+	if t == nil || ref == "" || b == nil {
+		return
+	}
+	b.setWaitCallback(t.onWait)
+	t.mu.Lock()
+	if t.byRef == nil {
+		t.byRef = make(map[string]*ytmStreamBuffer)
+	}
+	t.byRef[ref] = b
+	t.mu.Unlock()
+}
+
+func (t *streamTracker) retainOnly(ref string) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	for k := range t.byRef {
+		if k != ref {
+			delete(t.byRef, k)
+		}
+	}
+	t.mu.Unlock()
+}
+
+func (t *streamTracker) progress(ref string) (downloaded, total int64, done, waiting, ok bool) {
+	if t == nil || ref == "" {
+		return 0, 0, false, false, false
+	}
+	t.mu.Lock()
+	b := t.byRef[ref]
+	t.mu.Unlock()
+	if b == nil {
+		return 0, 0, false, false, false
+	}
+	dl, tot, fin, wait := b.progress()
+	return dl, tot, fin, wait, true
+}
+
 // ytmStreamBuffer streams one downloaded track into a temporary file on disk.
 // A single producer writes chunks sequentially; forward readers open their own
 // read handle and park on cond until written advances past their cursor or the
@@ -1896,6 +1967,9 @@ type ytmStreamBuffer struct {
 	path        string
 	writer      *os.File
 	written     int64
+	total       int64
+	waiting     int
+	onWait      func()
 	done        bool
 	err         error
 	verified    bool
@@ -1903,6 +1977,37 @@ type ytmStreamBuffer struct {
 	cleaned     bool
 	hadSeekable bool
 	readers     int
+}
+
+func (b *ytmStreamBuffer) setTotal(total int64) {
+	if b == nil || total <= 0 {
+		return
+	}
+	b.mu.Lock()
+	b.total = total
+	b.mu.Unlock()
+}
+
+func (b *ytmStreamBuffer) setWaitCallback(fn func()) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.onWait = fn
+	b.mu.Unlock()
+}
+
+func (b *ytmStreamBuffer) progress() (downloaded, total int64, done, waiting bool) {
+	if b == nil {
+		return 0, 0, false, false
+	}
+	b.mu.Lock()
+	downloaded = b.written
+	total = b.total
+	done = b.done
+	waiting = b.waiting > 0
+	b.mu.Unlock()
+	return downloaded, total, done, waiting
 }
 
 func newYTMStreamBuffer(id string, tracks *trackcache.Store, log *slog.Logger) *ytmStreamBuffer {
@@ -2213,8 +2318,21 @@ func (r *ytmStreamReader) Read(p []byte) (int, error) {
 		return 0, nil
 	}
 	r.buf.mu.Lock()
-	for r.off >= r.buf.written && !r.buf.done {
-		r.buf.cond.Wait()
+	if r.off >= r.buf.written && !r.buf.done {
+		r.buf.waiting++
+		var notify func()
+		if r.buf.waiting == 1 {
+			notify = r.buf.onWait
+		}
+		if notify != nil {
+			r.buf.mu.Unlock()
+			notify()
+			r.buf.mu.Lock()
+		}
+		for r.off >= r.buf.written && !r.buf.done {
+			r.buf.cond.Wait()
+		}
+		r.buf.waiting--
 	}
 	avail := r.buf.written - r.off
 	done := r.buf.done

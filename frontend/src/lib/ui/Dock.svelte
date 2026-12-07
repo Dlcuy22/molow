@@ -12,11 +12,12 @@
   import SpeakerSlash from "phosphor-svelte/lib/SpeakerSlash";
   import TextAlignLeft from "phosphor-svelte/lib/TextAlignLeft";
   import type { Snapshot } from "../../../bindings/github.com/dlcuy22/molow/backend/models";
-  import { commands, simpleUISupported as simpleUISupportedStore } from "../store";
+  import { appSettings, commands, simpleUISupported as simpleUISupportedStore } from "../store";
   import { muted, toggleMute, volumeBy } from "../volume";
-  import { formatTime, isActive } from "../format";
+  import { formatDownloadProgress, formatTime, isActive } from "../format";
   import { cycleRepeatMode, repeatLabel } from "../repeat";
   import Cover from "./Cover.svelte";
+  import LoadingSpinner from "./LoadingSpinner.svelte";
   import Marquee from "./Marquee.svelte";
   import RepeatIcon from "./RepeatIcon.svelte";
   import SeekBar from "./SeekBar.svelte";
@@ -60,7 +61,20 @@
   }
 
   const volume = $derived(Math.round(snap.volume * 100));
-  const remaining = $derived(duration > 0 ? Math.max(0, duration - snap.position) : 0);
+  const seekLoading = $derived(Boolean(snap.seekLoading));
+  const activePosition = $derived(
+    seekLoading && snap.seekTargetMs >= 0 ? snap.seekTargetMs : snap.position,
+  );
+  const remaining = $derived(duration > 0 ? Math.max(0, duration - activePosition) : 0);
+  const downloadProgress = $derived(
+    seekLoading
+      ? formatDownloadProgress(
+          snap.streamDownloadedBytes ?? 0,
+          snap.streamTotalBytes ?? 0,
+          $appSettings.stream?.downloadSizeUnit,
+        )
+      : "",
+  );
 
   let heldCoverId = $state("");
   $effect.pre(() => {
@@ -95,24 +109,48 @@
     >
       <SkipBack size="22" weight="fill" />
     </button>
-    <button
+    <div
       class={simplePlay
-        ? "dock-btn dock-chip -m-[4px] grid size-10 place-items-center rounded-md text-fg transition-colors disabled:text-disabled"
-        : "dock-play grid size-[38px] place-items-center rounded-full bg-fg text-bg-dark disabled:bg-disabled"}
-      disabled={queue.length === 0}
-      aria-label={snap.state === "playing" ? "Pause" : "Play"}
-      onclick={() => commands.togglePause()}
+        ? "relative -m-[4px] grid size-10 place-items-center"
+        : "relative grid size-[38px] place-items-center"}
     >
-      {#if snap.state === "playing"}
-        <Pause size={simplePlay ? 32 : 17} weight="fill" />
+      {#if seekLoading}
+        <div
+          class="grid size-full place-items-center text-fg"
+          role="status"
+          aria-live="polite"
+          aria-label="Buffering seek target"
+        >
+          <LoadingSpinner inline size={simplePlay ? 22 : 20} />
+        </div>
+        {#if !floating && downloadProgress}
+          <span
+            class="pointer-events-none absolute left-1/2 top-full mt-1 -translate-x-1/2 whitespace-nowrap text-[10px] leading-none tabular-nums text-muted"
+          >
+            {downloadProgress}
+          </span>
+        {/if}
       {:else}
-        <Play
-          size={simplePlay ? 32 : 17}
-          weight="fill"
-          class={simplePlay ? "-translate-x-[1.5px]" : "-translate-x-[0.5px]"}
-        />
+        <button
+          class={simplePlay
+            ? "dock-btn dock-chip grid size-10 place-items-center rounded-md text-fg transition-colors disabled:text-disabled"
+            : "dock-play grid size-[38px] place-items-center rounded-full bg-fg text-bg-dark disabled:bg-disabled"}
+          disabled={queue.length === 0}
+          aria-label={snap.state === "playing" ? "Pause" : "Play"}
+          onclick={() => commands.togglePause()}
+        >
+          {#if snap.state === "playing"}
+            <Pause size={simplePlay ? 32 : 17} weight="fill" />
+          {:else}
+            <Play
+              size={simplePlay ? 32 : 17}
+              weight="fill"
+              class={simplePlay ? "-translate-x-[1.5px]" : "-translate-x-[0.5px]"}
+            />
+          {/if}
+        </button>
       {/if}
-    </button>
+    </div>
     <button
       class="dock-btn -m-[5px] grid size-8 place-items-center text-fg transition-colors hover:text-muted disabled:text-disabled"
       disabled={queue.length === 0}
@@ -154,6 +192,8 @@
       side={mode === "top" ? "bottom" : "top"}
       position={snap.position}
       {duration}
+      {seekLoading}
+      seekTarget={seekLoading ? snap.seekTargetMs : null}
       onseek={(ms) => commands.seek(ms)}
     />
   {/if}
@@ -217,11 +257,22 @@
     {#if floating}
       <div class="flex flex-col items-center gap-2">
         {@render transport()}
+        {#if seekLoading && downloadProgress}
+          <span class="text-[10px] leading-none tabular-nums text-muted">
+            {downloadProgress}
+          </span>
+        {/if}
         <div class="w-[400px]">
-          <SeekBar position={snap.position} {duration} onseek={(ms) => commands.seek(ms)} />
+          <SeekBar
+            position={snap.position}
+            {duration}
+            {seekLoading}
+            seekTarget={seekLoading ? snap.seekTargetMs : null}
+            onseek={(ms) => commands.seek(ms)}
+          />
         </div>
         <div class="flex w-[400px] justify-between text-[10px] tabular-nums text-muted">
-          <span>{formatTime(snap.position)}</span>
+          <span>{formatTime(activePosition)}</span>
           <span>{formatTime(remaining)}</span>
         </div>
       </div>
@@ -235,7 +286,7 @@
       class="dock-duration absolute top-1/2 -translate-y-1/2 text-[11px] tabular-nums text-muted"
       style="left: calc(50% + 136px)"
     >
-      {formatTime(snap.position)} / {formatTime(duration)}
+      {formatTime(activePosition)} / {formatTime(duration)}
     </span>
   {/if}
 

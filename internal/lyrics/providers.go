@@ -62,9 +62,28 @@ var providersEnd = providerEndpoints{
 	petitlyrics: "https://on.petitlyrics.com/api/GetPetitLyricsData.php",
 }
 
+const (
+	// PresetWide places PetitLyrics second for widest coverage at the cost of looser timings.
+	PresetWide = "wide"
+	// PresetBalanced keeps BetterLyrics and LyricsPlus ahead of PetitLyrics.
+	PresetBalanced = "balanced"
+	// PresetQuality turns off PetitLyrics for stricter timing and song accuracy.
+	PresetQuality = "quality"
+)
+
 // ChainProviders is the order the chain runs in, and a lower index wins a tie.
-// Unison and PetitLyrics lead because syllable/word-synced hits end the run.
-var ChainProviders = []string{"unison", "petitlyrics", "betterlyrics", "lyricsplus", "kugou", "lrclib"}
+// Word-synced hits end the run, so betterlyrics and lyricsplus lead ahead of
+// petitlyrics because petitlyrics suffers from offset drift and loose matches.
+var ChainProviders = []string{"unison", "betterlyrics", "lyricsplus", "petitlyrics", "kugou", "lrclib"}
+
+// ChainOrderForPreset returns the provider query order for preset.
+func ChainOrderForPreset(preset string) []string {
+	if preset == PresetWide {
+		return []string{"unison", "petitlyrics", "betterlyrics", "lyricsplus", "kugou", "lrclib"}
+	}
+
+	return ChainProviders
+}
 
 // ChainBudget is the most one whole chain run may take, so a slow provider
 // cannot outlast the patience a track change gets. providerTimeout is the
@@ -75,11 +94,20 @@ const ChainBudget = 10 * time.Second
 // budget, so the chain can still reach the providers after it.
 const providerTimeout = 6 * time.Second
 
-// Fetch runs the chain and returns the winning LRC text and the provider it
-// came from. A word-synced hit ends the run, a line-synced winner waits for
-// something better, and one provider's failure never fails the chain. Debug
-// lines go to log; nil means the default logger.
+// Fetch runs [ChainProviders] and returns the winning LRC text and the provider
+// it came from.
 func Fetch(ctx context.Context, h *http.Client, meta TrackMeta, enabled map[string]bool, log *slog.Logger) (string, string, error) {
+	return FetchOrder(ctx, h, meta, ChainProviders, enabled, log)
+}
+
+// FetchOrder runs the chain in order and returns the winning LRC text and the
+// provider it came from. A word-synced hit ends the run, a line-synced winner
+// waits for something better, and one provider's failure never fails the chain.
+// Debug lines go to log; nil means the default logger.
+func FetchOrder(ctx context.Context, h *http.Client, meta TrackMeta, order []string, enabled map[string]bool, log *slog.Logger) (string, string, error) {
+	if len(order) == 0 {
+		order = ChainProviders
+	}
 	if log == nil {
 		log = slog.Default()
 	}
@@ -93,7 +121,7 @@ func Fetch(ctx context.Context, h *http.Client, meta TrackMeta, enabled map[stri
 	}
 
 	best, bestSource, bestQ := "", "", 0
-	for _, name := range ChainProviders {
+	for _, name := range order {
 		if enabled != nil && !enabled[name] {
 			log.Debug("lyrics: provider disabled", "provider", name)
 

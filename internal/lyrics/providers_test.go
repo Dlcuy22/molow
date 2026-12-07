@@ -307,3 +307,28 @@ func TestFetchBinimumEmptyTitleDoesNotPanic(t *testing.T) {
 		t.Fatal("expected error for empty TrackMeta, got nil")
 	}
 }
+
+func TestFetchOrderPresetWideVsBalanced(t *testing.T) {
+	better := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"ttml":` + strconv.Quote(wordTTML) + `}`))
+	}))
+	petit := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(petitWrap("00000000", "3", petitFixture(t))))
+	}))
+	t.Cleanup(better.Close)
+	t.Cleanup(petit.Close)
+	restore := swapEndpoints(map[string]string{
+		"betterlyrics": better.URL,
+		"petitlyrics":  petit.URL,
+	})
+	defer restore()
+
+	meta := TrackMeta{Title: "いますぐ輪廻", Artist: "なきそ", DurationSec: 122}
+
+	if _, src, err := FetchOrder(context.Background(), testClient(t), meta, ChainOrderForPreset(PresetBalanced), nil, slog.Default()); err != nil || src != "betterlyrics" {
+		t.Fatalf("balanced source = (%q, %v), want betterlyrics", src, err)
+	}
+	if _, src, err := FetchOrder(context.Background(), testClient(t), meta, ChainOrderForPreset(PresetWide), nil, slog.Default()); err != nil || src != "petitlyrics" {
+		t.Fatalf("wide source = (%q, %v), want petitlyrics", src, err)
+	}
+}

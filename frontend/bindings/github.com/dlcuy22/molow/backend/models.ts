@@ -224,6 +224,7 @@ export interface LyricsCacheClear {
  * PetitLyricsDelayMs is milliseconds, KaraokeStyle is "performance" or "quality".
  */
 export interface LyricsSettings {
+    "providerPreset": string;
     "providers": { [_ in string]?: boolean } | null;
     "petitLyricsDelayMs": number;
     "saveLocation": string;

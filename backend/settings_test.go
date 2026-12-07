@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/dlcuy22/molo"
+	"github.com/dlcuy22/molow/internal/lyrics"
 	"github.com/dlcuy22/molow/internal/trackcache"
 )
 
@@ -635,6 +636,49 @@ func TestLyricsTogglePersists(t *testing.T) {
 	}
 	if lyrics.SaveLocation != "beside" {
 		t.Fatalf("saveLocation = %q, want beside", lyrics.SaveLocation)
+	}
+}
+
+func TestLyricsProviderPresetDefaultsAndNormalization(t *testing.T) {
+	isolateConfig(t)
+
+	if got := defaultAppSettings().Playback.Lyrics.ProviderPreset; got != lyrics.PresetBalanced {
+		t.Fatalf("default providerPreset = %q, want %q", got, lyrics.PresetBalanced)
+	}
+
+	svc := newPlayerService()
+	svc.player = newFakePlayer()
+
+	// Switching to wide enables petitlyrics and resets session lyrics state.
+	svc.lyrics.mu.Lock()
+	svc.lyrics.missingMark("ytm:abc")
+	svc.lyrics.mu.Unlock()
+
+	wide := svc.AppSettings()
+	wide.Playback.Lyrics.ProviderPreset = lyrics.PresetWide
+	saved, err := svc.SetAppSettings(wide)
+	if err != nil {
+		t.Fatalf("SetAppSettings wide: %v", err)
+	}
+	if saved.Playback.Lyrics.ProviderPreset != lyrics.PresetWide || !saved.Playback.Lyrics.Providers["petitlyrics"] {
+		t.Fatalf("wide saved = %+v", saved.Playback.Lyrics)
+	}
+	svc.lyrics.mu.Lock()
+	_, stillMissing := svc.lyrics.missing["ytm:abc"]
+	svc.lyrics.mu.Unlock()
+	if stillMissing {
+		t.Fatal("expected providerPreset change to reset session missing cache")
+	}
+
+	// Turning petitlyrics off coerces preset to quality cleanly.
+	noPetit := svc.AppSettings()
+	noPetit.Playback.Lyrics.Providers["petitlyrics"] = false
+	saved, err = svc.SetAppSettings(noPetit)
+	if err != nil {
+		t.Fatalf("SetAppSettings noPetit: %v", err)
+	}
+	if saved.Playback.Lyrics.ProviderPreset != lyrics.PresetQuality {
+		t.Fatalf("providerPreset with petitlyrics=false = %q, want %q", saved.Playback.Lyrics.ProviderPreset, lyrics.PresetQuality)
 	}
 }
 

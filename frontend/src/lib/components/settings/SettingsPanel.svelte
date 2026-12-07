@@ -314,7 +314,25 @@
   }
 
   function toggleProvider(name: string, on: boolean) {
-    setLyrics({ providers: { ...$appSettings.playback.lyrics.providers, [name]: on } });
+    const nextProviders = { ...$appSettings.playback.lyrics.providers, [name]: on };
+    if (name === "petitlyrics") {
+      setLyrics({
+        providerPreset: on ? (providerPreset === "quality" ? "balanced" : providerPreset) : "quality",
+        providers: nextProviders,
+      });
+      return;
+    }
+    setLyrics({ providers: nextProviders });
+  }
+
+  function selectProviderPreset(preset: string) {
+    setLyrics({
+      providerPreset: preset,
+      providers: {
+        ...$appSettings.playback.lyrics.providers,
+        petitlyrics: preset !== "quality",
+      },
+    });
   }
 
   // browseLyricsFolder opens the native picker and stores the choice.
@@ -426,6 +444,13 @@
 
   const providers = $derived($appSettings.playback.lyrics.providers ?? {});
   const petitLyricsOn = $derived(providers.petitlyrics ?? true);
+  const providerPreset = $derived(
+    !petitLyricsOn
+      ? "quality"
+      : $appSettings.playback.lyrics.providerPreset === "wide"
+        ? "wide"
+        : "balanced",
+  );
   const petitLyricsDelayMs = $derived($appSettings.playback.lyrics.petitLyricsDelayMs ?? 0);
   const saveLocation = $derived($appSettings.playback.lyrics.saveLocation);
   const lyricsFolder = $derived($appSettings.playback.lyrics.folder);
@@ -775,11 +800,50 @@
                    fetched: the providers first, then storage. -->
               <div class="scrub-rows divide-y divide-line">
                 <SettingRow
+                  label="Lyrics provider preset"
+                  description={null}
+                >
+                  {#snippet control()}
+                    <div class="max-w-[300px]">
+                      <Picker
+                        label={null}
+                        ariaLabel="Lyrics provider preset"
+                        value={providerPreset}
+                        options={[
+                          { value: "wide", label: "Widest coverange but timings can be off" },
+                          { value: "balanced", label: "Better quality and timings but lower coverange" },
+                          { value: "quality", label: "Good quality with lowest coverage" },
+                        ]}
+                        onchange={(v) => selectProviderPreset(v)}
+                      />
+                    </div>
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow
                   label="Unison"
                   description="Syllable-synced, multi-agent"
                 >
                   {#snippet control()}
                     <Switch checked={providers.unison ?? true} label="Unison" onchange={(on) => toggleProvider("unison", on)} />
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow
+                  label="BetterLyrics"
+                  description="Word or line timing from a YouTube-anchored search."
+                >
+                  {#snippet control()}
+                    <Switch checked={providers.betterlyrics ?? true} label="BetterLyrics" onchange={(on) => toggleProvider("betterlyrics", on)} />
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow
+                  label="LyricsPlus"
+                  description="Word or line synced"
+                >
+                  {#snippet control()}
+                    <Switch checked={providers.lyricsplus ?? true} label="LyricsPlus" onchange={(on) => toggleProvider("lyricsplus", on)} />
                   {/snippet}
                 </SettingRow>
 
@@ -819,24 +883,6 @@
                     {/snippet}
                   </SettingRow>
                 </div>
-
-                <SettingRow
-                  label="BetterLyrics"
-                  description="Word or line timing from a YouTube-anchored search."
-                >
-                  {#snippet control()}
-                    <Switch checked={providers.betterlyrics ?? true} label="BetterLyrics" onchange={(on) => toggleProvider("betterlyrics", on)} />
-                  {/snippet}
-                </SettingRow>
-
-                <SettingRow
-                  label="LyricsPlus"
-                  description="Word or line synced"
-                >
-                  {#snippet control()}
-                    <Switch checked={providers.lyricsplus ?? true} label="LyricsPlus" onchange={(on) => toggleProvider("lyricsplus", on)} />
-                  {/snippet}
-                </SettingRow>
 
                 <SettingRow
                   label="KuGou"

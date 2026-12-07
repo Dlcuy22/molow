@@ -7,6 +7,7 @@ package backend
 import (
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,6 +45,7 @@ type PlaybackSettings struct {
 // LyricsSettings carries the lyric-provider configuration.
 // PetitLyricsDelayMs is milliseconds, KaraokeStyle is "performance" or "quality".
 type LyricsSettings struct {
+	ProviderPreset       string          `json:"providerPreset"`
 	Providers            map[string]bool `json:"providers"`
 	PetitLyricsDelayMs   int             `json:"petitLyricsDelayMs"`
 	SaveLocation         string          `json:"saveLocation"`
@@ -136,6 +138,7 @@ func defaultLyricsSettings() LyricsSettings {
 	}
 
 	return LyricsSettings{
+		ProviderPreset:       lyrics.PresetBalanced,
 		Providers:            providers,
 		PetitLyricsDelayMs:   0,
 		SaveLocation:         "lyrics",
@@ -350,6 +353,12 @@ func normalizeLyricsSettings(s LyricsSettings, def LyricsSettings) LyricsSetting
 		}
 		out.Providers[name] = on
 	}
+	out.ProviderPreset = oneOf(s.ProviderPreset, def.ProviderPreset, lyrics.PresetWide, lyrics.PresetBalanced, lyrics.PresetQuality)
+	if !out.Providers["petitlyrics"] {
+		out.ProviderPreset = lyrics.PresetQuality
+	} else if out.ProviderPreset == lyrics.PresetQuality {
+		out.ProviderPreset = lyrics.PresetBalanced
+	}
 	out.SaveLocation = oneOf(s.SaveLocation, def.SaveLocation, "lyrics", "beside")
 	out.RomanizationLanguage = oneOf(s.RomanizationLanguage, def.RomanizationLanguage, "jp")
 	out.WordSweep = oneOf(s.WordSweep, def.WordSweep, lyricWordSweepBoth, lyricWordSweepOriginal)
@@ -450,7 +459,10 @@ func (s *PlayerService) AppSettings() AppSettings {
 	s.appSettingsMu.Lock()
 	defer s.appSettingsMu.Unlock()
 
-	return s.appSettings
+	out := s.appSettings
+	out.Playback.Lyrics.Providers = maps.Clone(s.appSettings.Playback.Lyrics.Providers)
+
+	return out
 }
 
 // SetAppSettings replaces the persisted settings and applies playback to the engine.
@@ -458,6 +470,8 @@ func (s *PlayerService) SetAppSettings(next AppSettings) (AppSettings, error) {
 	next = normalizeAppSettings(next, nil)
 
 	s.appSettingsMu.Lock()
+	prevPreset := s.appSettings.Playback.Lyrics.ProviderPreset
+	prevProviders := s.appSettings.Playback.Lyrics.Providers
 	s.appSettings = next
 	s.appSettingsMu.Unlock()
 
@@ -465,6 +479,9 @@ func (s *PlayerService) SetAppSettings(next AppSettings) (AppSettings, error) {
 	s.syncRomanizer()
 	s.applyLogSettings()
 	s.applyTrackCacheSettings()
+	if prevPreset != next.Playback.Lyrics.ProviderPreset || !maps.Equal(prevProviders, next.Playback.Lyrics.Providers) {
+		s.resetLyricsProviders()
+	}
 	s.emit(eventSettings, next)
 
 	if err := saveAppSettings(s.log, next); err != nil {

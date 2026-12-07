@@ -159,7 +159,7 @@ func startLyricsFetch(s *PlayerService, path, ref string, meta lyrics.TrackMeta)
 			s.lyrics.jobStop = nil
 			s.lyrics.jobDone = nil
 		}
-		if doc != nil {
+		if doc != nil && ctx.Err() == nil {
 			s.lyrics.donePath = path
 			s.lyrics.done = doc
 		} else if ctx.Err() == nil {
@@ -184,7 +184,8 @@ func startLyricsFetch(s *PlayerService, path, ref string, meta lyrics.TrackMeta)
 func (s *PlayerService) fetchAndSaveLyrics(ctx context.Context, path, ref string, meta lyrics.TrackMeta) *lyrics.Document {
 	log := s.logger()
 	enabled := s.lyricProvidersEnabled()
-	raw, source, err := lyrics.Fetch(ctx, lyricsHTTP, meta, enabled, log)
+	order := lyrics.ChainOrderForPreset(s.lyricProviderPreset())
+	raw, source, err := lyrics.FetchOrder(ctx, lyricsHTTP, meta, order, enabled, log)
 
 	var doc *lyrics.Document
 	if err == nil {
@@ -400,17 +401,10 @@ func (s *PlayerService) remoteSheetTier(ctx context.Context, path string) (*lyri
 	return nil, false
 }
 
-// sidecarPath returns the lyric file already on disk for path, or "" when the
-// loader would start the chain. It follows the loader's own lookup, so a file
-// that exists costs no network.
+// sidecarPath returns an enabled cached lyric file on disk for path, or ""
+// when the chain must run instead.
 func (s *PlayerService) sidecarPath(path string) string {
-	if isYTMRef(path) {
-		return lyrics.IDPath(ytmID(path), s.lyricsDirs())
-	}
-	if _, _, native, ok := library.ParseRemoteRef(path); ok {
-		return lyrics.IDPath(native, s.lyricsDirs())
-	}
-	doc, err := lyrics.Load(path)
+	doc, err := s.readLyrics(path)
 	if err != nil || doc == nil {
 		return ""
 	}
@@ -450,6 +444,13 @@ func (s *PlayerService) lyricsSaveLocation() string {
 	defer s.appSettingsMu.Unlock()
 
 	return s.appSettings.Playback.Lyrics.SaveLocation
+}
+
+func (s *PlayerService) lyricProviderPreset() string {
+	s.appSettingsMu.Lock()
+	defer s.appSettingsMu.Unlock()
+
+	return s.appSettings.Playback.Lyrics.ProviderPreset
 }
 
 func (s *PlayerService) lyricProvidersEnabled() map[string]bool {
@@ -649,15 +650,61 @@ func (s *PlayerService) instrumentalMarks(path string, doc *lyrics.Document) *ly
 	}
 }
 
+func lyricProviderDisabled(provider string, enabled map[string]bool) bool {
+	if provider == "" || len(enabled) == 0 {
+		return false
+	}
+	on, known := enabled[provider]
+
+	return known && !on
+}
+
+func (s *PlayerService) resetLyricsProviders() {
+	s.lyrics.mu.Lock()
+	if s.lyrics.jobStop != nil {
+		s.lyrics.jobStop()
+	}
+	s.lyrics.jobPath = ""
+	s.lyrics.jobStop = nil
+	s.lyrics.jobDone = nil
+	s.lyrics.donePath = ""
+	s.lyrics.done = nil
+	s.lyrics.missing = nil
+	s.lyrics.preDone = nil
+	s.lyrics.mu.Unlock()
+
+	if s.player == nil {
+		return
+	}
+	if snap := s.Snapshot(); snap.Path != "" {
+		s.syncLyrics(snap)
+		s.emit(eventLyrics, snap.Path)
+	}
+}
+
 // readLyrics is the disk half of the lyric pane, for local tracks and cached
 // references alike.
 func (s *PlayerService) readLyrics(path string) (*lyrics.Document, error) {
-	if isYTMRef(path) {
-		return lyrics.LoadRef(ytmID(path), s.lyricsDirs())
+	var (
+		doc *lyrics.Document
+		err error
+	)
+	switch {
+	case isYTMRef(path):
+		doc, err = lyrics.LoadRef(ytmID(path), s.lyricsDirs())
+	default:
+		if _, _, native, ok := library.ParseRemoteRef(path); ok {
+			doc, err = lyrics.LoadRef(native, s.lyricsDirs())
+		} else {
+			doc, err = lyrics.Load(path)
+		}
 	}
-	if _, _, native, ok := library.ParseRemoteRef(path); ok {
-		return lyrics.LoadRef(native, s.lyricsDirs())
+	if err != nil || doc == nil {
+		return doc, err
+	}
+	if lyricProviderDisabled(doc.Provider, s.lyricProvidersEnabled()) {
+		return nil, nil
 	}
 
-	return lyrics.Load(path)
+	return doc, nil
 }

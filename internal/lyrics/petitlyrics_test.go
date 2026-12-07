@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -136,35 +137,29 @@ func TestWSYToLRCSkipsUntimedLines(t *testing.T) {
 	}
 }
 
-// TestPetitFetchFallsBackToTheTitle pins the artist miss the live catalogue
-// showed: the endpoint stores the JP artist form, while tags often carry the
-// Latin one ("NAKISO" matches nothing, "なきそ" does). The provider walks the
-// alias pairs, then a title-only attempt accepted only on a duration match.
-func TestPetitFetchFallsBackToTheTitle(t *testing.T) {
+// TestPetitFetchRejectsMismatchedArtist pins the artist requirement: a track
+// with the same title and duration but a different artist must miss rather than
+// matching via an artist-less query.
+func TestPetitFetchRejectsMismatchedArtist(t *testing.T) {
 	wrapped := petitWrap("00000000", "3", petitFixture(t))
-	var bodies []string
+	var artists []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
-		bodies = append(bodies, r.PostForm.Get("key_artist"))
+		artists = append(artists, r.PostForm.Get("key_artist"))
 		_, _ = w.Write([]byte(wrapped))
 	}))
 	t.Cleanup(srv.Close)
 	restore := swapEndpoints(map[string]string{"petitlyrics": srv.URL})
 	defer restore()
 
-	raw, err := fetchPetitLyrics(context.Background(), testClient(t),
-		TrackMeta{Title: "いますぐ輪廻", Artist: "NAKISO", DurationSec: 122})
-	if err != nil {
-		t.Fatal(err)
+	if _, err := fetchPetitLyrics(context.Background(), testClient(t),
+		TrackMeta{Title: "いますぐ輪廻", Artist: "DECO*27", DurationSec: 122}); err == nil {
+		t.Fatal("mismatched artist must not match via artist-less fallback")
 	}
-	if !strings.HasPrefix(raw, "[00:00.77]いますぐ輪廻") {
-		t.Fatalf("raw = %q", strings.Split(raw, "\n")[0])
-	}
-	if len(bodies) < 2 {
-		t.Fatalf("artist attempts = %v, want an alias pass then the title-only one", bodies)
-	}
-	if last := bodies[len(bodies)-1]; last != "" {
-		t.Fatalf("the last attempt must be title-only, artist = %q", last)
+	for _, a := range artists {
+		if a == "" {
+			t.Fatalf("unexpected blank key_artist query in %v", artists)
+		}
 	}
 }
 
@@ -257,8 +252,7 @@ func TestPetitFetchMissesOnTheStatus(t *testing.T) {
 
 // TestPetitFetchCarriesTheSDKForm pins the request bodies the endpoint
 // expects, so a refactor cannot silently change what the authoritative
-// server sees. The alias attempt carries the artist, the title-only attempt
-// that follows gives the artist key blank.
+// server sees.
 func TestPetitFetchCarriesTheSDKForm(t *testing.T) {
 	var bodies []url.Values
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -286,32 +280,38 @@ func TestPetitFetchCarriesTheSDKForm(t *testing.T) {
 			t.Fatalf("form = %q, missing %q", sdk, want)
 		}
 	}
-	if bodies[len(bodies)-1].Get("key_artist") != "" {
-		t.Fatalf("the final attempt must be title-only, artist = %q", bodies[len(bodies)-1].Get("key_artist"))
+	for _, b := range bodies {
+		if b.Get("key_artist") == "" {
+			t.Fatalf("title-only query must not be sent: %v", b)
+		}
 	}
 }
 
-// TestChainWordSyncedFromPetitShortCircuits pins the reason PetitLyrics
-// leads the chain: its word-synced answer ends the run, and the line-synced
-// sheet the second provider had ready becomes irrelevant.
+// TestChainWordSyncedFromPetitShortCircuits pins that PetitLyrics falls after
+// betterlyrics/lyricsplus, and once it hits at word tier, later providers do not run.
 func TestChainWordSyncedFromPetitShortCircuits(t *testing.T) {
 	called := map[string]int{}
-	others := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		called["others"]++
+	earlier := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called["earlier"]++
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(earlier.Close)
+	later := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called["later"]++
 		_, _ = w.Write([]byte(""))
 	}))
-	t.Cleanup(others.Close)
+	t.Cleanup(later.Close)
 	petit := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called["petit"]++
 		_, _ = w.Write([]byte(petitWrap("00000000", "3", petitFixture(t))))
 	}))
 	t.Cleanup(petit.Close)
 	restore := swapEndpoints(map[string]string{
+		"betterlyrics": earlier.URL + "/getLyrics",
+		"lyricsplus":   earlier.URL,
 		"petitlyrics":  petit.URL,
-		"betterlyrics": others.URL + "/getLyrics",
-		"lyricsplus":   others.URL,
-		"kugou":        others.URL,
-		"lrclib":       others.URL,
+		"kugou":        later.URL,
+		"lrclib":       later.URL,
 	})
 	defer restore()
 
@@ -323,10 +323,40 @@ func TestChainWordSyncedFromPetitShortCircuits(t *testing.T) {
 	if source != "petitlyrics" || Quality(payload) != 3 {
 		t.Fatalf("source %q quality = %d", source, Quality(payload))
 	}
-	if called["others"] != 0 {
-		t.Fatalf("word-synced answer must end the run, others called %d times", called["others"])
+	if called["later"] != 0 {
+		t.Fatalf("word-synced answer must end the run, later providers called %d times", called["later"])
 	}
 	if called["petit"] != 1 {
 		t.Fatalf("petit called %d times", called["petit"])
+	}
+}
+
+func TestChainBetterLyricsBeatsPetitLyrics(t *testing.T) {
+	petitCalled := false
+	better := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"ttml":` + strconv.Quote(wordTTML) + `}`))
+	}))
+	t.Cleanup(better.Close)
+	petit := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		petitCalled = true
+		_, _ = w.Write([]byte(petitWrap("00000000", "3", petitFixture(t))))
+	}))
+	t.Cleanup(petit.Close)
+	restore := swapEndpoints(map[string]string{
+		"betterlyrics": better.URL,
+		"petitlyrics":  petit.URL,
+	})
+	defer restore()
+
+	_, source, err := Fetch(context.Background(), testClient(t),
+		TrackMeta{Title: "いますぐ輪廻", Artist: "なきそ", DurationSec: 122}, nil, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if source != "betterlyrics" {
+		t.Fatalf("source = %q, want betterlyrics", source)
+	}
+	if petitCalled {
+		t.Fatal("petitlyrics must not be queried after betterlyrics returns word-synced lyrics")
 	}
 }

@@ -278,3 +278,70 @@ func TestLyricsJoinMissWithoutAJob(t *testing.T) {
 func lyricsTrackMeta(title, artist string, sec int) lyrics.TrackMeta {
 	return lyrics.TrackMeta{Title: title, Artist: artist, DurationSec: sec}
 }
+
+func TestReadLyricsSkipsDisabledProviderCacheAndToggleResets(t *testing.T) {
+	root := isolateConfig(t)
+
+	svc := newPlayerService()
+	svc.player = newFakePlayer()
+
+	sidecar := filepath.Join(root, "molow", "lyrics", "vid1.lrc")
+	if err := lyrics.Write(sidecar, lyrics.TagProvider("[00:01.00]petit line\n", "petitlyrics")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Enabled by default: cached sidecar loads and syncLyrics short-circuits.
+	doc, err := svc.readLyrics("ytm:vid1")
+	if err != nil || doc == nil || doc.Provider != "petitlyrics" {
+		t.Fatalf("initial readLyrics = (%+v, %v), want petitlyrics", doc, err)
+	}
+	if got := svc.sidecarPath("ytm:vid1"); got != sidecar {
+		t.Fatalf("sidecarPath = %q, want %q", got, sidecar)
+	}
+
+	// Untaggable / manual sidecar still loads when providers are disabled.
+	media := filepath.Join(root, "Album", "Manual.flac")
+	if err := lyrics.Write(filepath.Join(root, "Album", "Manual.lrc"), "[00:01.00]manual\n"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Disabling petitlyrics skips its cached sidecar and clears session state.
+	svc.lyrics.mu.Lock()
+	svc.lyrics.donePath = "ytm:vid1"
+	svc.lyrics.done = doc
+	svc.lyrics.missingMark("ytm:vid1")
+	svc.lyrics.mu.Unlock()
+
+	next := svc.AppSettings()
+	next.Playback.Lyrics.Providers["petitlyrics"] = false
+	if _, err := svc.SetAppSettings(next); err != nil {
+		t.Fatalf("SetAppSettings: %v", err)
+	}
+
+	svc.lyrics.mu.Lock()
+	donePath := svc.lyrics.donePath
+	_, stillMissing := svc.lyrics.missing["ytm:vid1"]
+	svc.lyrics.mu.Unlock()
+	if donePath != "" || stillMissing {
+		t.Fatalf("session lyrics state not reset on toggle: donePath=%q missing=%v", donePath, stillMissing)
+	}
+
+	if got, err := svc.readLyrics("ytm:vid1"); err != nil || got != nil {
+		t.Fatalf("readLyrics with disabled provider = (%+v, %v), want nil", got, err)
+	}
+	if got := svc.sidecarPath("ytm:vid1"); got != "" {
+		t.Fatalf("sidecarPath with disabled provider = %q, want empty", got)
+	}
+	if manualDoc, err := svc.readLyrics(media); err != nil || manualDoc == nil {
+		t.Fatalf("manual sidecar unexpectedly skipped: (%+v, %v)", manualDoc, err)
+	}
+
+	// Re-enabling petitlyrics restores access to the cached sidecar.
+	next.Playback.Lyrics.Providers["petitlyrics"] = true
+	if _, err := svc.SetAppSettings(next); err != nil {
+		t.Fatalf("SetAppSettings re-enable: %v", err)
+	}
+	if got, err := svc.readLyrics("ytm:vid1"); err != nil || got == nil || got.Provider != "petitlyrics" {
+		t.Fatalf("readLyrics after re-enable = (%+v, %v), want petitlyrics", got, err)
+	}
+}

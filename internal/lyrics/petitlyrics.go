@@ -198,9 +198,7 @@ func petitEscape(s string) string {
 }
 
 // petitParseResponse picks the first song that passes the guard and carries a
-// word-tier sheet. The title must match one of the searched titles, and if the
-// attempt included an artist, the artist must match too. A title-only attempt
-// has no artist to prove it, so the duration is checked instead.
+// word-tier sheet. Both the title and artist must match the attempted query.
 func petitParseResponse(body []byte, titles []string, artist string, durationSec int) (string, error) {
 	var env petitEnvelope
 	if err := xml.Unmarshal(body, &env); err != nil {
@@ -221,8 +219,6 @@ func petitParseResponse(body []byte, titles []string, artist string, durationSec
 				continue
 			}
 		} else if durationSec > 0 {
-			// No artist proof: the duration is the identification, and a
-			// different recording must not pass for the track.
 			d := petitInt(s.Duration)/1000 - durationSec
 			if d < -petitToleranceSec || d > petitToleranceSec {
 				continue
@@ -244,8 +240,7 @@ func petitParseResponse(body []byte, titles []string, artist string, durationSec
 	return "", fmt.Errorf("no lyrics")
 }
 
-// petitToleranceSec is how far a title-only match may drift from the track's
-// length before it could be a different recording.
+// petitToleranceSec bounds duration mismatch if a response is checked without an artist.
 const petitToleranceSec = 5
 
 // petitAttempt is one key pair the endpoint gets a POST from.
@@ -253,21 +248,18 @@ type petitAttempt struct {
 	title, artist string
 }
 
-// fetchPetitLyrics sends the search requests. The endpoint matches the artist
-// exactly and stores the Japanese form, so the alias pairs are tried first,
-// then a title-only attempt that the duration has to vouch for.
+// fetchPetitLyrics queries PetitLyrics with (artist, title) alias pairs.
+// Title-only searches are omitted because common titles with matching duration
+// pull in unrelated songs from different artists.
 func fetchPetitLyrics(ctx context.Context, h *http.Client, meta TrackMeta) (string, error) {
 	titles := titleAliases(meta)
 
 	var attempts []petitAttempt
-	for _, p := range pairs(meta, 2) {
+	for _, p := range pairs(meta, 4) {
 		attempts = append(attempts, petitAttempt{title: p[1], artist: p[0]})
 	}
 	if len(attempts) > 8 {
 		attempts = attempts[:8]
-	}
-	for _, t := range titles {
-		attempts = append(attempts, petitAttempt{title: t})
 	}
 
 	for _, p := range attempts {

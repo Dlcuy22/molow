@@ -63,7 +63,7 @@ jobs:
         id: go-cache
         shell: bash
         env:
-          GO_DEPS_HASH: ${{ hashFiles('go.mod', 'go.sum', 'molo/go.mod', 'molo/go.sum') }}
+          GO_DEPS_HASH: ${{ hashFiles('go.mod', 'go.sum', 'molo/go.mod', 'molo/go.sum', 'simple-ui/go.mod', 'simple-ui/go.sum') }}
         run: |
           echo "gomodcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
           echo "gocache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
@@ -99,12 +99,17 @@ jobs:
         run: |
           go mod download
           go -C molo mod download
+          go -C simple-ui mod download
 
       - name: Vet Go packages
-        run: go vet ./backend/... ./internal/...
+        run: |
+          go vet ./backend/... ./internal/...
+          go -C simple-ui vet ./...
 
       - name: Run Go tests
-        run: go test ./backend/... ./internal/...
+        run: |
+          go test ./backend/... ./internal/...
+          go -C simple-ui test ./...
 
       - name: Trim Go cache
         if: github.ref == 'refs/heads/master' && steps.restore-go-cache.outputs.cache-matched-key != steps.go-cache.outputs.key
@@ -140,7 +145,9 @@ jobs:
           - os: windows
             runner: windows-latest
             artifact: molow-windows-amd64
-            binary: bin/molow.exe
+            binary: |
+              bin/molow.exe
+              bin/molow-simple.exe
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -157,7 +164,7 @@ jobs:
         id: go-cache
         shell: bash
         env:
-          GO_DEPS_HASH: ${{ hashFiles('go.mod', 'go.sum', 'molo/go.mod', 'molo/go.sum') }}
+          GO_DEPS_HASH: ${{ hashFiles('go.mod', 'go.sum', 'molo/go.mod', 'molo/go.sum', 'simple-ui/go.mod', 'simple-ui/go.sum') }}
         run: |
           echo "gomodcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
           echo "gocache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"

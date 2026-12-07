@@ -50,8 +50,14 @@ jobs:
           mkdir -p release
           mv artifacts/linux/molow "release/molow-linux-amd64-nightly-${SHORT_SHA}"
           chmod +x "release/molow-linux-amd64-nightly-${SHORT_SHA}"
-          mv artifacts/windows/molow.exe "release/molow-windows-amd64-nightly-${SHORT_SHA}.exe"
 
+          test -f artifacts/windows/molow.exe
+          test -f artifacts/windows/molow-simple.exe
+          zip -j "release/molow-windows-amd64-nightly-${SHORT_SHA}.zip" \
+            artifacts/windows/molow.exe \
+            artifacts/windows/molow-simple.exe
+
+          unzip -l "release/molow-windows-amd64-nightly-${SHORT_SHA}.zip"
           ls -lh release/
 
       - name: Publish nightly release

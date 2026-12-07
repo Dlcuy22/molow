@@ -33,11 +33,10 @@
 // throttling. Completed tracks within the trackcache budget are promoted in
 // place via an atomic rename and opened as seekable local files.
 //
-// The web UI opts into the experimental seamless path (ytmSeamlessSwap): a
-// forward-only decoder plays the download as it arrives on disk, and Upgrade
-// swaps in the whole-track seekable decoder once the body is complete, so the
-// first sound no longer waits for the last byte. Flipping that one value off
-// disables the path everywhere in the UI and restores waiting for completion.
+// The default Opus path uses seamless playback: a forward-only decoder plays
+// the download as it arrives on disk through trackcache.StreamBuffer, and
+// Source.Upgrade swaps in a whole-track seekable decoder once the body is
+// complete, so the first sound does not wait for the last byte.
 
 package backend
 
@@ -52,9 +51,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"os"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -125,14 +122,6 @@ const (
 	// bounds are stated rather than silent so a truncated add is a known limit.
 	ytmPlaylistMaxTracks = 1000
 	ytmPlaylistMaxPages  = 40
-
-	// ytmSeamlessSwap is the one switch for the experimental fast-start path.
-	// The web UI is the consumer and opts in here, at initialization: this value
-	// is read by both the provider, which then offers the Upgrade, and the
-	// engine, which then consumes it, so the two cannot drift. Flipping this one
-	// value off disables the path everywhere in the UI and restores the
-	// whole-track fetch.
-	ytmSeamlessSwap = true
 )
 
 // ytmRef builds the queue reference for a video id. CleanSongID strips the
@@ -443,11 +432,10 @@ type ytmProvider struct {
 
 	log *slog.Logger
 
-	// seamless selects the experimental fast-start path: Open returns a
-	// forward-only Opener over a background download plus an Upgrade that wraps
-	// the completed body in a seekable decoder. The UI sets it from
-	// ytmSeamlessSwap, the single switch shared with the engine; with that off,
-	// Open keeps the whole-track fetch exactly as before.
+	// seamless selects the fast-start path for Opus: Open returns a forward-only
+	// Opener over a background download plus an Upgrade that wraps the completed
+	// body in a seekable decoder. Production enables it; tests can set it false
+	// to exercise whole-track buffered fetches.
 	seamless bool
 
 	// chunkBytes overrides ytmChunkBytes in tests so multi-chunk 206 transfers
@@ -464,20 +452,20 @@ type ytmProvider struct {
 	// apiMu guards the whole set: a sign-in swaps every call at once while a
 	// track may be opening or a search running, so readers take a snapshot
 	// through calls rather than touch the fields directly.
-	apiMu          sync.RWMutex
-	client         *ytm.Client
-	clientResolver func(ref string) (*ytm.Client, error)
-	defaultClient  func() *ytm.Client
-	resolve        func(context.Context, string) (*ytm.Streams, error)
-	resolveVideo   func(context.Context, string, ytm.StreamOptions) (*ytm.Streams, error)
+	apiMu            sync.RWMutex
+	client           *ytm.Client
+	clientResolver   func(ref string) (*ytm.Client, error)
+	defaultClient    func() *ytm.Client
+	resolve          func(context.Context, string) (*ytm.Streams, error)
+	resolveVideo     func(context.Context, string, ytm.StreamOptions) (*ytm.Streams, error)
 	resolveMediaKind func(context.Context, string) (string, error)
-	search         func(context.Context, string, string, bool) (*ytm.SearchResults, error)
-	loadArtist     func(context.Context, string) (*ytm.Artist, error)
-	loadPlaylist   func(context.Context, string, *ytm.BuiltInContinuation) (*ytm.Playlist, error)
-	loadMix        func(context.Context, string, *ytm.BuiltInContinuation) (*ytm.Playlist, error)
-	songRadio      func(context.Context, string, *string, []ytm.RadioBuilderModifier) (*ytm.RadioData, error)
-	loadSong       func(context.Context, string) (*ytm.Song, error)
-	lyrics         func(context.Context, string) (*ytm.Lyrics, error)
+	search           func(context.Context, string, string, bool) (*ytm.SearchResults, error)
+	loadArtist       func(context.Context, string) (*ytm.Artist, error)
+	loadPlaylist     func(context.Context, string, *ytm.BuiltInContinuation) (*ytm.Playlist, error)
+	loadMix          func(context.Context, string, *ytm.BuiltInContinuation) (*ytm.Playlist, error)
+	songRadio        func(context.Context, string, *string, []ytm.RadioBuilderModifier) (*ytm.RadioData, error)
+	loadSong         func(context.Context, string) (*ytm.Song, error)
+	lyrics           func(context.Context, string) (*ytm.Lyrics, error)
 
 	// rotate replaces the anonymous session the client is using. YouTube refuses
 	// a media URL by the visitor that asked for it, so a fresh visitor is what
@@ -500,7 +488,7 @@ type ytmProvider struct {
 	mediaKindMu       sync.Mutex
 	mediaKindInflight map[string]*mediaKindCall
 
-	streams *streamTracker
+	streams *trackcache.StreamTracker
 }
 
 type mediaKindCall struct {
@@ -534,7 +522,7 @@ func callsFromClient(client *ytm.Client, log *slog.Logger) ytmCalls {
 		resolve:      client.GetStream,
 		resolveVideo: client.GetStreamWithOptions,
 		search:       client.Search,
-		loadArtist: client.LoadArtist,
+		loadArtist:   client.LoadArtist,
 		loadPlaylist: func(ctx context.Context, id string, cont *ytm.BuiltInContinuation) (*ytm.Playlist, error) {
 			return client.LoadPlaylist(ctx, id, cont, nil, nil, false)
 		},
@@ -896,37 +884,37 @@ func (p *ytmProvider) Open(ctx context.Context, ref string) (provider.Source, er
 		return err
 	}
 
-	buf := newYTMStreamBuffer(id, p.tracks, p.logger())
+	buf := trackcache.NewStreamBuffer(id, p.tracks, p.logger())
 	if contentLen > 0 {
-		buf.setTotal(contentLen)
+		buf.SetTotal(contentLen)
 	}
-	p.streams.track(ref, buf)
+	p.streams.Track(ref, buf)
 	var once sync.Once
 	start := func(stop <-chan struct{}) {
 		once.Do(func() {
 			if err := refresh(); err != nil {
-				buf.finish(err)
+				buf.Finish(err)
 
 				return
 			}
-			if err := buf.initFile(); err != nil {
-				buf.finish(err)
+			if err := buf.InitFile(); err != nil {
+				buf.Finish(err)
 
 				return
 			}
 			go func() {
 				err := p.download(ctx, stop, url, expires, contentLen, ytmMaxTrackBytes, buf, renew)
-				buf.finish(err)
+				buf.Finish(err)
 			}()
 		})
 	}
 
 	if src.Probe == nil {
 		src.Probe = func(core.DurationMode) (core.StreamInfo, error) {
-			if err := buf.wait(ctx); err != nil {
+			if err := buf.Wait(ctx); err != nil {
 				return core.StreamInfo{Format: core.CanonicalFormat, TotalFrames: -1}, err
 			}
-			dec, err := buf.openSeekableDecoder()
+			dec, err := openSeekableBufferDecoder(buf)
 			if err != nil {
 				return core.StreamInfo{Format: core.CanonicalFormat, TotalFrames: -1}, err
 			}
@@ -949,7 +937,7 @@ func (p *ytmProvider) Open(ctx context.Context, ref string) (provider.Source, er
 		// Fast start: forward-only while downloading; AAC waits for completion.
 		src.Opener = func(stop <-chan struct{}) (decode.Decoder, error) {
 			start(stop)
-			r, err := buf.reader()
+			r, err := buf.Reader()
 			if err != nil {
 				return nil, err
 			}
@@ -959,6 +947,7 @@ func (p *ytmProvider) Open(ctx context.Context, ref string) (provider.Source, er
 
 				return nil, err
 			}
+			buf.MarkVerified()
 
 			return wrapClosingDecoder(dec, r), nil
 		}
@@ -967,12 +956,12 @@ func (p *ytmProvider) Open(ctx context.Context, ref string) (provider.Source, er
 			// too keeps a caller that upgrades first from waiting on a body
 			// nobody fetched.
 			start(nil)
-			if err := buf.wait(uctx); err != nil {
+			if err := buf.Wait(uctx); err != nil {
 				return nil, err
 			}
 
 			return func(<-chan struct{}) (decode.Decoder, error) {
-				return buf.openSeekableDecoder()
+				return openSeekableBufferDecoder(buf)
 			}, nil
 		}
 
@@ -981,11 +970,11 @@ func (p *ytmProvider) Open(ctx context.Context, ref string) (provider.Source, er
 
 	src.Opener = func(stop <-chan struct{}) (decode.Decoder, error) {
 		start(stop)
-		if err := buf.waitStop(ctx, stop); err != nil {
+		if err := buf.WaitStop(ctx, stop); err != nil {
 			return nil, err
 		}
 
-		return buf.openSeekableDecoder()
+		return openSeekableBufferDecoder(buf)
 	}
 
 	return src, nil
@@ -1054,9 +1043,9 @@ func (p *ytmProvider) fetchRemoteDecoder(ctx context.Context, stop <-chan struct
 	if !ok {
 		return nil, fmt.Errorf("ytm: no audio format for %s", id)
 	}
-	buf := newYTMStreamBuffer(id, p.tracks, p.logger())
-	if err := buf.initFile(); err != nil {
-		buf.finish(err)
+	buf := trackcache.NewStreamBuffer(id, p.tracks, p.logger())
+	if err := buf.InitFile(); err != nil {
+		buf.Finish(err)
 
 		return nil, err
 	}
@@ -1077,25 +1066,12 @@ func (p *ytmProvider) fetchRemoteDecoder(ctx context.Context, stop <-chan struct
 		return f.URL, f.ExpiresAt, nil
 	}
 	err = p.download(ctx, stop, best.URL, best.ExpiresAt, best.ContentLength, ytmMaxTrackBytes, buf, renew)
-	buf.finish(err)
+	buf.Finish(err)
 	if err != nil {
 		return nil, err
 	}
 
-	return buf.openSeekableDecoder()
-}
-
-// openSeekableContainer opens the local file behind rc through the decode
-// registry, so the container is chosen from the bytes. A fixed WebM reader
-// rejects the AAC in MP4 that YouTube serves when a track has no Opus rendition,
-// and the rejection outlives the attempt because the file gets cached.
-func openSeekableContainer(rc io.ReadSeekCloser) (decode.Decoder, error) {
-	named, ok := rc.(interface{ Name() string })
-	if !ok {
-		return decode.NewWebMOpusFactory().OpenReader(rc)
-	}
-
-	return decode.Default.Open(named.Name())
+	return openSeekableBufferDecoder(buf)
 }
 
 // ytmWithDuration fills an unknown stream length from the catalogue duration.
@@ -1111,51 +1087,6 @@ func ytmWithDuration(info core.StreamInfo, durationMs int64) core.StreamInfo {
 	}
 
 	return info
-}
-
-type closingDecoder struct {
-	decode.Decoder
-	closer io.Closer
-}
-
-func (d closingDecoder) Close() error {
-	decErr := d.Decoder.Close()
-	closeErr := d.closer.Close()
-	if decErr != nil {
-		return decErr
-	}
-
-	return closeErr
-}
-
-func (d closingDecoder) DecoderName() string {
-	name, _ := decode.Describe(d.Decoder)
-
-	return name
-}
-
-func (d closingDecoder) ParserName() string {
-	_, parser := decode.Describe(d.Decoder)
-
-	return parser
-}
-
-type seekableClosingDecoder struct {
-	closingDecoder
-	seeker decode.Seeker
-}
-
-func (d seekableClosingDecoder) SeekFrame(frame int64) error {
-	return d.seeker.SeekFrame(frame)
-}
-
-func wrapClosingDecoder(dec decode.Decoder, c io.Closer) decode.Decoder {
-	base := closingDecoder{Decoder: dec, closer: c}
-	if s, ok := dec.(decode.Seeker); ok {
-		return seekableClosingDecoder{closingDecoder: base, seeker: s}
-	}
-
-	return base
 }
 
 // playlist walks a playlist's pages, flattening each into the rows the service
@@ -1642,7 +1573,7 @@ func (p *ytmProvider) download(
 	expires time.Time,
 	contentLen int64,
 	limit int64,
-	buf *ytmStreamBuffer,
+	buf *trackcache.StreamBuffer,
 	renew func() (string, time.Time, error),
 ) error {
 	if parent == nil {
@@ -1698,7 +1629,7 @@ func (p *ytmProvider) download(
 					}
 					serverTotal = crTotal
 					if serverTotal > 0 {
-						buf.setTotal(serverTotal)
+						buf.SetTotal(serverTotal)
 					}
 				}
 			}
@@ -1709,7 +1640,7 @@ func (p *ytmProvider) download(
 					if offset+chunkRead+int64(n) > limit {
 						return fmt.Errorf("ytm: media body exceeds %d bytes", limit)
 					}
-					if werr := buf.append(chunk[:n]); werr != nil {
+					if werr := buf.Append(chunk[:n]); werr != nil {
 						return werr
 					}
 					chunkRead += int64(n)
@@ -1887,507 +1818,6 @@ func (p *ytmProvider) doRange(
 	}
 
 	return consume(resp)
-}
-
-// streamTracker indexes active progressive stream buffers by track ref so
-// snapshot reads can inspect download progress and reader stalls during a seek.
-type streamTracker struct {
-	mu     sync.Mutex
-	byRef  map[string]*ytmStreamBuffer
-	onWait func()
-}
-
-func newStreamTracker(onWait func()) *streamTracker {
-	return &streamTracker{
-		byRef:  make(map[string]*ytmStreamBuffer),
-		onWait: onWait,
-	}
-}
-
-func (t *streamTracker) notify() {
-	if t == nil || t.onWait == nil {
-		return
-	}
-	t.onWait()
-}
-
-func (t *streamTracker) track(ref string, b *ytmStreamBuffer) {
-	if t == nil || ref == "" || b == nil {
-		return
-	}
-	b.setWaitCallback(t.onWait)
-	t.mu.Lock()
-	if t.byRef == nil {
-		t.byRef = make(map[string]*ytmStreamBuffer)
-	}
-	t.byRef[ref] = b
-	t.mu.Unlock()
-}
-
-func (t *streamTracker) retainOnly(ref string) {
-	if t == nil {
-		return
-	}
-	t.mu.Lock()
-	for k := range t.byRef {
-		if k != ref {
-			delete(t.byRef, k)
-		}
-	}
-	t.mu.Unlock()
-}
-
-func (t *streamTracker) progress(ref string) (downloaded, total int64, done, waiting, ok bool) {
-	if t == nil || ref == "" {
-		return 0, 0, false, false, false
-	}
-	t.mu.Lock()
-	b := t.byRef[ref]
-	t.mu.Unlock()
-	if b == nil {
-		return 0, 0, false, false, false
-	}
-	dl, tot, fin, wait := b.progress()
-	return dl, tot, fin, wait, true
-}
-
-// ytmStreamBuffer streams one downloaded track into a temporary file on disk.
-// A single producer writes chunks sequentially; forward readers open their own
-// read handle and park on cond until written advances past their cursor or the
-// download ends. When all readers close after a clean finish, a file within
-// the cache budget is promoted atomically into trackcache.
-type ytmStreamBuffer struct {
-	mu          sync.Mutex
-	cond        *sync.Cond
-	id          string
-	ext         string
-	tracks      *trackcache.Store
-	log         *slog.Logger
-	dir         string
-	path        string
-	writer      *os.File
-	written     int64
-	total       int64
-	waiting     int
-	onWait      func()
-	done        bool
-	err         error
-	verified    bool
-	committed   bool
-	cleaned     bool
-	hadSeekable bool
-	readers     int
-}
-
-func (b *ytmStreamBuffer) setTotal(total int64) {
-	if b == nil || total <= 0 {
-		return
-	}
-	b.mu.Lock()
-	b.total = total
-	b.mu.Unlock()
-}
-
-func (b *ytmStreamBuffer) setWaitCallback(fn func()) {
-	if b == nil {
-		return
-	}
-	b.mu.Lock()
-	b.onWait = fn
-	b.mu.Unlock()
-}
-
-func (b *ytmStreamBuffer) progress() (downloaded, total int64, done, waiting bool) {
-	if b == nil {
-		return 0, 0, false, false
-	}
-	b.mu.Lock()
-	downloaded = b.written
-	total = b.total
-	done = b.done
-	waiting = b.waiting > 0
-	b.mu.Unlock()
-	return downloaded, total, done, waiting
-}
-
-func newYTMStreamBuffer(id string, tracks *trackcache.Store, log *slog.Logger) *ytmStreamBuffer {
-	dir := ""
-	if tracks != nil {
-		dir = tracks.Dir()
-	}
-	b := &ytmStreamBuffer{
-		id:     id,
-		tracks: tracks,
-		log:    log,
-		dir:    dir,
-	}
-	b.cond = sync.NewCond(&b.mu)
-
-	return b
-}
-
-func (b *ytmStreamBuffer) initFile() error {
-	pattern := "molow-ytm-*.tmp"
-	if b.id != "" {
-		pattern = b.id + ".tmp*"
-	}
-	f, err := os.CreateTemp(b.dir, pattern)
-	if err != nil {
-		return err
-	}
-	path := f.Name()
-	runtime.AddCleanup(b, func(p string) {
-		_ = os.Remove(p)
-	}, path)
-
-	b.mu.Lock()
-	b.path = path
-	b.writer = f
-	b.mu.Unlock()
-
-	return nil
-}
-
-// append writes one chunk to the temp file and wakes any reader waiting on it.
-func (b *ytmStreamBuffer) append(p []byte) error {
-	if len(p) == 0 {
-		return nil
-	}
-	b.mu.Lock()
-	w := b.writer
-	b.mu.Unlock()
-	if w == nil {
-		return errors.New("ytm: stream writer closed")
-	}
-	if _, err := w.Write(p); err != nil {
-		return err
-	}
-	b.mu.Lock()
-	b.written += int64(len(p))
-	b.cond.Broadcast()
-	b.mu.Unlock()
-
-	return nil
-}
-
-// finish closes the writer and marks the end of the download. err, when
-// non-nil, is surfaced to readers once all written bytes are drained.
-func (b *ytmStreamBuffer) finish(err error) {
-	b.mu.Lock()
-	w := b.writer
-	b.writer = nil
-	b.done = true
-	b.err = err
-	b.cond.Broadcast()
-	b.mu.Unlock()
-
-	if w != nil {
-		if cerr := w.Close(); cerr != nil && err == nil {
-			b.mu.Lock()
-			b.err = cerr
-			b.mu.Unlock()
-		}
-	}
-
-	b.mu.Lock()
-	promoted, written := b.maybeFinalizeLocked()
-	b.mu.Unlock()
-
-	b.logStored(promoted, written)
-}
-
-func (b *ytmStreamBuffer) logStored(promoted bool, written int64) {
-	if !promoted || b.tracks == nil || b.log == nil {
-		return
-	}
-	st := b.tracks.Stats()
-	b.log.Debug("trackcache: stored", "id", b.id, "bytes", written, "files", st.Count, "totalBytes", st.TotalBytes)
-}
-
-// maybeFinalizeLocked promotes the finished temp file into trackcache once no
-// reader still holds the temp path open (Windows refuses os.Rename over an
-// open handle). Unpromoted temp files stay available for reopen/Upgrade until
-// a seekable reader closes or the download fails.
-func (b *ytmStreamBuffer) maybeFinalizeLocked() (bool, int64) {
-	if !b.done || b.readers > 0 || b.cleaned || b.committed || b.path == "" {
-		return false, 0
-	}
-	if b.err == nil && b.verified && b.tracks != nil && b.written > 0 {
-		var (
-			promoted bool
-			err      error
-		)
-		if b.ext != "" {
-			promoted, err = b.tracks.CommitFileExt(b.id, b.ext, b.path)
-		} else {
-			promoted, err = b.tracks.CommitFile(b.id, b.path)
-		}
-		if err != nil {
-			if b.log != nil {
-				b.log.Warn("trackcache: store failed", "id", b.id, "error", err)
-			}
-		} else if promoted {
-			b.committed = true
-			b.path = ""
-
-			return true, b.written
-		}
-	}
-
-	if b.err != nil || b.hadSeekable {
-		_ = os.Remove(b.path)
-		b.cleaned = true
-		b.path = ""
-	}
-
-	return false, 0
-}
-
-func (b *ytmStreamBuffer) releaseReader() {
-	b.mu.Lock()
-	if b.readers > 0 {
-		b.readers--
-	}
-	promoted, written := b.maybeFinalizeLocked()
-	b.mu.Unlock()
-
-	b.logStored(promoted, written)
-}
-
-// reader returns a fresh forward-only reader starting at byte zero.
-func (b *ytmStreamBuffer) reader() (io.ReadCloser, error) {
-	b.mu.Lock()
-	if b.done && b.err != nil {
-		err := b.err
-		b.mu.Unlock()
-
-		return nil, err
-	}
-	path := b.path
-	if path == "" && b.committed && b.tracks != nil {
-		id := b.id
-		tracks := b.tracks
-		b.mu.Unlock()
-		if rc, _, ok := tracks.Get(id); ok {
-			return rc, nil
-		}
-
-		return nil, errors.New("ytm: cached track evicted before open")
-	}
-	if path == "" {
-		b.mu.Unlock()
-
-		return nil, errors.New("ytm: stream file unavailable")
-	}
-	b.readers++
-	b.mu.Unlock()
-
-	f, err := os.Open(path)
-	if err != nil {
-		b.releaseReader()
-
-		return nil, err
-	}
-
-	return &ytmStreamReader{buf: b, f: f}, nil
-}
-
-// wait blocks until the download finishes or ctx is done.
-func (b *ytmStreamBuffer) wait(ctx context.Context) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	// Waking on cancellation takes the lock, so the wake cannot slip between
-	// the check in the loop and the park; Broadcast alone would race.
-	stop := context.AfterFunc(ctx, func() {
-		b.mu.Lock()
-		b.cond.Broadcast()
-		b.mu.Unlock()
-	})
-	defer stop()
-
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for !b.done {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		b.cond.Wait()
-	}
-
-	return b.err
-}
-
-func (b *ytmStreamBuffer) waitStop(ctx context.Context, stop <-chan struct{}) error {
-	if stop == nil {
-		return b.wait(ctx)
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	wctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		select {
-		case <-stop:
-			cancel()
-		case <-done:
-		}
-	}()
-
-	return b.wait(wctx)
-}
-
-func (b *ytmStreamBuffer) openSeekable() (io.ReadSeekCloser, error) {
-	b.mu.Lock()
-	if !b.done {
-		b.mu.Unlock()
-
-		return nil, errors.New("ytm: stream not finished")
-	}
-	if b.err != nil {
-		err := b.err
-		b.mu.Unlock()
-
-		return nil, err
-	}
-	if b.committed && b.tracks != nil {
-		id := b.id
-		tracks := b.tracks
-		b.mu.Unlock()
-		if rc, _, ok := tracks.Get(id); ok {
-			return rc, nil
-		}
-
-		return nil, errors.New("ytm: cached track evicted before open")
-	}
-	path := b.path
-	if path == "" {
-		b.mu.Unlock()
-
-		return nil, errors.New("ytm: stream file unavailable")
-	}
-	b.hadSeekable = true
-	b.readers++
-	b.mu.Unlock()
-
-	f, err := os.Open(path)
-	if err != nil {
-		b.releaseReader()
-
-		return nil, err
-	}
-
-	return &ytmTempReader{File: f, buf: b}, nil
-}
-
-func (b *ytmStreamBuffer) openSeekableDecoder() (decode.Decoder, error) {
-	rc, err := b.openSeekable()
-	if err != nil {
-		return nil, err
-	}
-	dec, err := openSeekableContainer(rc)
-	if err != nil {
-		_ = rc.Close()
-
-		return nil, err
-	}
-	// A file no decoder accepted must not enter trackcache: the bytes would be
-	// replayed on every later open, and the failure would outlive a restart.
-	b.mu.Lock()
-	b.verified = true
-	b.mu.Unlock()
-
-	return wrapClosingDecoder(dec, rc), nil
-}
-
-// ytmStreamReader is the forward-only view the WebM factory sees: it implements
-// Read and Close but not io.Seeker, so playback starts while chunks land on disk.
-type ytmStreamReader struct {
-	buf  *ytmStreamBuffer
-	f    *os.File
-	off  int64
-	once sync.Once
-}
-
-func (r *ytmStreamReader) Read(p []byte) (int, error) {
-	if len(p) == 0 {
-		return 0, nil
-	}
-	r.buf.mu.Lock()
-	if r.off >= r.buf.written && !r.buf.done {
-		r.buf.waiting++
-		var notify func()
-		if r.buf.waiting == 1 {
-			notify = r.buf.onWait
-		}
-		if notify != nil {
-			r.buf.mu.Unlock()
-			notify()
-			r.buf.mu.Lock()
-		}
-		for r.off >= r.buf.written && !r.buf.done {
-			r.buf.cond.Wait()
-		}
-		r.buf.waiting--
-	}
-	avail := r.buf.written - r.off
-	done := r.buf.done
-	berr := r.buf.err
-	r.buf.mu.Unlock()
-
-	if avail <= 0 {
-		if done && berr != nil {
-			return 0, berr
-		}
-
-		return 0, io.EOF
-	}
-	if int64(len(p)) > avail {
-		p = p[:avail]
-	}
-	n, err := r.f.ReadAt(p, r.off)
-	r.off += int64(n)
-	if n > 0 {
-		return n, nil
-	}
-	if err != nil && !errors.Is(err, io.EOF) {
-		return 0, err
-	}
-	if done && berr != nil {
-		return 0, berr
-	}
-
-	return 0, io.EOF
-}
-
-func (r *ytmStreamReader) Close() error {
-	var err error
-	r.once.Do(func() {
-		err = r.f.Close()
-		r.buf.releaseReader()
-	})
-
-	return err
-}
-
-type ytmTempReader struct {
-	*os.File
-	buf  *ytmStreamBuffer
-	once sync.Once
-}
-
-func (r *ytmTempReader) Close() error {
-	var err error
-	r.once.Do(func() {
-		err = r.File.Close()
-		r.buf.releaseReader()
-	})
-
-	return err
 }
 
 // fetchThumb fills in the artwork of a cached track, so a queue row can draw it

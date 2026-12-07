@@ -14,7 +14,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -261,7 +260,7 @@ func (m *navidromeManager) Open(ctx context.Context, row sqlite.LibraryRow) (lib
 				LibraryID: p.LibraryID,
 				Kind:      "sync",
 				Title:     firstNonEmpty(lib.Name, "Navidrome"),
-				Detail:    "Syncing library",
+				Detail:    firstNonEmpty(p.Detail, "Syncing library"),
 				Done:      p.Done,
 				Total:     p.Total,
 				State:     "running",
@@ -474,14 +473,14 @@ type navidromeProvider struct {
 	tracks  *trackcache.Store
 	log     *slog.Logger
 	mgr     *navidromeManager
-	streams *streamTracker
+	streams *trackcache.StreamTracker
 }
 
 func newNavidromeProvider(art *artwork.Store, tracks *trackcache.Store, log *slog.Logger, mgr *navidromeManager) *navidromeProvider {
 	if log == nil {
 		log = slog.Default()
 	}
-	var streams *streamTracker
+	var streams *trackcache.StreamTracker
 	if mgr != nil && mgr.svc != nil {
 		streams = mgr.svc.streams
 	}
@@ -611,17 +610,17 @@ func (p *navidromeProvider) Open(ctx context.Context, ref string) (provider.Sour
 
 	var (
 		mu   sync.Mutex
-		buf  *ytmStreamBuffer
+		buf  *trackcache.StreamBuffer
 		init bool
 	)
-	start := func(stop <-chan struct{}) (*ytmStreamBuffer, string, error) {
+	start := func(stop <-chan struct{}) (*trackcache.StreamBuffer, string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if init {
 			if buf == nil {
 				return nil, "", errors.New("navidrome: stream failed to initialize")
 			}
-			return buf, buf.ext, nil
+			return buf, buf.Ext(), nil
 		}
 
 		dlCtx, cancel := context.WithCancel(context.Background())
@@ -647,21 +646,21 @@ func (p *navidromeProvider) Open(ctx context.Context, ref string) (provider.Sour
 		}
 
 		ext := extFromStream(suffix, resp.Header.Get("Content-Type"))
-		b := newYTMStreamBuffer(cacheKey, p.tracks, p.log)
-		b.ext = ext
+		b := trackcache.NewStreamBuffer(cacheKey, p.tracks, p.log)
+		b.SetExt(ext)
 		totalBytes := resp.ContentLength
 		if totalBytes <= 0 && songSize > 0 {
 			totalBytes = songSize
 		}
 		if totalBytes > 0 {
-			b.setTotal(totalBytes)
+			b.SetTotal(totalBytes)
 		}
-		if err := b.initFile(); err != nil {
+		if err := b.InitFile(); err != nil {
 			_ = resp.Body.Close()
 			cancel()
 			return nil, "", err
 		}
-		p.streams.track(ref, b)
+		p.streams.Track(ref, b)
 
 		buf = b
 		init = true
@@ -674,8 +673,8 @@ func (p *navidromeProvider) Open(ctx context.Context, ref string) (provider.Sour
 				if serr != nil || song.Size <= 0 {
 					return
 				}
-				b.setTotal(song.Size)
-				p.streams.notify()
+				b.SetTotal(song.Size)
+				p.streams.Notify()
 			}()
 		}
 
@@ -683,7 +682,7 @@ func (p *navidromeProvider) Open(ctx context.Context, ref string) (provider.Sour
 			defer cancel()
 			defer resp.Body.Close()
 			copyErr := copyStreamToBuffer(dlCtx, resp.Body, b, navidromeMaxTrackSize)
-			b.finish(copyErr)
+			b.Finish(copyErr)
 		}()
 
 		return b, ext, nil
@@ -705,26 +704,24 @@ func (p *navidromeProvider) Open(ctx context.Context, ref string) (provider.Sour
 			return nil, err
 		}
 
-		r, err := b.reader()
+		r, err := b.Reader()
 		if err != nil {
 			return nil, err
 		}
 		dec, err := decode.Default.OpenReader(r)
 		if err == nil {
-			b.mu.Lock()
-			b.verified = true
-			b.mu.Unlock()
-			return wrapClosingDecoder(dec, r), nil
+			b.MarkVerified()
+			return wrapProgressiveDecoder(dec, r, b), nil
 		}
 		_ = r.Close()
 		if !errors.Is(err, decode.ErrUnsupported) {
 			return nil, err
 		}
 
-		if err := b.waitStop(context.Background(), stop); err != nil {
+		if err := b.WaitStop(context.Background(), stop); err != nil {
 			return nil, err
 		}
-		return b.openSeekableDecoder()
+		return openSeekableBufferDecoder(b)
 	}
 
 	src.Upgrade = func(uctx context.Context) (stream.Opener, error) {
@@ -732,11 +729,11 @@ func (p *navidromeProvider) Open(ctx context.Context, ref string) (provider.Sour
 		if err != nil {
 			return nil, err
 		}
-		if err := b.wait(uctx); err != nil {
+		if err := b.Wait(uctx); err != nil {
 			return nil, err
 		}
 		return func(<-chan struct{}) (decode.Decoder, error) {
-			return b.openSeekableDecoder()
+			return openSeekableBufferDecoder(b)
 		}, nil
 	}
 
@@ -767,45 +764,19 @@ func (p *navidromeProvider) downloadAndOpen(stop <-chan struct{}, client *nd.Cli
 	}
 
 	ext := extFromStream(suffix, resp.Header.Get("Content-Type"))
-	b := newYTMStreamBuffer(cacheKey, p.tracks, p.log)
-	b.ext = ext
-	if err := b.initFile(); err != nil {
+	b := trackcache.NewStreamBuffer(cacheKey, p.tracks, p.log)
+	b.SetExt(ext)
+	if err := b.InitFile(); err != nil {
 		return nil, err
 	}
 
 	copyErr := copyStreamToBuffer(dlCtx, resp.Body, b, navidromeMaxTrackSize)
-	b.finish(copyErr)
+	b.Finish(copyErr)
 	if copyErr != nil {
 		return nil, copyErr
 	}
 
-	return b.openSeekableDecoder()
-}
-
-func copyStreamToBuffer(ctx context.Context, body io.Reader, b *ytmStreamBuffer, limit int64) error {
-	chunk := make([]byte, 32*1024)
-	var total int64
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		n, err := body.Read(chunk)
-		if n > 0 {
-			total += int64(n)
-			if total > limit {
-				return fmt.Errorf("navidrome: stream exceeds %d bytes", limit)
-			}
-			if werr := b.append(chunk[:n]); werr != nil {
-				return werr
-			}
-		}
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
-			return err
-		}
-	}
+	return openSeekableBufferDecoder(b)
 }
 
 func extFromStream(suffix, contentType string) string {

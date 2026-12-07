@@ -89,7 +89,7 @@ type PlayerService struct {
 
 	// tracks owns the size-bounded on-disk LRU cache for streamed online tracks.
 	tracks   *trackcache.Store
-	streams  *streamTracker
+	streams  *trackcache.StreamTracker
 	seekWake chan struct{}
 
 	// videoCache caches resolved H.264 video stream URLs for /video/ range proxying.
@@ -224,14 +224,14 @@ func newPlayerService() *PlayerService {
 		seekWake:            make(chan struct{}, 1),
 		index:               newTagIndex(),
 		ytm:                 ytmIndex,
-		ytmProv:             newYTMProvider(ytmIndex, art, ytmSeamlessSwap, nil),
+		ytmProv:             newYTMProvider(ytmIndex, art, true, nil),
 		searchCache:         make(map[string][]YTMResult),
 		appSettings:         settings,
 		ctx:                 ctx,
 		cancel:              cancel,
 		log:                 slog.Default(),
 	}
-	s.streams = newStreamTracker(s.notifySeekWake)
+	s.streams = trackcache.NewStreamTracker(s.notifySeekWake)
 	s.romanizer = newRomanizer(func(msg string, args ...any) {
 		s.logger().Info(msg, args...)
 	})
@@ -310,9 +310,6 @@ func (s *PlayerService) ServiceStartup(_ context.Context, _ application.ServiceO
 
 	p, err := molo.New(
 		molo.WithProviders(s.ensureSourceRouter(), provider.NewNetworkProvider(nil), provider.LocalAudio{}),
-		// Keep ytmSeamlessSwap aligned with the provider's upgrade capability.
-		// TODO: Move ytmSeamlessSwap out from Experimental
-		molo.WithExperimental(molo.Experimental{SourceUpgrade: ytmSeamlessSwap}),
 	)
 	if err != nil {
 		return fmt.Errorf("build player: %w", err)
@@ -462,7 +459,7 @@ func (s *PlayerService) noteEvent(ev molo.Event) {
 	case molo.TrackChanged:
 		s.clearError()
 		s.clearSeekState()
-		s.streams.retainOnly(e.Path)
+		s.streams.RetainOnly(e.Path)
 	case molo.StateChanged:
 		if e.To == molo.Stopped || e.To == molo.Idle {
 			s.clearSeekState()
@@ -2106,7 +2103,7 @@ func (s *PlayerService) seekProgressForSnapshot(snap molo.Snapshot) (loading boo
 		return false, 0, 0, 0
 	}
 
-	dl, tot, done, waiting, tracked := s.streams.progress(snap.Path)
+	dl, tot, done, waiting, tracked := s.streams.Progress(snap.Path)
 	if !tracked {
 		return false, 0, 0, 0
 	}
@@ -2163,29 +2160,29 @@ func (s *PlayerService) emit(name string, data any) {
 
 func playbackSnapshot(snap Snapshot) PlaybackSnapshot {
 	return PlaybackSnapshot{
-		State:           snap.State,
-		Path:            snap.Path,
-		Title:           snap.Title,
-		Artist:          snap.Artist,
-		Album:           snap.Album,
-		ArtistID:        snap.ArtistID,
-		CoverID:         snap.CoverID,
-		CoverMime:       snap.CoverMime,
-		Codec:           snap.Codec,
-		Container:       snap.Container,
-		Position:        snap.Position,
-		Duration:        snap.Duration,
-		Volume:          snap.Volume,
-		QueueIdx:        snap.QueueIdx,
-		Shuffled:        snap.Shuffled,
-		Repeat:          snap.Repeat,
-		Decoder:         snap.Decoder,
-		DecoderPref:     snap.DecoderPref,
-		Backend:         snap.Backend,
-		SampleRate:      snap.SampleRate,
-		Channels:        snap.Channels,
-		Error:           snap.Error,
-		Preview:         snap.Preview,
+		State:                 snap.State,
+		Path:                  snap.Path,
+		Title:                 snap.Title,
+		Artist:                snap.Artist,
+		Album:                 snap.Album,
+		ArtistID:              snap.ArtistID,
+		CoverID:               snap.CoverID,
+		CoverMime:             snap.CoverMime,
+		Codec:                 snap.Codec,
+		Container:             snap.Container,
+		Position:              snap.Position,
+		Duration:              snap.Duration,
+		Volume:                snap.Volume,
+		QueueIdx:              snap.QueueIdx,
+		Shuffled:              snap.Shuffled,
+		Repeat:                snap.Repeat,
+		Decoder:               snap.Decoder,
+		DecoderPref:           snap.DecoderPref,
+		Backend:               snap.Backend,
+		SampleRate:            snap.SampleRate,
+		Channels:              snap.Channels,
+		Error:                 snap.Error,
+		Preview:               snap.Preview,
 		AutoMixDisabled:       snap.AutoMixDisabled,
 		AutoMixLoading:        snap.AutoMixLoading,
 		HasVideo:              snap.HasVideo,

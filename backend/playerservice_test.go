@@ -15,6 +15,7 @@ import (
 
 	"github.com/dlcuy22/molo"
 	"github.com/dlcuy22/molow/internal/artwork"
+	"github.com/dlcuy22/molow/internal/trackcache"
 )
 
 // TestExpandSkipsUnplayableFiles is the queue-building contract: a folder yields
@@ -486,17 +487,17 @@ func TestSeekLoadingTracksDownloadProgressAndClearsOnSeeked(t *testing.T) {
 	fp.duration = 200 * time.Second
 	svc.player = fp
 
-	buf := newYTMStreamBuffer("nav-key", nil, nil)
-	buf.setTotal(40 << 20)
-	if err := buf.initFile(); err != nil {
+	buf := trackcache.NewStreamBuffer("nav-key", nil, nil)
+	buf.SetTotal(40 << 20)
+	if err := buf.InitFile(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { buf.finish(nil) })
+	t.Cleanup(func() { buf.Finish(nil) })
 
-	if err := buf.append(make([]byte, 4<<20)); err != nil {
+	if err := buf.Append(make([]byte, 4<<20)); err != nil {
 		t.Fatal(err)
 	}
-	svc.streams.track(fp.path, buf)
+	svc.streams.Track(fp.path, buf)
 
 	// Seeking backward inside downloaded range does not enter seek loading.
 	if err := svc.SeekTo(5000); err != nil {
@@ -523,7 +524,7 @@ func TestSeekLoadingTracksDownloadProgressAndClearsOnSeeked(t *testing.T) {
 	}
 
 	// Completing the download while seek is still finishing holds loading until Seeked arrives.
-	buf.finish(nil)
+	buf.Finish(nil)
 	if !svc.Snapshot().SeekLoading {
 		t.Fatal("SeekLoading cleared before Seeked landed")
 	}

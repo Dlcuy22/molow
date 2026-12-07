@@ -51,7 +51,7 @@ func newNavidromeTestService(t *testing.T) (*PlayerService, *sqlite.Store, *Cred
 		scanning:  map[string]bool{},
 		art:       art,
 		tracks:    tracks,
-		streams:   newStreamTracker(nil),
+		streams:   trackcache.NewStreamTracker(nil),
 		credStore: cs,
 	}
 	svc.ensureSourceRouter()
@@ -360,12 +360,12 @@ func TestNavidromeChunkedStreamResolvesTotalFromGetSong(t *testing.T) {
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		_, tot, _, _, ok := svc.streams.progress(ref)
+		_, tot, _, _, ok := svc.streams.Progress(ref)
 		if ok && tot == wantTotal {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	_, tot, _, _, ok := svc.streams.progress(ref)
+	_, tot, _, _, ok := svc.streams.Progress(ref)
 	t.Fatalf("stream total = (%d, tracked=%v), want %d from GetSong fallback", tot, ok, wantTotal)
 }

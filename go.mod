@@ -15,6 +15,7 @@ require (
 	github.com/lmittmann/tint v1.2.1
 	github.com/mattn/go-isatty v0.0.24
 	github.com/ncruces/go-sqlite3 v0.37.0
+	github.com/tphakala/go-flac v1.4.0
 	github.com/tphakala/simd v1.14.0
 	github.com/wailsapp/wails/v3 v3.0.0
 	golang.org/x/image v0.47.0
@@ -33,7 +34,6 @@ require (
 	github.com/ncruces/go-sqlite3-wasm/v6 v6.5.35401 // indirect
 	github.com/ncruces/julianday v1.0.0 // indirect
 	github.com/tphakala/go-aac v0.7.1 // indirect
-	github.com/tphakala/go-flac v1.4.0 // indirect
 	github.com/tphakala/go-m4a v0.8.0 // indirect
 	github.com/tphakala/go-mp3 v0.2.0 // indirect
 	github.com/tphakala/go-opus v1.3.0 // indirect

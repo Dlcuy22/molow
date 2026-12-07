@@ -181,16 +181,28 @@ func NewClient(cfg Config, httpClient *http.Client) (*Client, error) {
 	}
 
 	redirectPolicy := sameOriginRedirectPolicy(base)
+	var defaultTransport http.RoundTripper
+	if httpClient == nil {
+		if baseTransport, ok := http.DefaultTransport.(*http.Transport); ok {
+			t := baseTransport.Clone()
+			t.MaxIdleConns = 32
+			// Match parallel cover-art workers so TLS sessions are reused across requests.
+			t.MaxIdleConnsPerHost = 16
+			defaultTransport = t
+		}
+	}
 	metaClient := httpClient
 	if metaClient == nil {
 		metaClient = &http.Client{
 			Timeout:       defaultHTTPTimeout,
+			Transport:     defaultTransport,
 			CheckRedirect: redirectPolicy,
 		}
 	}
 	streamClient := httpClient
 	if streamClient == nil {
 		streamClient = &http.Client{
+			Transport:     defaultTransport,
 			CheckRedirect: redirectPolicy,
 		}
 	}

@@ -945,6 +945,193 @@ func (s *Store) UpsertRemoteTrack(libraryID string, kind library.Kind, t TrackRo
 	return id, err
 }
 
+// RemoteCoverState holds the locally persisted cover artwork keys for a remote track.
+type RemoteCoverState struct {
+	CoverID      string
+	ThumbnailURL string
+}
+
+// RemoteTrackCovers returns cached cover IDs and remote artwork keys keyed by native_id.
+func (s *Store) RemoteTrackCovers(libraryID string) (map[string]RemoteCoverState, error) {
+	rows, err := s.db.Query(
+		`SELECT native_id, cover_id, thumbnail_url FROM track
+		 WHERE library_id = ? AND (cover_id <> '' OR thumbnail_url <> '')`,
+		libraryID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make(map[string]RemoteCoverState)
+	for rows.Next() {
+		var nativeID, coverID, thumbURL string
+		if err := rows.Scan(&nativeID, &coverID, &thumbURL); err != nil {
+			return nil, err
+		}
+		out[nativeID] = RemoteCoverState{CoverID: coverID, ThumbnailURL: thumbURL}
+	}
+
+	return out, rows.Err()
+}
+
+// RemoteTrackSync pairs a remote track row with its liked flag for batch sync.
+type RemoteTrackSync struct {
+	Row   TrackRow
+	Liked bool
+}
+
+// SyncRemoteTracks upserts all remote tracks and like states in one transaction,
+// optionally removing tracks in libraryID absent from items.
+func (s *Store) SyncRemoteTracks(libraryID string, kind library.Kind, items []RemoteTrackSync, pruneMissing bool, onProgress func(done int)) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	now := time.Now().Unix()
+	upsertStmt, err := tx.Prepare(
+		`INSERT INTO track
+		 (library_id, kind, native_id, title, artist, album, album_artist, genre,
+		  year, track_no, disc_no, duration_ms, cover_id, thumbnail_url, artist_id,
+		  media_kind, added_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(library_id, native_id) DO UPDATE SET
+		  kind = excluded.kind, title = excluded.title, artist = excluded.artist,
+		  album = COALESCE(NULLIF(excluded.album, ''), track.album),
+		  album_artist = excluded.album_artist,
+		  genre = excluded.genre, year = excluded.year, track_no = excluded.track_no,
+		  disc_no = excluded.disc_no, duration_ms = excluded.duration_ms,
+		  cover_id = COALESCE(NULLIF(excluded.cover_id, ''), track.cover_id),
+		  thumbnail_url = COALESCE(NULLIF(excluded.thumbnail_url, ''), track.thumbnail_url),
+		  artist_id = COALESCE(NULLIF(excluded.artist_id, ''), track.artist_id),
+		  media_kind = COALESCE(NULLIF(excluded.media_kind, ''), track.media_kind),
+		  updated_at = excluded.updated_at
+		 WHERE track.kind <> excluded.kind
+		    OR track.title <> excluded.title
+		    OR track.artist <> excluded.artist
+		    OR (excluded.album <> '' AND track.album <> excluded.album)
+		    OR track.album_artist <> excluded.album_artist
+		    OR track.genre <> excluded.genre
+		    OR track.year <> excluded.year
+		    OR track.track_no <> excluded.track_no
+		    OR track.disc_no <> excluded.disc_no
+		    OR track.duration_ms <> excluded.duration_ms
+		    OR (excluded.cover_id <> '' AND track.cover_id <> excluded.cover_id)
+		    OR (excluded.thumbnail_url <> '' AND track.thumbnail_url <> excluded.thumbnail_url)
+		    OR (excluded.artist_id <> '' AND track.artist_id <> excluded.artist_id)
+		    OR (excluded.media_kind <> '' AND track.media_kind <> excluded.media_kind)`,
+	)
+	if err != nil {
+		return err
+	}
+	defer upsertStmt.Close()
+
+	likePrefix := library.ScopedRemoteRef(kind, libraryID, "")
+	likedRows, err := tx.Query(`SELECT ref FROM like WHERE instr(ref, ?) = 1`, likePrefix)
+	if err != nil {
+		return err
+	}
+	existingLikes := make(map[string]bool)
+	for likedRows.Next() {
+		var ref string
+		if err := likedRows.Scan(&ref); err != nil {
+			_ = likedRows.Close()
+
+			return err
+		}
+		existingLikes[ref] = true
+	}
+	if err := likedRows.Close(); err != nil {
+		return err
+	}
+	if err := likedRows.Err(); err != nil {
+		return err
+	}
+
+	likeInsertStmt, err := tx.Prepare(
+		`INSERT INTO like (ref, created_at) VALUES (?, ?) ON CONFLICT(ref) DO NOTHING`,
+	)
+	if err != nil {
+		return err
+	}
+	defer likeInsertStmt.Close()
+
+	likeDeleteStmt, err := tx.Prepare(`DELETE FROM like WHERE ref = ?`)
+	if err != nil {
+		return err
+	}
+	defer likeDeleteStmt.Close()
+
+	keepNative := make(map[string]struct{}, len(items))
+	kindStr := string(kind)
+	for i, item := range items {
+		t := item.Row
+		keepNative[t.NativeID] = struct{}{}
+		if _, err := upsertStmt.Exec(
+			libraryID, kindStr, t.NativeID, t.Title, t.Artist, t.Album,
+			t.AlbumArtist, t.Genre, t.Year, t.TrackNo, t.DiscNo, t.DurationMs,
+			t.CoverID, t.ThumbnailURL, t.ArtistID, t.MediaKind, now, now,
+		); err != nil {
+			return err
+		}
+
+		ref := library.ScopedRemoteRef(kind, libraryID, t.NativeID)
+		if item.Liked && !existingLikes[ref] {
+			if _, err := likeInsertStmt.Exec(ref, now); err != nil {
+				return err
+			}
+			existingLikes[ref] = true
+		} else if !item.Liked && existingLikes[ref] {
+			if _, err := likeDeleteStmt.Exec(ref); err != nil {
+				return err
+			}
+			delete(existingLikes, ref)
+		}
+
+		if onProgress != nil && (i%25 == 0 || i == len(items)-1) {
+			onProgress(i + 1)
+		}
+	}
+
+	if pruneMissing {
+		rows, err := tx.Query(
+			`SELECT id, native_id FROM track WHERE library_id = ? AND kind = ?`,
+			libraryID, kindStr,
+		)
+		if err != nil {
+			return err
+		}
+		var dropIDs []int64
+		for rows.Next() {
+			var id int64
+			var nativeID string
+			if err := rows.Scan(&id, &nativeID); err != nil {
+				_ = rows.Close()
+
+				return err
+			}
+			if _, keep := keepNative[nativeID]; !keep {
+				dropIDs = append(dropIDs, id)
+			}
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, id := range dropIDs {
+			if _, err := tx.Exec(`DELETE FROM track WHERE id = ?`, id); err != nil {
+				return err
+			}
+		}
+	}
+
+	return tx.Commit()
+}
+
 // TrackRemoteMeta reads the persisted remote artwork URL and artist ID for a
 // remote ref, returning false when ref is not a catalogued remote track.
 func (s *Store) TrackRemoteMeta(ref string) (RemoteMeta, bool, error) {

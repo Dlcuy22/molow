@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dlcuy22/molow/internal/artwork"
@@ -31,6 +32,7 @@ type SyncProgress struct {
 	LibraryID string
 	Done      int
 	Total     int
+	Detail    string
 }
 
 // Source is one browsable Navidrome library backed by SQLite and a Subsonic client.
@@ -443,10 +445,39 @@ func (s *Source) Sync(ctx context.Context) (int, error) {
 
 		return 0, err
 	}
-	s.setStatus(library.StatusScanning, "")
-	if s.onChange != nil {
-		s.onChange(SyncProgress{LibraryID: s.lib.ID, Done: 0, Total: 0})
+	var (
+		progressMu sync.Mutex
+		lastDone   = -1
+	)
+	emitProgress := func(done, total int, detail string, force bool) {
+		if s.onChange == nil {
+			return
+		}
+		progressMu.Lock()
+		// Keep reported counts monotonic once the total song count is known.
+		if total > 0 {
+			if done < lastDone {
+				done = lastDone
+			}
+			if !force && done == lastDone {
+				progressMu.Unlock()
+
+				return
+			}
+			lastDone = done
+		}
+		progressMu.Unlock()
+		s.onChange(SyncProgress{
+			LibraryID: s.lib.ID,
+			Done:      done,
+			Total:     total,
+			Detail:    detail,
+		})
 	}
+
+	s.setStatus(library.StatusScanning, "")
+	// Total songs is unknown until catalogue pagination finishes, so stay indeterminate.
+	emitProgress(0, 0, "Fetching catalogue", true)
 
 	var albums []nd.Album
 	for offset := 0; ; offset += syncAlbumPageSize {
@@ -511,9 +542,7 @@ func (s *Source) Sync(ctx context.Context) (int, error) {
 			break
 		}
 		songs = append(songs, page...)
-		if s.onChange != nil {
-			s.onChange(SyncProgress{LibraryID: s.lib.ID, Done: len(songs), Total: len(songs)})
-		}
+		emitProgress(0, 0, fmt.Sprintf("Fetching catalogue (%d tracks)", len(songs)), false)
 		if len(page) < syncSongPageSize {
 			break
 		}
@@ -527,6 +556,7 @@ func (s *Source) Sync(ctx context.Context) (int, error) {
 		}
 		albumResults := make([]albumResult, len(albums))
 		albumCh := make(chan int)
+		var fetchedAlbums atomic.Int64
 		var albumWG sync.WaitGroup
 		for i := 0; i < syncAlbumWorkers; i++ {
 			albumWG.Add(1)
@@ -535,6 +565,10 @@ func (s *Source) Sync(ctx context.Context) (int, error) {
 				for idx := range albumCh {
 					al, err := client.GetAlbum(ctx, albums[idx].ID)
 					albumResults[idx] = albumResult{album: al, err: err}
+					n := int(fetchedAlbums.Add(1))
+					if n == 1 || n%10 == 0 || n == len(albums) {
+						emitProgress(0, 0, fmt.Sprintf("Fetching albums (%d/%d)", n, len(albums)), false)
+					}
 				}
 			}()
 		}
@@ -626,9 +660,9 @@ func (s *Source) Sync(ctx context.Context) (int, error) {
 		}
 	}
 
-	// Build a lookup of existing cover_ids in SQLite so untouched tracks reuse
-	// artwork already stored on disk without hitting getCoverArt again.
-	existingCovers := s.existingTrackCovers()
+	// Match existing cover_id only when the remote cover key still matches so
+	// unchanged covers skip HTTP fetches while server-side art updates still sync.
+	existingCovers, _ := s.store.RemoteTrackCovers(s.lib.ID)
 
 	distinctCovers := make(map[string]struct{})
 	resolvedCovers := make(map[string]string)
@@ -636,22 +670,25 @@ func (s *Source) Sync(ctx context.Context) (int, error) {
 		if song.CoverArt == "" {
 			continue
 		}
-		native := song.ID
-		if cid := existingCovers[native]; cid != "" && s.art != nil && s.art.Has(cid) {
-			resolvedCovers[song.CoverArt] = cid
+		if prev, ok := existingCovers[song.ID]; ok && prev.CoverID != "" && s.art != nil && s.art.Has(prev.CoverID) {
+			if prev.ThumbnailURL == "" || prev.ThumbnailURL == song.CoverArt {
+				resolvedCovers[song.CoverArt] = prev.CoverID
 
-			continue
+				continue
+			}
 		}
 		if _, done := resolvedCovers[song.CoverArt]; !done {
 			distinctCovers[song.CoverArt] = struct{}{}
 		}
 	}
-	for _, coverArt := range albumCovers {
-		if coverArt == "" {
-			continue
-		}
-		if _, done := resolvedCovers[coverArt]; !done {
-			distinctCovers[coverArt] = struct{}{}
+
+	totalSongs := len(songs)
+	coverWeight := 0
+	if s.art != nil && len(distinctCovers) > 0 && totalSongs > 0 {
+		if totalSongs == 1 {
+			coverWeight = 1
+		} else {
+			coverWeight = min(totalSongs-1, max(1, totalSongs*9/10))
 		}
 	}
 
@@ -660,8 +697,10 @@ func (s *Source) Sync(ctx context.Context) (int, error) {
 		for k := range distinctCovers {
 			coverKeys = append(coverKeys, k)
 		}
+		emitProgress(0, totalSongs, fmt.Sprintf("Downloading artwork (0/%d)", len(coverKeys)), true)
 		coverVals := make([]string, len(coverKeys))
 		coverCh := make(chan int)
+		var doneCovers atomic.Int64
 		var coverWG sync.WaitGroup
 		for i := 0; i < syncCoverWorkers; i++ {
 			coverWG.Add(1)
@@ -675,6 +714,14 @@ func (s *Source) Sync(ctx context.Context) (int, error) {
 						if cid, err := s.art.Put(data); err == nil {
 							coverVals[idx] = cid
 						}
+					}
+					doneC := int(doneCovers.Add(1))
+					if totalSongs > 0 {
+						prog := (doneC * coverWeight) / len(coverKeys)
+						if prog == 0 {
+							prog = 1
+						}
+						emitProgress(prog, totalSongs, fmt.Sprintf("Downloading artwork (%d/%d)", doneC, len(coverKeys)), doneC == len(coverKeys))
 					}
 				}
 			}()
@@ -694,15 +741,16 @@ func (s *Source) Sync(ctx context.Context) (int, error) {
 		}
 	}
 
-	keepNative := make(map[string]struct{}, len(songs))
-	for i, song := range songs {
+	if totalSongs > 0 {
+		emitProgress(coverWeight, totalSongs, "Saving catalogue", true)
+	}
+	syncItems := make([]sqlite.RemoteTrackSync, 0, len(songs))
+	for _, song := range songs {
 		if err := ctx.Err(); err != nil {
 			s.setStatus(library.StatusError, err.Error())
 
-			return i, err
+			return 0, err
 		}
-		native := song.ID
-		keepNative[native] = struct{}{}
 
 		albumArtist := albumArtists[song.AlbumID]
 		if albumArtist == "" && song.Album != "" {
@@ -718,35 +766,39 @@ func (s *Source) Sync(ctx context.Context) (int, error) {
 		if coverID == "" && song.Album != "" {
 			coverID = resolvedCovers[albumCoversByName[strings.ToLower(song.Album)]]
 		}
-		if _, err := s.store.UpsertRemoteTrack(s.lib.ID, library.KindNavidrome, sqlite.TrackRow{
-			NativeID:     native,
-			Title:        song.Title,
-			Artist:       song.Artist,
-			Album:        song.Album,
-			AlbumArtist:  albumArtist,
-			Genre:        song.Genre,
-			Year:         song.Year,
-			TrackNo:      song.Track,
-			DiscNo:       song.DiscNumber,
-			DurationMs:   int64(song.Duration) * 1000,
-			CoverID:      coverID,
-			ThumbnailURL: song.CoverArt,
-			ArtistID:     song.ArtistID,
-		}); err != nil {
-			s.setStatus(library.StatusError, err.Error())
-
-			return i, err
-		}
-		_ = s.store.SetLiked(library.ScopedRemoteRef(library.KindNavidrome, s.lib.ID, native), song.Starred != "")
-		if s.onChange != nil && (i%25 == 0 || i == len(songs)-1) {
-			s.onChange(SyncProgress{LibraryID: s.lib.ID, Done: i + 1, Total: len(songs)})
-		}
+		syncItems = append(syncItems, sqlite.RemoteTrackSync{
+			Row: sqlite.TrackRow{
+				NativeID:     song.ID,
+				Title:        song.Title,
+				Artist:       song.Artist,
+				Album:        song.Album,
+				AlbumArtist:  albumArtist,
+				Genre:        song.Genre,
+				Year:         song.Year,
+				TrackNo:      song.Track,
+				DiscNo:       song.DiscNumber,
+				DurationMs:   int64(song.Duration) * 1000,
+				CoverID:      coverID,
+				ThumbnailURL: song.CoverArt,
+				ArtistID:     song.ArtistID,
+			},
+			Liked: song.Starred != "",
+		})
 	}
 
-	if err := s.store.DeleteMissingRemoteTracks(s.lib.ID, library.KindNavidrome, keepNative); err != nil {
+	if err := s.store.SyncRemoteTracks(s.lib.ID, library.KindNavidrome, syncItems, true, func(saved int) {
+		if totalSongs <= 0 {
+			return
+		}
+		done := coverWeight + (saved*(totalSongs-coverWeight))/totalSongs
+		if done == 0 && saved > 0 {
+			done = 1
+		}
+		emitProgress(done, totalSongs, "Saving catalogue", saved == totalSongs)
+	}); err != nil {
 		s.setStatus(library.StatusError, err.Error())
 
-		return len(songs), err
+		return 0, err
 	}
 
 	if err := s.syncPlaylists(ctx, client); err != nil {
@@ -811,26 +863,6 @@ func (s *Source) syncPlaylists(ctx context.Context, client *nd.Client) error {
 	}
 
 	return s.store.PruneRemotePlaylists(s.lib.ID, keepRemote)
-}
-
-func (s *Source) existingTrackCovers() map[string]string {
-	out := make(map[string]string)
-	for offset := 0; ; offset += 500 {
-		tracks, total, err := s.store.Tracks(s.lib.ID, 500, offset)
-		if err != nil || len(tracks) == 0 {
-			break
-		}
-		for _, tr := range tracks {
-			if tr.CoverID != "" {
-				out[tr.NativeID] = tr.CoverID
-			}
-		}
-		if offset+len(tracks) >= total {
-			break
-		}
-	}
-
-	return out
 }
 
 func nextCursor(next, total int) string {

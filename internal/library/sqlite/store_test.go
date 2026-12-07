@@ -1391,3 +1391,74 @@ func TestSyncPreservesUnchangedPlaylistOrder(t *testing.T) {
 		t.Fatalf("Playlists order after track addition = [%s, %s], want %s first", lists[0].ID, lists[1].ID, older.ID)
 	}
 }
+
+func TestSyncRemoteTracksBatchAndNoopUpdate(t *testing.T) {
+	s := newTestStore(t)
+	if _, err := s.AddLibrary(library.Library{
+		ID: "navidrome_batch", Kind: library.KindNavidrome, Name: "ND",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	items := []RemoteTrackSync{
+		{
+			Row: TrackRow{
+				NativeID: "s1", Title: "Alpha", Artist: "A", Album: "Alb",
+				AlbumArtist: "A", DurationMs: 120000, CoverID: "cid1", ThumbnailURL: "mf-s1",
+			},
+			Liked: true,
+		},
+		{
+			Row: TrackRow{
+				NativeID: "s2", Title: "Beta", Artist: "B", Album: "Alb",
+				AlbumArtist: "B", DurationMs: 180000, CoverID: "cid2", ThumbnailURL: "mf-s2",
+			},
+			Liked: false,
+		},
+	}
+	if err := s.SyncRemoteTracks("navidrome_batch", library.KindNavidrome, items, true, nil); err != nil {
+		t.Fatalf("initial SyncRemoteTracks: %v", err)
+	}
+
+	if _, err := s.db.Exec(`UPDATE track SET updated_at = 1000 WHERE library_id = ?`, "navidrome_batch"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Re-syncing identical rows must skip track updates so updated_at and FTS stay untouched.
+	if err := s.SyncRemoteTracks("navidrome_batch", library.KindNavidrome, items, true, nil); err != nil {
+		t.Fatalf("repeat SyncRemoteTracks: %v", err)
+	}
+	var maxUpdated int64
+	if err := s.db.QueryRow(`SELECT MAX(updated_at) FROM track WHERE library_id = ?`, "navidrome_batch").Scan(&maxUpdated); err != nil {
+		t.Fatal(err)
+	}
+	if maxUpdated != 1000 {
+		t.Fatalf("max updated_at after unchanged sync = %d, want 1000", maxUpdated)
+	}
+
+	covers, err := s.RemoteTrackCovers("navidrome_batch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if covers["s1"] != (RemoteCoverState{CoverID: "cid1", ThumbnailURL: "mf-s1"}) {
+		t.Fatalf("RemoteTrackCovers[s1] = %+v", covers["s1"])
+	}
+
+	// Update s1 title and like flags, and remove s2 via pruneMissing.
+	items[0].Row.Title = "Alpha Remastered"
+	items[0].Liked = false
+	if err := s.SyncRemoteTracks("navidrome_batch", library.KindNavidrome, items[:1], true, nil); err != nil {
+		t.Fatalf("prune SyncRemoteTracks: %v", err)
+	}
+	tracks, total, err := s.Tracks("navidrome_batch", 10, 0)
+	if err != nil || total != 1 || len(tracks) != 1 {
+		t.Fatalf("Tracks after prune = (%d, %+v, err=%v)", total, tracks, err)
+	}
+	if tracks[0].Title != "Alpha Remastered" || tracks[0].Liked {
+		t.Fatalf("updated track = %+v", tracks[0])
+	}
+	hits, err := s.Search("navidrome_batch", "Remastered", 10)
+	if err != nil || len(hits) != 1 {
+		t.Fatalf("FTS search after batch update = (%+v, err=%v)", hits, err)
+	}
+}

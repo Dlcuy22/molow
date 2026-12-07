@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/dlcuy22/molow/internal/artwork"
@@ -212,7 +214,7 @@ func TestNavidromeAlbumGroupingAndFallback(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"subsonic-response": map[string]any{
-					"status": "ok",
+					"status":    "ok",
 					"playlists": map[string]any{"playlist": []any{}},
 				},
 			})
@@ -499,5 +501,152 @@ func TestSyncCancellationDoesNotDeleteTracks(t *testing.T) {
 	}
 	if len(page.Shelves[0].Items) != 2 {
 		t.Fatalf("tracks were wiped on cancelled sync! expected 2 tracks, got %d", len(page.Shelves[0].Items))
+	}
+}
+
+func TestNavidromeCoverCacheSkipsResyncAndReportsProgress(t *testing.T) {
+	var buf1, buf2 bytes.Buffer
+	_ = png.Encode(&buf1, image.NewRGBA(image.Rect(0, 0, 10, 10)))
+	_ = png.Encode(&buf2, image.NewRGBA(image.Rect(0, 0, 12, 12)))
+	coverBytes1 := buf1.Bytes()
+	coverBytes2 := buf2.Bytes()
+
+	var coverCalls atomic.Int64
+	songCover := "mf-s1-v1"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		method := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/rest/"), ".view")
+		switch method {
+		case "getAlbumList2":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"subsonic-response": map[string]any{
+					"status": "ok",
+					"albumList2": map[string]any{
+						"album": []map[string]any{
+							{"id": "al1", "name": "Debut", "artist": "Band", "coverArt": "al-1", "songCount": 3},
+						},
+					},
+				},
+			})
+		case "search3":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"subsonic-response": map[string]any{
+					"status": "ok",
+					"searchResult3": map[string]any{
+						"song": []map[string]any{
+							{"id": "s1", "title": "One", "album": "Debut", "albumId": "al1", "artist": "Band", "coverArt": songCover, "duration": 100},
+							{"id": "s2", "title": "Two", "album": "Debut", "albumId": "al1", "artist": "Band", "coverArt": "mf-s2-v1", "duration": 110},
+							{"id": "s3", "title": "Three", "album": "Debut", "albumId": "al1", "artist": "Band", "coverArt": "mf-s3-v1", "duration": 120},
+						},
+					},
+				},
+			})
+		case "getCoverArt":
+			coverCalls.Add(1)
+			w.Header().Set("Content-Type", "image/png")
+			if r.URL.Query().Get("id") == "mf-s1-v2" {
+				_, _ = w.Write(coverBytes2)
+				return
+			}
+			_, _ = w.Write(coverBytes1)
+		case "getPlaylists":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"subsonic-response": map[string]any{"status": "ok", "playlists": map[string]any{"playlist": []any{}}},
+			})
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"subsonic-response": map[string]any{"status": "ok"}})
+		}
+	}))
+	defer srv.Close()
+
+	store, err := sqlite.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	art, err := artwork.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := store.AddLibrary(library.Library{
+		ID:   "navidrome_prog",
+		Kind: library.KindNavidrome,
+		Name: "ND Prog",
+		Root: srv.URL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := nd.NewClient(nd.Config{ServerURL: srv.URL, Username: "u", Password: "p"}, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var (
+		progMu sync.Mutex
+		events []SyncProgress
+	)
+	src := New(store, lib, art, client, func(p SyncProgress) {
+		progMu.Lock()
+		events = append(events, p)
+		progMu.Unlock()
+	})
+
+	// 1. Initial sync fetches only per-song covers (3), never the unused album cover (al-1).
+	n, err := src.Sync(context.Background())
+	if err != nil || n != 3 {
+		t.Fatalf("Sync 1 = (%d, %v), want (3, nil)", n, err)
+	}
+	if got := coverCalls.Load(); got != 3 {
+		t.Fatalf("initial getCoverArt calls = %d, want 3 (unused al-1 must be skipped)", got)
+	}
+
+	// Verify progress was indeterminate during discovery and stepped below Total during downloads.
+	progMu.Lock()
+	sawIndeterminate := false
+	sawPartial := false
+	prevDone := -1
+	for _, ev := range events {
+		if ev.Total == 0 {
+			sawIndeterminate = true
+			continue
+		}
+		if ev.Done > 0 && ev.Done < ev.Total {
+			sawPartial = true
+		}
+		if ev.Done < prevDone {
+			t.Fatalf("non-monotonic progress: %d after %d", ev.Done, prevDone)
+		}
+		prevDone = ev.Done
+	}
+	progMu.Unlock()
+	if !sawIndeterminate {
+		t.Fatalf("expected indeterminate Total==0 event before total song count was known; got %+v", events)
+	}
+	if !sawPartial {
+		t.Fatalf("expected partial Done<Total events during cover download/save; got %+v", events)
+	}
+
+	// 2. Re-sync with unchanged cover keys must make zero getCoverArt calls.
+	coverCalls.Store(0)
+	if _, err := src.Sync(context.Background()); err != nil {
+		t.Fatalf("Sync 2: %v", err)
+	}
+	if got := coverCalls.Load(); got != 0 {
+		t.Fatalf("unchanged re-sync getCoverArt calls = %d, want 0", got)
+	}
+
+	// 3. Changing one track's cover key on the server re-fetches only that track's cover.
+	songCover = "mf-s1-v2"
+	coverCalls.Store(0)
+	if _, err := src.Sync(context.Background()); err != nil {
+		t.Fatalf("Sync 3: %v", err)
+	}
+	if got := coverCalls.Load(); got != 1 {
+		t.Fatalf("updated-cover re-sync getCoverArt calls = %d, want 1", got)
 	}
 }

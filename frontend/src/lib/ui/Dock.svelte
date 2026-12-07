@@ -198,7 +198,9 @@
       {/if}
     </div>
     <button
-      class="dock-btn grid size-8 shrink-0 place-items-center rounded-md text-fg transition-colors hover:bg-hover"
+      type="button"
+      class="dock-btn grid size-8 shrink-0 place-items-center rounded-md text-fg transition-colors hover:bg-hover disabled:text-disabled"
+      disabled={snap.path === ""}
       aria-label={liked ? "Unlike" : "Like"}
       title={liked ? "Unlike" : "Like"}
       aria-pressed={liked}

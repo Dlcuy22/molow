@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { Events, Window } from "@wailsio/runtime";
   import { get } from "svelte/store";
+  import { createLikedController } from "./lib/like-state";
   import SpeakerHigh from "phosphor-svelte/lib/SpeakerHigh";
   import SpeakerSlash from "phosphor-svelte/lib/SpeakerSlash";
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
@@ -150,6 +151,7 @@
   });
 
   const snap = $derived($player);
+  const trackPath = $derived(snap.path);
   const queue = $derived(snap.queue ?? []);
   const hasQueue = $derived(queue.length > 0);
 
@@ -463,43 +465,20 @@
     });
   });
 
-  let likedPath = "";
-  let likeSeq = 0;
+  const likedController = createLikedController({
+    isLiked,
+    toggleLike: likeRef,
+    onChange: (on) => {
+      liked = on;
+    },
+  });
+
   $effect(() => {
-    const path = snap.path;
-    const rev = $librarySyncRev;
-    void rev;
-    const key = `${$libraryId}|${path}`;
-    if (key !== likedPath) {
-      likedPath = key;
-      liked = false;
-    }
-    const seq = ++likeSeq;
-    if (path === "") {
-      return;
-    }
-    void isLiked(path).then((on) => {
-      if (seq === likeSeq && snap.path === path && `${$libraryId}|${snap.path}` === key) {
-        liked = on;
-      }
-    });
+    likedController.sync($libraryId, trackPath, $librarySyncRev);
   });
 
   function toggleLike() {
-    const path = snap.path;
-    if (path === "") {
-      return;
-    }
-    const key = `${$libraryId}|${path}`;
-    const seq = ++likeSeq;
-    const previous = liked;
-    liked = !previous;
-    void likeRef(path).then((res) => {
-      if (seq !== likeSeq || `${$libraryId}|${snap.path}` !== key) {
-        return;
-      }
-      liked = res.ok ? res.liked : previous;
-    });
+    likedController.toggle($libraryId, snap.path);
   }
 
   function likeQueueTrack(ref: string) {
@@ -702,18 +681,13 @@
   }
 
   function handleLikeTrack(track: Track, nextLiked: boolean) {
-    const matchesPlaying = track.ref === snap.path;
-    const key = `${$libraryId}|${snap.path}`;
-    const seq = matchesPlaying ? ++likeSeq : 0;
-    const previous = liked;
-    if (matchesPlaying) {
-      liked = nextLiked;
-    }
-    void setLiked(track, nextLiked).then((ok) => {
-      if (matchesPlaying && seq === likeSeq && `${$libraryId}|${snap.path}` === key && !ok) {
-        liked = previous;
-      }
-    });
+    likedController.syncExternal(
+      $libraryId,
+      snap.path,
+      track.ref === snap.path,
+      nextLiked,
+      setLiked(track, nextLiked),
+    );
   }
 
   let playlistPlayback = $state<PlaylistPlayback | null>(null);

@@ -1,0 +1,35 @@
+name: Trim and save Go cache on master
+inputs:
+  gomodcache:
+    description: Path to GOMODCACHE
+    required: true
+  gocache:
+    description: Path to GOCACHE
+    required: true
+  key:
+    description: Daily cache key to save
+    required: true
+  cache-matched-key:
+    description: Matched cache key from restore step
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Trim Go cache
+      if: github.ref == 'refs/heads/master' && inputs.cache-matched-key != inputs.key
+      shell: bash
+      run: |
+        GOCACHE_DIR="${{ inputs.gocache }}"
+        if [ -d "$GOCACHE_DIR" ]; then
+          find "$GOCACHE_DIR" -type f -mmin +90 -delete
+        fi
+
+    - name: Save Go cache
+      if: github.ref == 'refs/heads/master' && inputs.cache-matched-key != inputs.key
+      uses: actions/cache/save@v6
+      with:
+        path: |
+          ${{ inputs.gomodcache }}
+          ${{ inputs.gocache }}
+        key: ${{ inputs.key }}

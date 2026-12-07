@@ -1,0 +1,48 @@
+name: Setup Go with shared cache
+outputs:
+  gomodcache:
+    description: Path to GOMODCACHE
+    value: ${{ steps.go-cache.outputs.gomodcache }}
+  gocache:
+    description: Path to GOCACHE
+    value: ${{ steps.go-cache.outputs.gocache }}
+  key:
+    description: Daily cache key for saving on master
+    value: ${{ steps.go-cache.outputs.key }}
+  cache-matched-key:
+    description: Matched cache key from restore step
+    value: ${{ steps.restore-go-cache.outputs.cache-matched-key }}
+runs:
+  using: composite
+  steps:
+    - name: Set up Go
+      uses: actions/setup-go@v7
+      with:
+        go-version-file: go.mod
+        cache: false
+
+    - name: Configure Go cache
+      id: go-cache
+      shell: bash
+      env:
+        GO_DEPS_HASH: ${{ hashFiles('go.mod', 'go.sum', 'molo/go.mod', 'molo/go.sum', 'simple-ui/go.mod', 'simple-ui/go.sum') }}
+      run: |
+        echo "gomodcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+        echo "gocache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+        PREFIX="${{ runner.os }}-${{ runner.arch }}-go-${GO_DEPS_HASH}-"
+        echo "prefix=${PREFIX}" >> "$GITHUB_OUTPUT"
+        echo "key=${PREFIX}$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+    - name: Restore Go cache
+      id: restore-go-cache
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          ${{ steps.go-cache.outputs.gomodcache }}
+          ${{ steps.go-cache.outputs.gocache }}
+        # Always fall back to restore-keys so any branch picks up the newest
+        # daily cache entry saved on master.
+        key: nonexistent
+        restore-keys: |
+          ${{ steps.go-cache.outputs.prefix }}
+          ${{ runner.os }}-${{ runner.arch }}-go-

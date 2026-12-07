@@ -35,65 +35,119 @@ jobs:
       - name: Run tests
         run: bun run test
 
-  test-go:
-    name: Go tests (${{ matrix.os }})
-    runs-on: ${{ matrix.runner }}
+  linux-image:
+    name: Linux CI image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+      deps_fallback: ${{ steps.meta.outputs.deps_fallback }}
+    steps:
+      - name: Checkout Docker context
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/docker
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        continue-on-error: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve Linux CI image
+        id: meta
+        env:
+          DEPS_HASH: ${{ hashFiles('.github/docker/ci-linux.Dockerfile', '.github/docker/install-linux-deps.sh') }}
+          CAN_PUSH: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          TAG="${DEPS_HASH:0:12}"
+          REPO_LOWER=$(printf '%s' "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          IMAGE_REPO="ghcr.io/${REPO_LOWER}/ci-linux"
+          TARGET_IMAGE="${IMAGE_REPO}:${TAG}"
+          UPSTREAM_REPO="ghcr.io/dlcuy22/molow/ci-linux"
+
+          echo "latest_image=${IMAGE_REPO}:latest" >> "$GITHUB_OUTPUT"
+
+          if docker manifest inspect "${TARGET_IMAGE}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "image=${TARGET_IMAGE}" >> "$GITHUB_OUTPUT"
+            echo "deps_fallback=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "${CAN_PUSH}" = "true" ]; then
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "image=${TARGET_IMAGE}" >> "$GITHUB_OUTPUT"
+            echo "deps_fallback=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if docker manifest inspect "${UPSTREAM_REPO}:${TAG}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "image=${UPSTREAM_REPO}:${TAG}" >> "$GITHUB_OUTPUT"
+            echo "deps_fallback=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if docker manifest inspect "${UPSTREAM_REPO}:latest" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "image=${UPSTREAM_REPO}:latest" >> "$GITHUB_OUTPUT"
+            echo "deps_fallback=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "::error::Linux CI image ${TARGET_IMAGE} is not published yet. Run CI on master first." >&2
+          exit 1
+
+      - name: Set up Docker Buildx
+        if: steps.meta.outputs.exists != 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push Linux CI image
+        if: steps.meta.outputs.exists != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .github/docker
+          file: .github/docker/ci-linux.Dockerfile
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}
+            ${{ steps.meta.outputs.latest_image }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  test-go-linux:
+    name: Go tests (linux)
+    needs: [linux-image]
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: linux
-            runner: ubuntu-24.04
-          - os: windows
-            runner: windows-latest
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.linux-image.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
           submodules: recursive
 
-      - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: false
+      - name: Install Linux dependencies (fallback)
+        if: needs.linux-image.outputs.deps_fallback == 'true'
+        run: bash .github/docker/install-linux-deps.sh
 
-      - name: Configure Go cache
-        id: go-cache
-        shell: bash
-        env:
-          GO_DEPS_HASH: ${{ hashFiles('go.mod', 'go.sum', 'molo/go.mod', 'molo/go.sum', 'simple-ui/go.mod', 'simple-ui/go.sum') }}
-        run: |
-          echo "gomodcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
-          echo "gocache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
-          PREFIX="${{ runner.os }}-${{ runner.arch }}-go-${GO_DEPS_HASH}-"
-          echo "prefix=${PREFIX}" >> "$GITHUB_OUTPUT"
-          echo "key=${PREFIX}$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
-
-      - name: Restore Go cache
-        id: restore-go-cache
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            ${{ steps.go-cache.outputs.gomodcache }}
-            ${{ steps.go-cache.outputs.gocache }}
-          # Always fall back to restore-keys so any branch picks up the newest
-          # daily cache entry saved on master.
-          key: nonexistent
-          restore-keys: |
-            ${{ steps.go-cache.outputs.prefix }}
-            ${{ runner.os }}-${{ runner.arch }}-go-
-
-      - name: Install Linux dependencies
-        if: matrix.os == 'linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential \
-            pkg-config \
-            libgtk-4-dev \
-            libwebkitgtk-6.0-dev
+      - name: Set up Go and restore cache
+        id: go-env
+        uses: ./.github/actions/setup-go-cached
 
       - name: Download Go modules
         run: |
@@ -111,111 +165,138 @@ jobs:
           go test ./backend/... ./internal/...
           go -C simple-ui test ./...
 
-      - name: Trim Go cache
-        if: github.ref == 'refs/heads/master' && steps.restore-go-cache.outputs.cache-matched-key != steps.go-cache.outputs.key
-        shell: bash
-        run: |
-          GOCACHE_DIR="${{ steps.go-cache.outputs.gocache }}"
-          if [ -d "$GOCACHE_DIR" ]; then
-            find "$GOCACHE_DIR" -type f -mmin +90 -delete
-          fi
-
       - name: Save Go cache
-        if: github.ref == 'refs/heads/master' && steps.restore-go-cache.outputs.cache-matched-key != steps.go-cache.outputs.key
-        uses: actions/cache/save@v6
+        uses: ./.github/actions/save-go-cache
         with:
-          path: |
-            ${{ steps.go-cache.outputs.gomodcache }}
-            ${{ steps.go-cache.outputs.gocache }}
-          key: ${{ steps.go-cache.outputs.key }}
+          gomodcache: ${{ steps.go-env.outputs.gomodcache }}
+          gocache: ${{ steps.go-env.outputs.gocache }}
+          key: ${{ steps.go-env.outputs.key }}
+          cache-matched-key: ${{ steps.go-env.outputs.cache-matched-key }}
 
-  build:
-    name: Build (${{ matrix.os }})
-    needs: [test-frontend, test-go]
-    runs-on: ${{ matrix.runner }}
+  test-go-windows:
+    name: Go tests (windows)
+    runs-on: windows-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: linux
-            runner: ubuntu-24.04
-            artifact: molow-linux-amd64
-            binary: bin/molow
-          - os: windows
-            runner: windows-latest
-            artifact: molow-windows-amd64
-            binary: |
-              bin/molow.exe
-              bin/molow-simple.exe
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
           submodules: recursive
 
-      - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: false
+      - name: Set up Go and restore cache
+        id: go-env
+        uses: ./.github/actions/setup-go-cached
 
-      - name: Configure Go cache
-        id: go-cache
-        shell: bash
-        env:
-          GO_DEPS_HASH: ${{ hashFiles('go.mod', 'go.sum', 'molo/go.mod', 'molo/go.sum', 'simple-ui/go.mod', 'simple-ui/go.sum') }}
+      - name: Download Go modules
         run: |
-          echo "gomodcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
-          echo "gocache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
-          echo "prefix=${{ runner.os }}-${{ runner.arch }}-go-${GO_DEPS_HASH}-" >> "$GITHUB_OUTPUT"
+          go mod download
+          go -C molo mod download
+          go -C simple-ui mod download
 
-      - name: Restore Go cache
-        uses: actions/cache/restore@v6
+      - name: Vet Go packages
+        run: |
+          go vet ./backend/... ./internal/...
+          go -C simple-ui vet ./...
+
+      - name: Run Go tests
+        run: |
+          go test ./backend/... ./internal/...
+          go -C simple-ui test ./...
+
+      - name: Save Go cache
+        uses: ./.github/actions/save-go-cache
         with:
-          path: |
-            ${{ steps.go-cache.outputs.gomodcache }}
-            ${{ steps.go-cache.outputs.gocache }}
-          key: nonexistent
-          restore-keys: |
-            ${{ steps.go-cache.outputs.prefix }}
-            ${{ runner.os }}-${{ runner.arch }}-go-
+          gomodcache: ${{ steps.go-env.outputs.gomodcache }}
+          gocache: ${{ steps.go-env.outputs.gocache }}
+          key: ${{ steps.go-env.outputs.key }}
+          cache-matched-key: ${{ steps.go-env.outputs.cache-matched-key }}
+
+  build-linux:
+    name: Build (linux)
+    needs: [test-frontend, test-go-linux, test-go-windows, linux-image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.linux-image.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install Linux dependencies (fallback)
+        if: needs.linux-image.outputs.deps_fallback == 'true'
+        run: bash .github/docker/install-linux-deps.sh
+
+      - name: Set up Go and restore cache
+        uses: ./.github/actions/setup-go-cached
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
-
-      - name: Install Linux dependencies
-        if: matrix.os == 'linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential \
-            pkg-config \
-            libgtk-4-dev \
-            libwebkitgtk-6.0-dev
 
       - name: Install Wails v3 CLI
         shell: bash
         run: |
           go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
-          GOPATH_DIR="$(go env GOPATH)"
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            echo "${GOPATH_DIR}\\bin" >> "$GITHUB_PATH"
-          else
-            echo "${GOPATH_DIR}/bin" >> "$GITHUB_PATH"
-          fi
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Install frontend dependencies
         working-directory: frontend
         run: bun install --frozen-lockfile
 
       - name: Build application
-        run: wails3 build GOOS=${{ matrix.os }}
+        run: wails3 build GOOS=linux
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.artifact }}
-          path: ${{ matrix.binary }}
+          name: molow-linux-amd64
+          path: bin/molow
+          if-no-files-found: error
+          retention-days: 14
+
+  build-windows:
+    name: Build (windows)
+    needs: [test-frontend, test-go-linux, test-go-windows]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Set up Go and restore cache
+        uses: ./.github/actions/setup-go-cached
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install Wails v3 CLI
+        shell: bash
+        run: |
+          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+          echo "$(go env GOPATH)\\bin" >> "$GITHUB_PATH"
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: bun install --frozen-lockfile
+
+      - name: Build application
+        run: wails3 build GOOS=windows
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: molow-windows-amd64
+          path: |
+            bin/molow.exe
+            bin/molow-simple.exe
           if-no-files-found: error
           retention-days: 14

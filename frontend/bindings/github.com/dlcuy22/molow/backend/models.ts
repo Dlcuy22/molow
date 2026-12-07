@@ -31,8 +31,7 @@ export interface AppSettings {
 }
 
 /**
- * CodecOption is one decoder choice. Auto is offered as its own row rather than
- * hidden, because an empty preference is a real choice the engine understands.
+ * CodecOption pairs a decoder registry key with its display label.
  */
 export interface CodecOption {
     "name": string;
@@ -354,12 +353,7 @@ export interface PreviewState {
 }
 
 /**
- * QueueRow is one entry in the bound queue view. Title, Artist and Album are
- * the tags the tag index resolved for the track; they are empty until the
- * resolver lands, and the palette falls back to Name when they are. They are
- * on the row rather than behind a second call so the search reads one payload.
- * CoverID identifies the track's embedded art; the palette fetches the bytes
- * through QueueCover only for the rows on screen.
+ * QueueRow holds one bound queue entry, falling back to Name until tags resolve.
  */
 export interface QueueRow {
     "index": number;
@@ -402,8 +396,7 @@ export interface SessionState {
 }
 
 /**
- * Snapshot is the whole visible player state in one value, so the frontend has
- * a single subscription and a single source of truth.
+ * Snapshot is the complete bound player state pushed to the UI.
  */
 export interface Snapshot {
     "state": string;
@@ -413,24 +406,14 @@ export interface Snapshot {
     "album": string;
 
     /**
-     * ArtistID is the current remote track's first artist browse id, or "" for
-     * a local file. The settings preview uses it to fetch the avatar that the
-     * Discord presence shows as its small image.
+     * ArtistID is the remote track's first artist browse ID, or "".
      */
     "artistId": string;
 
     /**
-     * CoverID identifies the current artwork; the UI fetches the bytes through
-     * Cover(id). It is empty when the track has no art, which is the signal to
-     * fall back to the placeholder.
+     * CoverID identifies active artwork fetched via [PlayerService.Cover].
      */
     "coverId": string;
-
-    /**
-     * CoverMime is the artwork type the source declared. The shipped UI reads
-     * the type from the data URL instead; this is here for a UI that wants the
-     * source format, or that renders the bytes itself.
-     */
     "coverMime": string;
     "codec": string;
     "container": string;
@@ -447,42 +430,26 @@ export interface Snapshot {
     "volume": number;
     "queue": QueueRow[] | null;
     "queueIdx": number;
-
-    /**
-     * Shuffled reports whether baked shuffle is in force, so the toggle can draw
-     * its pressed state from the engine rather than from a local guess.
-     */
     "shuffled": boolean;
 
     /**
-     * Repeat is the engine's repeat mode as "off", "all" or "one". A string,
-     * not an int: it is self-describing on the wire and matches how the MPRIS
-     * loop names are spelled, whereas an int would be an opaque enum the UI
-     * would have to decode.
+     * Repeat is "off", "all", or "one".
      */
     "repeat": string;
     "decoder": string;
 
     /**
-     * DecoderPref is the saved decoder preference, which is what the chooser
-     * selects. Decoder is the effective decoder for the current track, which is
-     * more specific and would not match any option value.
+     * DecoderPref is the user's configured decoder preference (empty for Auto).
      */
     "decoderPref": string;
     "backend": string;
     "sampleRate": number;
     "channels": number;
     "error": string;
-
-    /**
-     * Preview is the palette's audition state, so the palette can draw the
-     * previewing row and its progress from the same payload as everything else.
-     */
     "preview": PreviewState;
 
     /**
-     * UpNext holds staged Auto Mix suggestions that remain outside the queue
-     * until playback exhausts the real queue or the user selects one.
+     * UpNext holds staged Auto Mix suggestions kept outside the queue until needed.
      */
     "upNext": QueueRow[] | null;
     "autoMixDisabled": boolean;
@@ -491,9 +458,7 @@ export interface Snapshot {
 }
 
 /**
- * SpectrumConfig is the visualizer shape the UI edits. It is a full read and
- * write payload: the frontend always echoes every field back, so a zero value
- * is a real value (Enabled false disables the pump) rather than "unset".
+ * SpectrumConfig defines the visualizer settings payload echoed by the UI.
  */
 export interface SpectrumConfig {
     "bars": number;
@@ -501,29 +466,19 @@ export interface SpectrumConfig {
     "maxHz": number;
 
     /**
-     * FFT is the transform length. Zero means the shipped default, because no
-     * transform can be zero wide.
+     * 0 selects the default size
      */
     "fft": number;
 
     /**
-     * Scale is "dynamic" (follow the recent peak) or "fixed" (a pinned
-     * -100..0 dBFS window). Empty means dynamic, so a caller that predates the
-     * field keeps the dynamic default.
+     * "dynamic" (default) or "fixed" (-100..0 dBFS)
      */
     "scale": string;
 
     /**
-     * Rate is the pump's pace in frames per second. Zero means the shipped
-     * default, like FFT: a pump cannot tick zero times a second.
+     * frames per second (0 selects default)
      */
     "rate": number;
-
-    /**
-     * Enabled gates the analysis pump. Off, the tick still fires but the
-     * transform is skipped, so a hidden visualizer costs no CPU. The service
-     * starts enabled.
-     */
     "enabled": boolean;
 }
 

@@ -86,6 +86,7 @@ export const spectrumConfig = writable<SpectrumConfig>({
   enabled: true,
 });
 export const spectrumSchema = writable<Param[]>([]);
+export const simpleUISupported = writable<boolean>(false);
 
 /** previewConfig is the preview window the Go side holds. The UI edits it
  *  through SetPreviewConfig and mirrors the accepted value here. */
@@ -553,6 +554,7 @@ export function connect(): () => void {
   PlayerService.SpectrumSchema().then((schema) => spectrumSchema.set(schema ?? []));
   PlayerService.PreviewConfig().then(previewConfig.set);
   PlayerService.DiscordStatus().then(discordStatus.set);
+  PlayerService.SimpleUISupported().then(simpleUISupported.set).catch(() => {});
   sessionStatePromise = PlayerService.SessionState()
     .then((s) => {
       sessionState.set(s);
@@ -1005,6 +1007,7 @@ export const commands = {
   // Effect commands. openEffectWindow is the main window's entry point; the
   // rest are the effect window's editor calls.
   openEffectWindow: () => invoke(PlayerService.OpenEffectWindow()),
+  openSimpleUI: () => invoke(PlayerService.OpenSimpleUI()),
   addEffect: (kind: string, impl: string) => editEffect(() => PlayerService.AddEffect(kind, impl)),
   removeEffect: (id: string) => editEffect(() => PlayerService.RemoveEffect(id)),
   moveEffect: (id: string, to: number) => editEffect(() => PlayerService.MoveEffect(id, to)),

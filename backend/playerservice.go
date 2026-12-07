@@ -1,7 +1,5 @@
-// Package backend is the Wails v3 desktop front end for the molo engine. The Go
-// side is a thin adapter: it owns one molo.Player, turns its sealed event
-// stream into Wails events, and exposes the facade's cheap commands as bound
-// methods. No audio logic lives here; only the UI this package decides.
+// Package backend adapts the molo audio engine to Wails v3 services, events,
+// and desktop integrations.
 package backend
 
 import (
@@ -29,54 +27,30 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// Event names the frontend subscribes to. They are constants because a typo in
-// a string on either side of the bridge is a silent no-op that the generated
-// binding cannot catch.
+// Wails event channels subscribed to by the frontend.
 const (
-	// eventPlayback carries the lean playback fields on every accepted change and
-	// on the 4 Hz display tick, staying well under Wails' 8 KB inline limit.
-	eventPlayback = "molo:playback"
-	// eventQueue carries queue and Up Next rows only when they change.
-	eventQueue = "molo:queue"
-	// eventFrame carries one spectrum frame from the visualizer goroutine.
-	eventFrame = "molo:spectrum"
-	// eventEffectMeters carries the lean effect meters on their own faster tick,
-	// so a gain-reduction needle moves without the full chain snapshot.
-	eventEffectMeters = "molo:effect-meters"
-	// eventSettings broadcasts saved AppSettings so secondary windows mirror
-	// setting changes live.
-	eventSettings = "molo:settings"
-	// eventWindowMinimized mirrors the main window's native minimize state so the
-	// frontend can unload heavy video decoding and backdrop animations while hidden.
-	eventWindowMinimized = "molo:window-minimized"
+	// Emitted on state changes and at 4 Hz, kept compact under Wails' 8 KB inline limit.
+	eventPlayback        = "molo:playback"
+	eventQueue           = "molo:queue"
+	eventFrame           = "molo:spectrum"
+	eventEffectMeters    = "molo:effect-meters" // Runs on effectMeterInterval for smooth needle motion.
+	eventSettings        = "molo:settings"
+	eventWindowMinimized = "molo:window-minimized" // Lets the UI pause video decode and animations while hidden.
 )
 
-// positionInterval is the snapshot refresh period. The engine reports discrete
-// changes as events; the position is continuous, so a poll is what keeps the
-// progress bar moving. 4 Hz matches the TUI: smooth for a whole-second clock
-// and negligible next to the decoder.
+// Poll interval for playback position because engine events only fire on discrete changes.
 const positionInterval = 250 * time.Millisecond
 
-// effectMeterInterval is the fast effect-meter tick. The snapshot's 4 Hz is
-// fine for a static curve but visibly stepped for a moving gain-reduction
-// needle or a scrolling dynamics graph, so the meters ride their own tick
-// between snapshots. 60 Hz matches the display so a graph's newest sample lands
-// once per frame; the payload is a few floats per metered stage and no schema
-// or values, so it stays cheaper than the spectrum's own 60 Hz transform.
+// Fast 60 Hz meter tick so gain-reduction needles track frames without full snapshots.
 const effectMeterInterval = 16 * time.Millisecond
 
-// PlayerService owns the engine and the bridge to the frontend.
-//
-// It is a Wails service, hence a singleton shared by every window, so all
-// mutable state is guarded. The engine itself is safe for concurrent use; what
-// needs protecting here is the UI's assembled view of it.
+// PlayerService exposes the molo player, library state, and desktop bridges as a Wails singleton.
 type PlayerService struct {
 	player molo.Player
 
 	mu        sync.Mutex
 	lastError string
-	// indexedQueue is the queue the tag index was last reconciled against, so
-	// the 4 Hz snapshot does not re-walk an unchanged queue.
+	// indexedQueue tracks the last queue seen by tagIndex so 4 Hz ticks skip unchanged queues.
 	indexedQueue []string
 
 	emitMu       sync.Mutex
@@ -90,31 +64,23 @@ type PlayerService struct {
 	closing chan struct{}
 	wg      sync.WaitGroup
 
-	// index resolves and caches the tags of every queued track, so the palette
-	// can search a queue the engine has not described. ctx is cancelled on
-	// shutdown to stop any reader still opening a file.
+	// index caches local tags for search, and ctx cancels open file reads on shutdown.
 	index  *tagIndex
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	// ytm is the YouTube Music side: the catalogue metadata of every reference
-	// the session has seen, and the provider that resolves a reference into
-	// audio. The engine never sees either; the UI owns the catalogue.
+	// ytm and ytmProv manage remote track metadata and stream resolution outside the engine.
 	ytm     *ytmIndex
 	ytmProv *ytmProvider
 
 	coverHintsMu sync.Mutex
 	coverHints   map[string]string
 
-	// search caches the last search per query, so arrowing back through a
-	// half-typed query does not spend a request. It is bounded and cleared on
-	// shutdown with the rest.
+	// searchMu guards the bounded palette search cache cleared on shutdown.
 	searchMu    sync.Mutex
 	searchCache map[string][]YTMResult
 
-	// preview is the palette's short-window audition, played on a second
-	// player so the main track can stay loaded and paused underneath. It is
-	// built on startup, once the engine exists.
+	// preview auditions tracks on a second player so the main track stays paused underneath.
 	preview *previewer
 
 	// art owns canonical <= 512px cover storage, data URLs, and accent palettes.
@@ -131,31 +97,17 @@ type PlayerService struct {
 	videoKindInflight map[string]struct{}
 	videoKindChecked  map[string]struct{}
 
-	// spectrumMu guards the runner, which the tick goroutine reads and
-	// ConfigureSpectrum replaces. It also guards the last emitted frame, so
-	// the pump can suppress repeats without a second lock.
+	// spectrumMu guards visualizer config, runner, gate flags, and last-frame deduplication.
 	spectrumMu  sync.Mutex
 	spectrumCfg spectrum.Config
 	runner      *spectrum.Runner
-	// spectrumEnabled gates the pump. Off, the tick still fires but the
-	// transform is skipped and nothing is emitted, so a hidden visualizer
-	// costs no CPU. The runner is kept, not rebuilt, so switching back on
-	// resumes from the live tap on the next tick.
+	// spectrumEnabled gates FFT work while keeping the runner alive across toggles.
 	spectrumEnabled bool
-	// windowHidden mirrors the main window's native minimise state. A
-	// minimised WebView2 keeps compositing whatever it is sent — the
-	// webview's own visibility events do not report the state reliably — so
-	// the pump stops producing frames instead: the whole chain (transform,
-	// serialise, bridge, repaint) is work nobody can see. Guarded by
-	// spectrumMu with the rest of the pump's state.
+	// windowHidden mirrors native minimize state because minimized WebView2 keeps compositing frames.
 	windowHidden bool
-	// albumPlayerOpen mirrors whether the album player sheet is up. The
-	// visualizer pane and the lyric column live only there, so the pump idles
-	// while the sheet is closed instead of computing frames for an unmounted
-	// display. The frontend reports the state through SetAlbumPlayerOpen.
+	// albumPlayerOpen idles the spectrum pump while the visualizer sheet is unmounted.
 	albumPlayerOpen bool
-	// albumPlayerQueueOpen and queueCoverBarsAccurate allow the spectrum tap
-	// to run for accurate queue cover bars while the main visualizer is off.
+	// albumPlayerQueueOpen and queueCoverBarsAccurate run the tap for accurate queue bars when the main visualizer is off.
 	albumPlayerQueueOpen    bool
 	queueCoverBarsAccurate  bool
 	queueBarsInit           bool
@@ -164,48 +116,34 @@ type PlayerService struct {
 	queueBarsModeLast       string
 	queueBarsVisualizerLast bool
 
-	// effectWindowPresent reports whether anything draws the fast effect
-	// meters. The production lookup asks the window manager; a test pins its
-	// own so the gate can be exercised without a window system.
+	// effectWindowPresent checks whether the effects window is open (overridable in tests).
 	effectWindowPresent func() bool
 
-	// rateChanged wakes the spectrum tick when the configured rate moves, so
-	// the ticker reschedules without rebuilding the runner. Buffered so a
-	// reconfigure racing the pump never blocks.
+	// rateChanged wakes pumpSpectrum on FPS changes and is buffered so callers never block.
 	rateChanged chan struct{}
 
-	// spectrumLast is the last emitted frame and spectrumLastSilent whether it
-	// read as silence, so the pump can skip a frame that carries nothing new.
+	// spectrumLast and spectrumLastSilent suppress duplicate frames during pause or silence.
 	spectrumLast       []float64
 	spectrumLastSilent bool
 	spectrumWS         spectrumWSServer
 
-	// presence is the Discord Rich Presence integration. It is inert until the
-	// user turns it on, so the snapshot pump always calls into it and the cost
-	// when off is one comparison.
+	// presence drives Discord Rich Presence (inert unless enabled).
 	presence presenceState
 
-	// systemMedia publishes what is playing to the OS media controls (MPRIS on
-	// Linux) and receives their transport commands. It is always on: unlike the
-	// Discord presence there is no account or opt-in, and a host with no
-	// transport simply stays inert.
+	// systemMedia publishes OS media controls (MPRIS on Linux) and handles transport actions.
 	systemMedia systemMediaState
 
 	// tray manages the desktop system tray icon and dynamic playback menu.
 	tray trayState
 
-	// appSettingsMu guards the persisted settings document, which the panel
-	// edits and the settings file stores. The engine's own copy is the source
-	// of truth for playback; this is the UI's view of it, kept so a save writes
-	// the whole document rather than one field.
+	// simpleUI serves the loopback bridge and tracks the molow-simple subprocess.
+	simpleUI simpleUIState
+
+	// appSettingsMu guards persisted UI settings, while playback settings stay sourced from the engine.
 	appSettingsMu sync.Mutex
 	appSettings   AppSettings
 
-	// stateMu guards the session state document: the hot values (volume,
-	// sidebar width) the machine writes while the user works. A write is
-	// debounced, so a slider drag costs one save when the drag ends rather
-	// than one per step. stateSaveMu serializes disk writes; when both are held,
-	// acquire stateSaveMu before stateMu.
+	// stateMu guards debounced session state (lock stateSaveMu before stateMu when holding both).
 	stateSaveMu sync.Mutex
 	stateMu     sync.Mutex
 	state       SessionState
@@ -233,22 +171,16 @@ type PlayerService struct {
 	playbackObs    playbackTracker
 	ytmOpsOverride func(*ytmAccountOps)
 
-	// The lyric prefetch runs one chain per track change, writes the result
-	// to disk as a sidecar, and lets the lyric pane join it. The loader stays
-	// the only read path; this state only tracks fetching and the session's
-	// cached outcome.
+	// lyrics tracks active lyric-fetch deduplication and cached sidecar state.
 	lyrics lyricsState
 
-	// autoMix holds staged YouTube Music Song Radio ("Up Next") recommendations
-	// outside the engine queue so adding tracks next or last is not blocked by
-	// queued recommendations. Only the HEAD enters the queue when exhausted.
+	// autoMix stages YouTube Music Song Radio suggestions outside the engine queue.
 	autoMix autoMixState
 
 	log *slog.Logger
 }
 
-// logger returns the service logger, or the default when a test built the
-// service without one, so a log line cannot panic on a nil logger.
+// logger returns s.log or slog.Default so tests without a configured logger never panic.
 func (s *PlayerService) logger() *slog.Logger {
 	if s.log != nil {
 		return s.log
@@ -280,9 +212,7 @@ func newPlayerService() *PlayerService {
 		closing:         make(chan struct{}),
 		spectrumCfg:     spectrum.DefaultConfig(),
 		spectrumEnabled: true,
-		// The pump starts armed: a service with no UI attached at all (server
-		// mode, a test) keeps its old behaviour, and the frontend reports the
-		// closed sheet as soon as it mounts.
+		// Start armed for headless/server tests, and let the frontend report closed on mount.
 		albumPlayerOpen:     true,
 		effectWindowPresent: effectWindowPresent,
 		rateChanged:         make(chan struct{}, 1),
@@ -366,8 +296,7 @@ func (s *PlayerService) activeLibrary() string {
 	return s.activeLibraryID
 }
 
-// ServiceStartup builds the engine and starts the two background pumps. It is
-// the v3 lifecycle hook; there is no OnStartup option in this framework.
+// ServiceStartup builds the player engine, loads persisted state, and starts background pumps.
 func (s *PlayerService) ServiceStartup(_ context.Context, _ application.ServiceOptions) error {
 	s.applyLogSettings()
 	s.syncRomanizer()
@@ -375,9 +304,7 @@ func (s *PlayerService) ServiceStartup(_ context.Context, _ application.ServiceO
 
 	p, err := molo.New(
 		molo.WithProviders(s.ensureSourceRouter(), provider.NewNetworkProvider(nil), provider.LocalAudio{}),
-		// The same switch the provider was built with: the engine consumes the
-		// Upgrade only when this is set, and the provider offers it only when
-		// it is, so the two cannot drift.
+		// Keep ytmSeamlessSwap aligned with the provider's upgrade capability.
 		// TODO: Move ytmSeamlessSwap out from Experimental
 		molo.WithExperimental(molo.Experimental{SourceUpgrade: ytmSeamlessSwap}),
 	)
@@ -402,9 +329,7 @@ func (s *PlayerService) ServiceStartup(_ context.Context, _ application.ServiceO
 	}
 	s.preview = newPreviewer(s, pp)
 	s.preview.start()
-	// The engine's event channel is drained on its own goroutine and fanned out
-	// to Wails events. Draining continuously matters: a UI that only listened
-	// when it felt like it would let the engine's buffer fill and drop.
+	// Drain engine events continuously so molo's event channel never backs up.
 	s.wg.Add(3)
 	go s.pumpEvents()
 	go s.pumpSpectrum()
@@ -419,11 +344,9 @@ func (s *PlayerService) ServiceStartup(_ context.Context, _ application.ServiceO
 	return nil
 }
 
-// ServiceShutdown stops the pumps and closes the engine before the framework
-// tears the window down.
+// ServiceShutdown flushes pending session state and tears down pumps and engine resources.
 func (s *PlayerService) ServiceShutdown() error {
-	// Only flush when a debounced save is pending, so a clean or
-	// uninitialized shutdown cannot overwrite state.json.
+	// Flush only when a debounced save is pending so clean exits do not rewrite state.json.
 	s.stateMu.Lock()
 	pending := s.stateTimer != nil
 	if pending {
@@ -466,6 +389,7 @@ func (s *PlayerService) ServiceShutdown() error {
 
 	s.stopSpectrumWS()
 	s.stopVideoHTTPProxy()
+	s.stopSimpleUI()
 
 	if s.player != nil {
 		return s.player.Close()
@@ -474,11 +398,7 @@ func (s *PlayerService) ServiceShutdown() error {
 	return nil
 }
 
-// pumpEvents drains the engine's event stream and also ticks a position
-// refresh. The engine emits an event only when something discrete changes; the
-// position moves continuously, so without the tick the progress bar would sit
-// still until the next track. This mirrors the TUI's poll: the same 4 Hz that
-// is smooth for a whole-second clock and cheap next to the decoder.
+// pumpEvents forwards engine events to frontends and polls track position at positionInterval.
 func (s *PlayerService) pumpEvents() {
 	defer s.wg.Done()
 
@@ -506,9 +426,9 @@ func (s *PlayerService) pumpEvents() {
 			s.syncPresence(snap)
 			s.syncSystemMedia(snap)
 			s.syncTray(snap)
+			s.syncSimpleUI(snap)
 		case <-ticker.C:
-			// A tick with no track is a wasted payload, but it is what lets the
-			// UI show a first "Ready" and recover if a push was ever missed.
+			// Idle ticks still emit so the UI sees an initial Ready state and recovers missed pushes.
 			snap := s.Snapshot()
 			s.syncLyrics(snap)
 			s.syncVideoKind(snap)
@@ -518,15 +438,12 @@ func (s *PlayerService) pumpEvents() {
 			s.syncPresence(snap)
 			s.syncSystemMedia(snap)
 			s.syncTray(snap)
+			s.syncSimpleUI(snap)
 		}
 	}
 }
 
-// noteEvent folds one engine event into state that outlives it. A failure is
-// recorded; a track that starts clears the failure, because the message belongs
-// to the track that died rather than to the session; a seek is forwarded to the
-// desktop. The snapshot carries all of it, so the pump only publishes after
-// this.
+// noteEvent folds failure state and seek notifications from engine events.
 func (s *PlayerService) noteEvent(ev molo.Event) {
 	switch e := ev.(type) {
 	case molo.Failed:
@@ -538,10 +455,7 @@ func (s *PlayerService) noteEvent(ev molo.Event) {
 	}
 }
 
-// pumpEffectMeters publishes the lean effect meters on their own faster tick.
-// It is separate from pumpEvents because the 4 Hz snapshot would make a moving
-// needle step, and separate from pumpSpectrum because the payload is different:
-// a few floats per metered stage, not 150 bands.
+// pumpEffectMeters pushes lean meter levels at effectMeterInterval between 4 Hz snapshots.
 func (s *PlayerService) pumpEffectMeters() {
 	defer s.wg.Done()
 
@@ -558,11 +472,7 @@ func (s *PlayerService) pumpEffectMeters() {
 	}
 }
 
-// publishEffectMeters emits one lean meter payload. A chain with no metered
-// stage, or an engine that is not built yet, emits nothing rather than an empty
-// event, so an idle player does not push a payload at 60 Hz forever. A closed
-// effects window skips the engine read entirely, because only that window
-// draws the meters.
+// publishEffectMeters skips emission when no effects window is open or no stage is metered.
 func (s *PlayerService) publishEffectMeters() {
 	if !s.effectWindowPresent() {
 		return
@@ -588,9 +498,7 @@ func (s *PlayerService) publishEffectMeters() {
 	s.emit(eventEffectMeters, out)
 }
 
-// pumpSpectrum reads the tap on its own clock and publishes a frame. Running
-// the transform here rather than in the frontend keeps a slow or backgrounded
-// webview from holding anything valuable.
+// pumpSpectrum computes and publishes FFT frames on its own clock outside the webview.
 func (s *PlayerService) pumpSpectrum() {
 	defer s.wg.Done()
 
@@ -602,8 +510,7 @@ func (s *PlayerService) pumpSpectrum() {
 		case <-s.closing:
 			return
 		case <-s.rateChanged:
-			// The rate is a CPU dial, not a shape: reschedule the tick and
-			// keep the runner's live window, so the switch is seamless.
+			// Reschedule in place so FPS changes keep the live audio window.
 			ticker.Reset(s.spectrumPeriod())
 		case <-ticker.C:
 			s.publishSpectrum()
@@ -611,12 +518,7 @@ func (s *PlayerService) pumpSpectrum() {
 	}
 }
 
-// spectrumPeriod is the visualizer analysis period. The runner slides its
-// 8192-sample window by the wall-clock time since the previous frame, so each
-// analysis advances ~800 new samples at 60 Hz with heavy window overlap:
-// consecutive spectra correlate and the motion reads as continuous with no
-// follower lagging it, regardless of how coarsely the tap below delivers the
-// audio. The rate only trades detail for CPU.
+// spectrumPeriod returns the visualizer tick interval under spectrumMu.
 func (s *PlayerService) spectrumPeriod() time.Duration {
 	s.spectrumMu.Lock()
 	defer s.spectrumMu.Unlock()
@@ -624,17 +526,7 @@ func (s *PlayerService) spectrumPeriod() time.Duration {
 	return time.Second / time.Duration(s.spectrumCfg.Rate)
 }
 
-// publishSpectrum computes one frame and emits it as a plain slice of levels.
-// A disabled visualizer skips the transform entirely: the tick still fires, but
-// with no listener the display would only burn CPU on a frame nobody draws. A
-// minimised main window skips too: a webview keeps compositing frames it is
-// sent even when nobody can see them. So does a closed album player, where no
-// visualizer is mounted to draw them. A frame that carries nothing new is
-// skipped: an identical repeat (the runner holds its display while the tap has
-// no new samples, e.g. paused) or continued near-silence after the drain
-// already reached the floor. Without this the bridge would push 150 floats at
-// 60 Hz forever, even for a frozen or empty display the frontend would just
-// redraw identically.
+// publishSpectrum computes one FFT frame when a display is active and drops redundant output.
 func (s *PlayerService) publishSpectrum() {
 	s.spectrumMu.Lock()
 	runner := s.runner
@@ -668,10 +560,7 @@ func roundSpectrumFrame(bands []float64) []float64 {
 	return out
 }
 
-// setMainWindowMinimised records the main window's native state, as reported
-// by the OS events Wails fires. The webview's own visibility is not consulted:
-// a minimised WebView2 does not reliably report hidden, so the state has to
-// come from the window itself.
+// setMainWindowMinimised tracks OS minimize events because minimized WebView2 keeps compositing frames.
 func (s *PlayerService) setMainWindowMinimised(hidden bool) {
 	s.spectrumMu.Lock()
 	wasHidden := s.windowHidden
@@ -805,8 +694,7 @@ func (s *PlayerService) syncQueueBarsTap() {
 	}
 }
 
-// suppressSpectrum skips redundant or near-silent frames (using a small epsilon
-// because release decay approaches zero asymptotically) and records emitted ones.
+// suppressSpectrum drops repeated frames and near-silence below 0.002 to avoid 60 Hz idle traffic.
 func (s *PlayerService) suppressSpectrum(bands []float64) bool {
 	const silentLevel = 0.002
 
@@ -854,7 +742,6 @@ func equalFloats(a, b []float64) bool {
 	return true
 }
 
-// visualizerDelayMs returns the clamped visualizer delay from app settings.
 func (s *PlayerService) visualizerDelayMs() int {
 	s.appSettingsMu.Lock()
 	defer s.appSettingsMu.Unlock()
@@ -862,7 +749,7 @@ func (s *PlayerService) visualizerDelayMs() int {
 	return clampVisualizerDelayMs(s.appSettings.General.VisualizerDelayMs)
 }
 
-// rebuildRunner installs a new spectrum runner from the current config; caller must not hold spectrumMu.
+// rebuildRunner installs a new spectrum runner from spectrumCfg (caller must not hold spectrumMu).
 func (s *PlayerService) rebuildRunner() error {
 	delay := s.visualizerDelayMs()
 
@@ -910,8 +797,7 @@ func (s *PlayerService) updateSessionState(immediate bool, fn func(*SessionState
 	s.scheduleStateSave()
 }
 
-// Snapshot is the bound read the UI calls once on mount and then treats as
-// push-updated. It is cheap by the facade's contract, so a stray poll is fine.
+// Snapshot returns the full player state assembled from the engine, tag index, and caches.
 func (s *PlayerService) Snapshot() Snapshot {
 	snap := s.player.Snapshot()
 	queue := s.player.Queue()
@@ -1024,9 +910,7 @@ func (s *PlayerService) syncVideoKind(snap Snapshot) {
 	}()
 }
 
-// snapshotMeta fills in title, artist, album and coverID from the active queue
-// row or catalogue index during the window between a track switch and the
-// engine's asynchronous tag resolution landing.
+// snapshotMeta backfills track metadata from queue rows or caches until engine tags resolve.
 func (s *PlayerService) snapshotMeta(snap molo.Snapshot, rows []QueueRow) (title, artist, album, coverID string) {
 	title = snap.Meta.Tags.Title
 	artist = snap.Meta.Tags.Artist
@@ -1071,10 +955,7 @@ func (s *PlayerService) snapshotMeta(snap molo.Snapshot, rows []QueueRow) (title
 	return title, artist, album, coverID
 }
 
-// currentArtistID returns the first credited artist's browse id for a remote
-// track, or "" for a local file. It is carried in the snapshot so the settings
-// preview can fetch the avatar without a second search; the presence path reads
-// the same id from the catalogue index.
+// currentArtistID returns the YouTube Music artist browse ID for the track, or "".
 func (s *PlayerService) currentArtistID(path string) string {
 	if !isYTMRef(path) {
 		return ""
@@ -1087,9 +968,7 @@ func (s *PlayerService) currentArtistID(path string) string {
 	return t.ArtistID
 }
 
-// snapshotCoverID resolves the canonical artwork id for the active track.
-// For catalogued YTM tracks it prefers the stored CoverID already on disk so
-// playback, queue rows and library cards share one cache entry without re-hashing.
+// snapshotCoverID resolves the canonical artwork ID, preferring cached remote IDs to avoid re-hashing.
 func (s *PlayerService) snapshotCoverID(snap molo.Snapshot) string {
 	if isYTMRef(snap.Path) {
 		if t, ok := s.ytm.lookup(snap.Path); ok && t.CoverID != "" && (s.art == nil || s.art.Has(t.CoverID)) {
@@ -1120,9 +999,7 @@ func (s *PlayerService) snapshotCoverID(snap molo.Snapshot) string {
 	return ""
 }
 
-// syncIndex reconciles the tag index with the queue, but only when the queue
-// actually changed. Snapshot is polled at 4 Hz, and re-walking an unchanged
-// queue on every tick would be pure waste.
+// syncIndex reconciles tag and YTM indexes when the queue order changes.
 func (s *PlayerService) syncIndex(queue []string) {
 	s.mu.Lock()
 	same := equalPaths(s.indexedQueue, queue)
@@ -1138,9 +1015,7 @@ func (s *PlayerService) syncIndex(queue []string) {
 	s.syncYTM(queue)
 }
 
-// syncYTM reconciles the YouTube Music catalogue index with the queue: it
-// protects the references the queue holds and bounds the rest. It runs whenever
-// the queue changes, alongside the tag index.
+// syncYTM prunes unreferenced YouTube Music metadata outside the queue and Up Next list.
 func (s *PlayerService) syncYTM(queue []string) {
 	current := make(map[string]struct{}, len(queue))
 	for _, ref := range queue {
@@ -1156,9 +1031,6 @@ func (s *PlayerService) syncYTM(queue []string) {
 	s.ytm.prune(current)
 }
 
-// equalPaths reports whether two queues hold the same paths in the same order.
-// It is the queue's identity for the index: a reorder is a new queue because
-// the rows the palette jumps to are positional.
 func equalPaths(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
@@ -1172,11 +1044,7 @@ func equalPaths(a, b []string) bool {
 	return true
 }
 
-// Cover returns the current track's artwork as an inline data URL, or an empty
-// string when the track has none. The snapshot carries only the id, so the
-// payload a UI redraws at 4 Hz stays small; the bytes cross the bridge once,
-// when the id changes. The store keys normalized art by that id, so revisiting
-// a track does not re-decode its art.
+// Cover returns the active track's artwork data URL for id, caching embedded tags on miss.
 func (s *PlayerService) Cover(id string) string {
 	if id == "" || s.art == nil {
 		return ""
@@ -1190,8 +1058,7 @@ func (s *PlayerService) Cover(id string) string {
 
 	data := s.player.Snapshot().Meta.Tags.Cover
 	if artwork.ID(data) != id {
-		// The track moved on between the request and this read; answer with
-		// nothing rather than the wrong art.
+		// Track changed before tags were read; return empty instead of mismatched art.
 		return ""
 	}
 	if _, err := s.art.Put(data); err != nil {
@@ -1204,20 +1071,12 @@ func (s *PlayerService) Cover(id string) string {
 	return url
 }
 
-// searchCacheMax bounds the remembered searches. The palette fires one request
-// per settled query, so a session accumulates them; past the cap the cache is
-// dropped whole, which is cheap and cannot grow unbounded.
+// searchCacheMax bounds cached palette search queries before resetting the cache.
 const searchCacheMax = 32
 
-// QueueCover returns the artwork of one queued track as an inline data URL, or
-// an empty string when it has none. The palette asks only for the rows it is
-// about to draw, so a large queue never pays to decode art the user will not
-// see. The store keys normalized art by the content id the row carries, so a
-// repeat ask and a track that reappears are both served without re-reading the
-// file.
+// QueueCover returns an inline artwork data URL for a queued path, cached by content ID.
 func (s *PlayerService) QueueCover(path string) string {
-	// A remote reference has no file to read; its art comes from the
-	// catalogue, already fetched when the row was added or the track opened.
+	// Remote references use catalogue metadata rather than local audio tags.
 	if isYTMRef(path) {
 		return s.ytmCover(path)
 	}
@@ -1244,8 +1103,7 @@ func (s *PlayerService) QueueCover(path string) string {
 	}
 	data := m.Tags.Cover
 	if artwork.ID(data) != tags.CoverID {
-		// The file changed under us; the row's id is stale, so answer nothing
-		// rather than art that no longer matches.
+		// File tags changed since indexing; skip mismatched art.
 		return ""
 	}
 	if _, err := s.art.Put(data); err != nil {
@@ -1258,9 +1116,7 @@ func (s *PlayerService) QueueCover(path string) string {
 	return url
 }
 
-// ytmCover returns a remote track's artwork as an inline data URL, or "" when
-// it has none. It is a plain read for the frontend: a failure means "no art",
-// which is not worth the error line.
+// ytmCover returns a remote track's artwork data URL, fetching and caching on miss.
 func (s *PlayerService) ytmCover(ref string) string {
 	if s.art == nil {
 		return ""
@@ -1281,8 +1137,7 @@ func (s *PlayerService) ytmCover(ref string) string {
 		}
 	}
 
-	// The bytes may not be here yet: a row can be drawn from a search result
-	// before its art is fetched.
+	// Search rows can render before their thumbnail bytes are fetched.
 	data := s.ytmProv.fetchThumb(ref)
 	if len(data) == 0 {
 		return ""
@@ -1298,11 +1153,7 @@ func (s *PlayerService) ytmCover(ref string) string {
 	return url
 }
 
-// ArtistAvatar returns a YouTube Music artist's avatar as an inline data URL,
-// or "" when there is none. It is the settings preview's source: the presence
-// itself only needs the URL, but the webview may not load the remote image, so
-// the preview asks for the bytes the backend already fetched. The lookup is
-// cached in memory and on disk, so repeated asks cost nothing.
+// ArtistAvatar returns a YouTube Music artist's avatar data URL, or "" if unavailable.
 func (s *PlayerService) ArtistAvatar(artistID string) string {
 	artistID = strings.TrimSpace(artistID)
 	if artistID == "" {
@@ -1312,10 +1163,7 @@ func (s *PlayerService) ArtistAvatar(artistID string) string {
 	return s.ytmProv.artistAvatarDataURL(s.ctx, artistID)
 }
 
-// SearchYTMSongs searches YouTube Music and returns the results a listener can
-// act on: songs first, then the other kinds, each labelled. The engine is not
-// involved; this is catalogue work, and it is the one call here that reaches
-// the network.
+// SearchYTMSongs queries YouTube Music and caches metadata for result and cover lookups.
 func (s *PlayerService) SearchYTMSongs(query string) ([]YTMResult, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
@@ -1336,10 +1184,7 @@ func (s *PlayerService) SearchYTMSongs(query string) ([]YTMResult, error) {
 	}
 	results := ytmResults(res)
 
-	// Cache the rows and their catalogue metadata, so a selected result has a
-	// title and art to show before its stream is resolved. Every hit is cached,
-	// including the kinds the palette cannot play: an album, artist or playlist
-	// row still draws its cover, and the cover is served from here by id.
+	// Cache all result kinds so album, artist, and playlist covers also resolve before playback.
 	for _, r := range results {
 		s.ytm.put(ytmTrack{
 			ID:           r.VideoID,
@@ -1363,10 +1208,7 @@ func (s *PlayerService) SearchYTMSongs(query string) ([]YTMResult, error) {
 	return results, nil
 }
 
-// InsertNextYTM queues a YouTube Music track to play after the current one,
-// which is what Enter on a search result means. With a track already sounding
-// the queue is spliced after it, so that track keeps playing; with nothing
-// sounding there is no "next", so the insert also starts the track.
+// InsertNextYTM splices a YouTube Music track after the current track, or starts playback if idle.
 func (s *PlayerService) InsertNextYTM(videoID string) error {
 	ref := ytmRef(videoID)
 	if ref == ytmRefPrefix {
@@ -1383,8 +1225,7 @@ func (s *PlayerService) InsertNextYTM(videoID string) error {
 	})
 }
 
-// QueueAndPlayYTM inserts a YouTube Music track after the current one (keeping
-// the existing queue) and starts playing it immediately.
+// QueueAndPlayYTM inserts a YouTube Music track after the current one and plays it immediately.
 func (s *PlayerService) QueueAndPlayYTM(videoID string) error {
 	ref := ytmRef(videoID)
 	if ref == ytmRefPrefix {
@@ -1394,9 +1235,7 @@ func (s *PlayerService) QueueAndPlayYTM(videoID string) error {
 	return s.queueAndPlayRefs([]string{ref})
 }
 
-// AppendYTM adds a YouTube Music track to the end of the queue without starting
-// it, which is what Shift+Enter on a search result means. A live track is left
-// alone; an empty queue simply gains its first entry.
+// AppendYTM adds a YouTube Music track to the end of the queue without changing playback.
 func (s *PlayerService) AppendYTM(videoID string) error {
 	ref := ytmRef(videoID)
 	if ref == ytmRefPrefix {
@@ -1408,8 +1247,7 @@ func (s *PlayerService) AppendYTM(videoID string) error {
 	})
 }
 
-// PlayYTMNow replaces the queue with a single YouTube Music track and plays it
-// immediately, skipping any currently sounding track.
+// PlayYTMNow replaces the queue with one YouTube Music track and plays it immediately.
 func (s *PlayerService) PlayYTMNow(videoID string) error {
 	ref := ytmRef(videoID)
 	if ref == ytmRefPrefix {
@@ -1420,18 +1258,7 @@ func (s *PlayerService) PlayYTMNow(videoID string) error {
 	return s.command(func() error { return s.player.PlayQueue([]string{ref}) })
 }
 
-// AddYTMPlaylist resolves a YouTube Music playlist, mix or album and adds its
-// tracks to the queue in catalogue order. The input is the share URL a listener
-// copies ("...?list=PL..." or "...?list=RD..."), a browse id, or a bare id. A
-// mix is fetched from the watch-next queue, a playlist and an album from the
-// browse endpoint, and both arrive as the same list. The catalogue metadata of
-// every track is cached as it is resolved, so a queue row shows its real title
-// and art before anything is played; the queue itself holds only "ytm:<videoId>"
-// references, which is all the engine ever sees.
-//
-// When the queue is empty the playlist starts playing; an existing queue is
-// appended to, leaving the current track alone, which is the same rule Add files
-// and Add folder follow.
+// AddYTMPlaylist resolves a YouTube Music playlist, mix, or album URL/ID and plays or appends its tracks.
 func (s *PlayerService) AddYTMPlaylist(input string) error {
 	id := ytmPlaylistID(input)
 	if id == "" {
@@ -1448,8 +1275,7 @@ func (s *PlayerService) AddYTMPlaylist(input string) error {
 
 	refs := make([]string, 0, len(results))
 	for _, r := range results {
-		// Cache the catalogue copy under the same reference the queue will
-		// carry, so queueRows describes each row without a second lookup.
+		// Preload track metadata so queue rows show titles and art before playback.
 		s.ytm.put(ytmTrack{
 			ID:           r.VideoID,
 			Title:        r.Title,
@@ -1474,8 +1300,7 @@ func (s *PlayerService) AddYTMPlaylist(input string) error {
 	})
 }
 
-// Options is the static chooser data the UI reads once, because neither list
-// changes at runtime.
+// Options returns the static codec, backend, and effect lists.
 func (s *PlayerService) Options() Options {
 	return Options{
 		Codecs:   codecOptions(),
@@ -1484,11 +1309,10 @@ func (s *PlayerService) Options() Options {
 	}
 }
 
-// SpectrumSchema describes the visualizer controls; SpectrumConfig reports the
-// values in force. The transform is display-only, so these never touch the
-// engine.
+// SpectrumSchema describes the configurable visualizer controls.
 func (s *PlayerService) SpectrumSchema() []spectrum.Param { return spectrum.Schema() }
 
+// SpectrumConfig returns the active visualizer configuration.
 func (s *PlayerService) SpectrumConfig() SpectrumConfig {
 	s.spectrumMu.Lock()
 	cfg := s.spectrumCfg
@@ -1498,10 +1322,7 @@ func (s *PlayerService) SpectrumConfig() SpectrumConfig {
 	return SpectrumConfig{Bars: cfg.Bars, MinHz: int(cfg.MinHz), MaxHz: int(cfg.MaxHz), FFT: cfg.FFT, Scale: cfg.Scale, Rate: cfg.Rate, Enabled: enabled}
 }
 
-// ConfigureSpectrum replaces the visualizer shape. The frame is rebuilt, so the
-// range, the points and the transform size all take effect on the next tick.
-// Enabled is not part of the shape: it only gates the pump, so it can be
-// toggled without rebuilding the runner and losing the live window.
+// ConfigureSpectrum applies visualizer settings and rebuilds the runner only when the shape changes.
 func (s *PlayerService) ConfigureSpectrum(cfg SpectrumConfig) error {
 	next := spectrum.DefaultConfig()
 	if cfg.Bars > 0 {
@@ -1516,8 +1337,7 @@ func (s *PlayerService) ConfigureSpectrum(cfg SpectrumConfig) error {
 	if cfg.FFT > 0 {
 		next.FFT = cfg.FFT
 	}
-	// An off-list rate keeps the default: the slider only offers the stops, so
-	// anything else is not a value the panel can produce.
+	// Ignore off-list FPS values so unknown rates fall back to the default stop.
 	if slices.Contains(spectrum.ChoiceRates, cfg.Rate) {
 		next.Rate = cfg.Rate
 	}
@@ -1530,17 +1350,12 @@ func (s *PlayerService) ConfigureSpectrum(cfg SpectrumConfig) error {
 	if next.MinHz >= next.MaxHz {
 		return fmt.Errorf("visualizer: low cut must be below high cut")
 	}
-	// DelayMs is not part of the payload: it is a persisted preference, so the
-	// settings document is read here and every rebuild carries the current
-	// value. A save of the document reconfigures the spectrum (see
-	// applyAppSettingsLocked), so a new compensation applies on the spot, and
-	// a caller echoing the shape payload back cannot erase it by sending zero
-	// the field does not carry.
+	// Inject persisted delay compensation here so shape payloads cannot zero it out.
 	next.DelayMs = s.visualizerDelayMs()
 
 	s.spectrumMu.Lock()
 	wasEnabled := s.spectrumEnabled
-	// Rate only reschedules the tick, so it is zeroed out of the shape comparison.
+	// Exclude Rate from shape equality because FPS changes only reset the ticker.
 	shape := next
 	shape.Rate = 0
 	current := s.spectrumCfg
@@ -1587,14 +1402,8 @@ func (s *PlayerService) PlayIndex(index int) error {
 	return s.command(func() error { return s.player.PlayIndex(index) })
 }
 
-// PreviewStart begins previewing the queued track at path, or replaces the
-// current preview. It pauses the main track once for the session and resumes it
-// when the session ends, so arrow navigation never flaps the main track.
-//
-// A YouTube Music reference is refused: the preview player is built with the
-// built-in sources only (direct URLs and local files), not the YTM provider, so
-// it could not open one and the failure would leave the main track paused for a
-// session that never produced a sound.
+// PreviewStart auditions a local queued track on the preview player while pausing the main track.
+// YouTube Music references are rejected because preview has no YTM provider.
 func (s *PlayerService) PreviewStart(path string) error {
 	if s.preview == nil {
 		return fmt.Errorf("preview is not available")
@@ -1610,8 +1419,7 @@ func (s *PlayerService) PreviewStart(path string) error {
 	return nil
 }
 
-// PreviewStop ends the preview and resumes the main track if the session had
-// paused it. It is safe to call when no preview is running.
+// PreviewStop ends any active preview and resumes the main track if paused by preview.
 func (s *PlayerService) PreviewStop() error {
 	if s.preview == nil {
 		return nil
@@ -1630,8 +1438,7 @@ func (s *PlayerService) PreviewConfig() PreviewConfig {
 	return s.preview.config()
 }
 
-// SetPreviewConfig replaces the preview window settings. The values are
-// normalized, so a UI can send what it has without clamping first.
+// SetPreviewConfig normalizes and updates the preview window settings.
 func (s *PlayerService) SetPreviewConfig(cfg PreviewConfig) error {
 	if s.preview == nil {
 		return fmt.Errorf("preview is not available")
@@ -1641,11 +1448,7 @@ func (s *PlayerService) SetPreviewConfig(cfg PreviewConfig) error {
 	return nil
 }
 
-// LoadPaths adds the chosen files and folders to the queue. When nothing is
-// queued yet it replaces the (empty) queue and starts the first track; when a
-// queue already exists it appends, so adding a folder does not cut off or reset
-// the track that is playing. A folder is expanded to its playable files,
-// recursively and sorted, the same way the TUI reads a folder argument.
+// LoadPaths expands files and sorted folders into playable tracks, playing when idle or appending to an existing queue.
 func (s *PlayerService) LoadPaths(paths []string) error {
 	return s.command(func() error {
 		queue, err := s.expand(paths)
@@ -1662,16 +1465,12 @@ func (s *PlayerService) LoadPaths(paths []string) error {
 			return s.player.PlayQueue(queue)
 		}
 
-		// A queue already exists, so this is an "add": append without
-		// disturbing the current track. Starting the new refs here would jump
-		// away from the track the user is on, which is the bug this guards.
+		// Append when a queue already exists so adding tracks does not interrupt playback.
 		return s.player.InsertQueue(len(existing), queue)
 	})
 }
 
-// OpenFiles shows the native picker and loads what it returns. The dialog is
-// owned by Go so the frontend does not need a file-system permission of its
-// own.
+// OpenFiles shows the native multi-file picker and loads selected audio files.
 func (s *PlayerService) OpenFiles() error {
 	app := application.Get()
 	if app == nil {
@@ -1686,13 +1485,13 @@ func (s *PlayerService) OpenFiles() error {
 		return s.command(func() error { return err })
 	}
 	if len(files) == 0 {
-		return nil // cancelled
+		return nil
 	}
 
 	return s.LoadPaths(files)
 }
 
-// OpenFolder shows the native folder picker and loads what is playable inside.
+// OpenFolder shows the native folder picker and loads playable tracks inside.
 func (s *PlayerService) OpenFolder() error {
 	app := application.Get()
 	if app == nil {
@@ -1708,7 +1507,7 @@ func (s *PlayerService) OpenFolder() error {
 		return s.command(func() error { return err })
 	}
 	if dir == "" {
-		return nil // cancelled
+		return nil
 	}
 
 	return s.LoadPaths([]string{dir})
@@ -1728,9 +1527,7 @@ func (s *PlayerService) SetVolume(v float64) error {
 	return nil
 }
 
-// recordVolume keeps the last audible level for the state document. A zero is
-// mute or a drag to silence, not a level worth restoring, so a restart after a
-// muted quit lands on sound instead of silence.
+// recordVolume stores only audible levels (> 0) so muted exits restore sound on restart.
 func (s *PlayerService) recordVolume(v float64) {
 	if v <= 0 {
 		return
@@ -1744,10 +1541,7 @@ func (s *PlayerService) recordVolume(v float64) {
 	})
 }
 
-// SessionState reads the session state document: the last audible volume and
-// the sidebar's width. The frontend reads it once at startup; the values are
-// normalized, so a service that has not loaded yet answers the defaults rather
-// than zeros.
+// SessionState returns normalized persisted UI state (volume, pins, sidebar width).
 func (s *PlayerService) SessionState() SessionState {
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
@@ -1823,8 +1617,7 @@ func (s *PlayerService) SetSidebarWidth(px int) error {
 	return nil
 }
 
-// stateSaveDelay is the debounce window: the last change in a burst writes the
-// document once, half a second after the burst ends.
+// stateSaveDelay debounces rapid session state edits such as slider drags.
 const stateSaveDelay = 500 * time.Millisecond
 
 // scheduleStateSave restarts the debounce timer.
@@ -1862,8 +1655,7 @@ func (s *PlayerService) saveStateNow() {
 	}
 }
 
-// TogglePause flips between playing and paused. With nothing playing it starts
-// the current queue row, which is what a single play button means.
+// TogglePause flips between play and pause, or starts the active queue row when stopped.
 func (s *PlayerService) TogglePause() error {
 	return s.command(func() error {
 		snap := s.player.Snapshot()
@@ -1921,16 +1713,12 @@ func (s *PlayerService) ClearQueue() error {
 	return s.command(func() error { return s.player.ClearQueue() })
 }
 
-// SetShuffle turns baked shuffle on or off. On, the queue is reordered once and
-// advances follow that order; off restores the order the shuffle was taken from.
+// SetShuffle toggles baked queue shuffle while preserving the unshuffled order.
 func (s *PlayerService) SetShuffle(on bool) error {
 	return s.command(func() error { return s.player.SetShuffle(on) })
 }
 
-// SetRepeat replaces the engine's repeat mode. The three strings are the same
-// union the snapshot publishes; anything else is rejected instead of silently
-// mapped to off, because the caller is a UI and a typo there must surface on the
-// error line rather than play the wrong mode.
+// SetRepeat validates and applies "off", "all", or "one" as the repeat mode.
 func (s *PlayerService) SetRepeat(mode string) error {
 	m, err := repeatFromName(mode)
 	if err != nil {
@@ -1944,8 +1732,7 @@ func (s *PlayerService) SetRepeat(mode string) error {
 	return nil
 }
 
-// repeatFromName maps the three UI strings to the engine enum. The two
-// directions live here together so a new mode is added in one place.
+// repeatFromName maps a repeat mode string ("off", "all", "one") to molo.RepeatMode.
 func repeatFromName(mode string) (molo.RepeatMode, error) {
 	switch mode {
 	case "off":
@@ -1977,11 +1764,7 @@ func (s *PlayerService) Stop() error {
 	return s.command(func() error { return s.player.Stop() })
 }
 
-// SeekTo repositions the current track. Milliseconds keep the bound signature
-// plain; the facade takes a time.Duration. It is named SeekTo rather than Seek
-// because Seek(int64) error is the io.Seeker shape by signature but not in
-// meaning, and a method that almost satisfies an interface should not look like
-// it does.
+// SeekTo seeks the current track to ms milliseconds (named SeekTo to avoid matching io.Seeker).
 func (s *PlayerService) SeekTo(ms int64) error {
 	if ms < 0 {
 		ms = 0
@@ -1990,9 +1773,7 @@ func (s *PlayerService) SeekTo(ms int64) error {
 	return s.command(func() error { return s.player.Seek(time.Duration(ms) * time.Millisecond) })
 }
 
-// SetCodec changes the decoder preference. An empty name means automatic. Per
-// the facade, this applies to the next track: SwapDecoder on a live track
-// reopens it in place, which the UI confirms with the Swapped event.
+// SetCodec validates and swaps the preferred decoder (empty selects Auto).
 func (s *PlayerService) SetCodec(name string) error {
 	return s.command(func() error {
 		if err := molo.ValidateDecoder(name); err != nil {
@@ -2014,12 +1795,7 @@ func (s *PlayerService) SetBackend(name string) error {
 	})
 }
 
-// QueueRow is one entry in the bound queue view. Title, Artist and Album are
-// the tags the tag index resolved for the track; they are empty until the
-// resolver lands, and the palette falls back to Name when they are. They are
-// on the row rather than behind a second call so the search reads one payload.
-// CoverID identifies the track's embedded art; the palette fetches the bytes
-// through QueueCover only for the rows on screen.
+// QueueRow holds one bound queue entry, falling back to Name until tags resolve.
 type QueueRow struct {
 	Index   int    `json:"index"`
 	Path    string `json:"path"`
@@ -2031,25 +1807,17 @@ type QueueRow struct {
 	Active  bool   `json:"active"`
 }
 
-// Snapshot is the whole visible player state in one value, so the frontend has
-// a single subscription and a single source of truth.
+// Snapshot is the complete bound player state pushed to the UI.
 type Snapshot struct {
 	State  string `json:"state"`
 	Path   string `json:"path"`
 	Title  string `json:"title"`
 	Artist string `json:"artist"`
 	Album  string `json:"album"`
-	// ArtistID is the current remote track's first artist browse id, or "" for
-	// a local file. The settings preview uses it to fetch the avatar that the
-	// Discord presence shows as its small image.
+	// ArtistID is the remote track's first artist browse ID, or "".
 	ArtistID string `json:"artistId"`
-	// CoverID identifies the current artwork; the UI fetches the bytes through
-	// Cover(id). It is empty when the track has no art, which is the signal to
-	// fall back to the placeholder.
-	CoverID string `json:"coverId"`
-	// CoverMime is the artwork type the source declared. The shipped UI reads
-	// the type from the data URL instead; this is here for a UI that wants the
-	// source format, or that renders the bytes itself.
+	// CoverID identifies active artwork fetched via [PlayerService.Cover].
+	CoverID   string     `json:"coverId"`
 	CoverMime string     `json:"coverMime"`
 	Codec     string     `json:"codec"`
 	Container string     `json:"container"`
@@ -2058,29 +1826,19 @@ type Snapshot struct {
 	Volume    float64    `json:"volume"`
 	Queue     []QueueRow `json:"queue"`
 	QueueIdx  int        `json:"queueIdx"`
-	// Shuffled reports whether baked shuffle is in force, so the toggle can draw
-	// its pressed state from the engine rather than from a local guess.
-	Shuffled bool `json:"shuffled"`
-	// Repeat is the engine's repeat mode as "off", "all" or "one". A string,
-	// not an int: it is self-describing on the wire and matches how the MPRIS
-	// loop names are spelled, whereas an int would be an opaque enum the UI
-	// would have to decode.
+	Shuffled  bool       `json:"shuffled"`
+	// Repeat is "off", "all", or "one".
 	Repeat  string `json:"repeat"`
 	Decoder string `json:"decoder"`
-	// DecoderPref is the saved decoder preference, which is what the chooser
-	// selects. Decoder is the effective decoder for the current track, which is
-	// more specific and would not match any option value.
-	DecoderPref string `json:"decoderPref"`
-	Backend     string `json:"backend"`
-	SampleRate  int    `json:"sampleRate"`
-	Channels    int    `json:"channels"`
-	Error       string `json:"error"`
-	// Preview is the palette's audition state, so the palette can draw the
-	// previewing row and its progress from the same payload as everything else.
-	Preview PreviewState `json:"preview"`
+	// DecoderPref is the user's configured decoder preference (empty for Auto).
+	DecoderPref string       `json:"decoderPref"`
+	Backend     string       `json:"backend"`
+	SampleRate  int          `json:"sampleRate"`
+	Channels    int          `json:"channels"`
+	Error       string       `json:"error"`
+	Preview     PreviewState `json:"preview"`
 
-	// UpNext holds staged Auto Mix suggestions that remain outside the queue
-	// until playback exhausts the real queue or the user selects one.
+	// UpNext holds staged Auto Mix suggestions kept outside the queue until needed.
 	UpNext          []QueueRow `json:"upNext"`
 	AutoMixDisabled bool       `json:"autoMixDisabled"`
 	AutoMixLoading  bool       `json:"autoMixLoading"`
@@ -2133,34 +1891,21 @@ type Options struct {
 	Effects  []string      `json:"effects"`
 }
 
-// CodecOption is one decoder choice. Auto is offered as its own row rather than
-// hidden, because an empty preference is a real choice the engine understands.
+// CodecOption pairs a decoder registry key with its display label.
 type CodecOption struct {
 	Name  string `json:"name"`
 	Label string `json:"label"`
 }
 
-// SpectrumConfig is the visualizer shape the UI edits. It is a full read and
-// write payload: the frontend always echoes every field back, so a zero value
-// is a real value (Enabled false disables the pump) rather than "unset".
+// SpectrumConfig defines the visualizer settings payload echoed by the UI.
 type SpectrumConfig struct {
-	Bars  int `json:"bars"`
-	MinHz int `json:"minHz"`
-	MaxHz int `json:"maxHz"`
-	// FFT is the transform length. Zero means the shipped default, because no
-	// transform can be zero wide.
-	FFT int `json:"fft"`
-	// Scale is "dynamic" (follow the recent peak) or "fixed" (a pinned
-	// -100..0 dBFS window). Empty means dynamic, so a caller that predates the
-	// field keeps the dynamic default.
-	Scale string `json:"scale"`
-	// Rate is the pump's pace in frames per second. Zero means the shipped
-	// default, like FFT: a pump cannot tick zero times a second.
-	Rate int `json:"rate"`
-	// Enabled gates the analysis pump. Off, the tick still fires but the
-	// transform is skipped, so a hidden visualizer costs no CPU. The service
-	// starts enabled.
-	Enabled bool `json:"enabled"`
+	Bars    int    `json:"bars"`
+	MinHz   int    `json:"minHz"`
+	MaxHz   int    `json:"maxHz"`
+	FFT     int    `json:"fft"`   // 0 selects the default size
+	Scale   string `json:"scale"` // "dynamic" (default) or "fixed" (-100..0 dBFS)
+	Rate    int    `json:"rate"`  // frames per second (0 selects default)
+	Enabled bool   `json:"enabled"`
 }
 
 // command runs one engine call with the shared error policy.
@@ -2204,9 +1949,7 @@ func (s *PlayerService) commandID(fn func() (string, error)) (string, error) {
 	return id, nil
 }
 
-// expand resolves files and folders to a queue of playable paths, deduplicated
-// with folders expanded recursively. It mirrors the TUI's argument handling so
-// both front ends accept the same input.
+// expand resolves files and sorted folders recursively into deduplicated playable paths.
 func (s *PlayerService) expand(paths []string) ([]string, error) {
 	supported := make(map[string]bool)
 	for _, ext := range molo.SupportedExtensions() {
@@ -2257,8 +2000,7 @@ func (s *PlayerService) clearError() {
 	s.mu.Unlock()
 }
 
-// emit publishes one event. It is safe to call from any goroutine, and inert
-// before the application exists, which makes it safe from a startup path.
+// emit forwards an event to emitHook and the Wails event bus when active.
 func (s *PlayerService) emit(name string, data any) {
 	if s.emitHook != nil {
 		s.emitHook(name, data)
@@ -2381,8 +2123,7 @@ func (s *PlayerService) emitTick(snap Snapshot) {
 	}
 }
 
-// stateName maps the sealed state to the lowercase string the frontend switches
-// on, so the UI never depends on the engine's numeric ordering.
+// stateName maps a sealed molo.State to its wire string.
 func stateName(st molo.State) string {
 	switch st {
 	case molo.Playing:
@@ -2396,10 +2137,7 @@ func stateName(st molo.State) string {
 	}
 }
 
-// queueRows builds the bound queue view, marking the current row and attaching
-// the tags the index has resolved so far. A remote reference has no file, so
-// its row is described from the catalogue metadata the YouTube Music index
-// holds; without that, the row would show the raw "ytm:..." reference.
+// queueRows builds QueueRow entries using YTM, Navidrome, or local tag metadata.
 func (s *PlayerService) queueRows(paths []string, active int) []QueueRow {
 	rows := make([]QueueRow, len(paths))
 	for i, p := range paths {
@@ -2467,9 +2205,7 @@ func (s *PlayerService) lookupCoverHint(coverID string) string {
 	return s.coverHints[coverID]
 }
 
-// ytmQueueRow describes one remote row from the catalogue index. Name stays
-// empty until the catalogue answers, so a row the index has not seen reads as
-// unnamed rather than showing its "ytm:..." identifier as a title.
+// ytmQueueRow builds a QueueRow from cached YouTube Music metadata.
 func ytmQueueRow(i int, ref string, active int, index *ytmIndex) QueueRow {
 	t, _ := index.lookup(ref)
 
@@ -2485,9 +2221,7 @@ func ytmQueueRow(i int, ref string, active int, index *ytmIndex) QueueRow {
 	}
 }
 
-// codecOptions lists the decoder choices, Auto first. The label folds the
-// registry family into the friendly name the way the TUI does, so "opus-pion"
-// reads "Opus Portable" rather than a bare registry key.
+// codecOptions lists decoder choices with Auto first.
 func codecOptions() []CodecOption {
 	codecs := molo.Codecs()
 	out := make([]CodecOption, 0, len(codecs)+1)
@@ -2499,16 +2233,12 @@ func codecOptions() []CodecOption {
 	return out
 }
 
-// backendOptions lists the playback backends with Auto first. It uses the
-// user-facing list, so a dev-only sink such as "fake" never appears in the
-// Output dropdown even though the engine can still open it by name.
+// backendOptions lists user-facing playback backends with Auto first, excluding dev sinks.
 func backendOptions() []string {
 	return append([]string{""}, molo.UserBackends()...)
 }
 
-// collectDir walks root for playable files, sorted so the queue is
-// deterministic. An unreadable subtree is skipped rather than fatal: a
-// permission-denied folder should not lose the rest of the album.
+// collectDir walks root recursively for sorted playable files, skipping unreadable directories.
 func collectDir(root string, supported map[string]bool) ([]string, error) {
 	var found []string
 

@@ -232,6 +232,37 @@ tasks:
     cmds:
       - bun run dev --port {{.VITE_PORT}} --strictPort
 
+  build:simple-ui:
+    summary: Builds the lightweight Windows native simple UI subprocess binary
+    run: once
+    platforms: [windows]
+    dir: simple-ui
+    deps:
+      - task: generate:icons
+    sources:
+      - "**/*.go"
+      - "go.mod"
+      - "go.sum"
+      - "../build/windows/icon.ico"
+      - "../build/windows/info.json"
+      - "../build/windows/wails.exe.manifest"
+    generates:
+      - '../{{.BIN_DIR}}/{{.APP_NAME}}-simple.exe'
+    cmds:
+      - 'wails3 generate syso -arch {{.SIMPLE_ARCH}} -icon ../build/windows/icon.ico -manifest ../build/windows/wails.exe.manifest -info ../build/windows/info.json -out wails_windows_{{.SIMPLE_ARCH}}.syso'
+      - 'go build {{.SIMPLE_FLAGS}} -o "../{{.BIN_DIR}}/{{.APP_NAME}}-simple.exe" .'
+      - cmd: powershell Remove-item -ErrorAction SilentlyContinue *.syso
+        platforms: [windows]
+      - cmd: rm -f *.syso
+        platforms: [linux, darwin]
+    vars:
+      SIMPLE_ARCH: '{{.ARCH | default ARCH}}'
+      SIMPLE_FLAGS: '{{if eq .DEV "true"}}-buildvcs=false -gcflags=all="-l" -ldflags="-H windowsgui"{{else}}-trimpath -buildvcs=false -ldflags="-w -s -H windowsgui"{{end}}'
+    env:
+      GOOS: windows
+      GOARCH: '{{.ARCH | default ARCH}}'
+      CGO_ENABLED: '0'
+
   update:build-assets:
     summary: Updates the build assets
     dir: build

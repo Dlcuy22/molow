@@ -6,12 +6,13 @@
   import SkipBack from "phosphor-svelte/lib/SkipBack";
   import SkipForward from "phosphor-svelte/lib/SkipForward";
   import Pause from "phosphor-svelte/lib/Pause";
+  import PictureInPicture from "phosphor-svelte/lib/PictureInPicture";
   import Play from "phosphor-svelte/lib/Play";
   import SpeakerHigh from "phosphor-svelte/lib/SpeakerHigh";
   import SpeakerSlash from "phosphor-svelte/lib/SpeakerSlash";
   import TextAlignLeft from "phosphor-svelte/lib/TextAlignLeft";
   import type { Snapshot } from "../../../bindings/github.com/dlcuy22/molow/backend/models";
-  import { commands } from "../store";
+  import { commands, simpleUISupported as simpleUISupportedStore } from "../store";
   import { muted, toggleMute, volumeBy } from "../volume";
   import { formatTime, isActive } from "../format";
   import { cycleRepeatMode, repeatLabel } from "../repeat";
@@ -27,6 +28,7 @@
     queueOpen = false,
     liked = false,
     playStyle = "default",
+    simpleUISupported,
     onexpand = () => {},
     onqueue = () => {},
     onlyrics = () => {},
@@ -38,6 +40,7 @@
     queueOpen?: boolean;
     liked?: boolean;
     playStyle?: "default" | "simple";
+    simpleUISupported?: boolean;
     onexpand?: () => void;
     onqueue?: () => void;
     onlyrics?: () => void;
@@ -47,6 +50,7 @@
 
   const floating = $derived(mode === "floating");
   const simplePlay = $derived(playStyle === "simple");
+  const showSimpleUI = $derived(simpleUISupported ?? $simpleUISupportedStore);
   const queue = $derived(snap.queue ?? []);
   const live = $derived(isActive(snap.state));
   const duration = $derived(snap.duration > 0 ? snap.duration : 0);
@@ -233,10 +237,10 @@
     </span>
   {/if}
 
-  <!-- Right: lyrics, queue, volume. The queue toggle keeps its pill while the
+  <!-- Right: lyrics, queue, simple UI, volume. The queue toggle keeps its pill while the
        panel is open, so the dock always says which panel is up. -->
   <div
-    class="absolute right-0 top-1/2 flex -translate-y-1/2 items-center justify-end gap-[21px] pr-[55px] {floating
+    class="absolute right-0 top-1/2 flex -translate-y-1/2 items-center justify-end gap-[clamp(10px,1.5vw,21px)] pr-[55px] {floating
       ? 'opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100'
       : ''}"
   >
@@ -265,6 +269,17 @@
         <Queue size="18" />
       </button>
     </div>
+
+    {#if showSimpleUI}
+      <button
+        class="dock-btn dock-chip -m-[5px] grid size-7 place-items-center rounded-md text-muted transition-colors hover:text-fg"
+        aria-label="Open Simple UI"
+        title="Open Simple UI"
+        onclick={() => void commands.openSimpleUI()}
+      >
+        <PictureInPicture size="18" />
+      </button>
+    {/if}
 
     <div class="flex items-center gap-1.5">
       <button

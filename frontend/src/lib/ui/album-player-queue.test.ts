@@ -4,6 +4,7 @@ import { render } from "svelte/server";
 import type { QueueRow } from "../../../bindings/github.com/dlcuy22/molow/backend/models";
 import { applySnapshot, EMPTY, player, sameQueueRows } from "../store";
 import AlbumPlayerQueue from "./AlbumPlayerQueue.svelte";
+import QueueWindow from "./QueueWindow.svelte";
 import {
   bucketSpectrum,
   computeVirtualRange,
@@ -192,6 +193,72 @@ describe("AlbumPlayerQueue", () => {
     expect(body).toContain("Enable auto mix");
     expect(body).not.toMatch(/<input\b[^>]*\schecked(?=[=\s/>])/);
     expect(body).not.toContain("Hidden Mix Track");
+  });
+
+  it("renders album covers as drag-reorder handles on queue rows without six-dots icons", () => {
+    const rows = [
+      row({ index: 0, path: "/m/1.flac", title: "Track One", active: true }),
+      row({ index: 1, path: "/m/2.flac", title: "Track Two", active: false }),
+    ];
+
+    const albumQueue = render(AlbumPlayerQueue, {
+      props: { open: true, rows },
+    });
+    expect(albumQueue.body).toContain(
+      'aria-label="Click to play or drag cover to reorder Track One, position 1 of 2',
+    );
+    expect(albumQueue.body).toContain('data-drag-key="0:/m/1.flac"');
+
+    const dockQueue = render(QueueWindow, {
+      props: { rows },
+    });
+    expect(dockQueue.body).toContain(
+      'aria-label="Click to play or drag cover to reorder Track Two, position 2 of 2',
+    );
+    expect(dockQueue.body).toContain('data-drag-key="1:/m/2.flac"');
+    expect(dockQueue.body).not.toContain("DotsSixVertical");
+  });
+
+  it("matches AlbumPlayerQueue slide-out panel, spacing, cover bars, marquee, and slim scrollbar in QueueWindow", () => {
+    const rows = [
+      row({ index: 0, path: "/m/1.flac", title: "Earlier Track", active: false }),
+      row({ index: 1, path: "/m/2.flac", title: "Now Playing Long Track", active: true }),
+      row({ index: 2, path: "/m/3.flac", title: "Next Track", active: false }),
+    ];
+
+    const { body } = render(QueueWindow, {
+      props: { open: true, rows, playing: true },
+    });
+
+    expect(body).toContain("inset-y-0 right-0");
+    expect(body).toMatch(/<aside[^>]*class="[^"]*\bopen\b/);
+    expect(body).not.toContain(">Queue</h2>");
+    expect(body).not.toContain("Pin queue");
+    expect(body).not.toContain("bg-line");
+    expect(body).toContain("flex flex-col gap-0.5");
+    expect(body).toContain("h-[52px]");
+    expect(body).toContain("scroll-none");
+    expect(body).not.toContain("scroll-thin");
+    expect(body).toContain('aria-current="true"');
+    expect(body.match(/whitespace-nowrap/g)).toHaveLength(1);
+    expect(body.match(/block truncate font-display/g)).toHaveLength(2);
+    expect(body).toContain('data-cover-bars="random"');
+    expect(body.match(/bg-white/g)).toHaveLength(6);
+
+    const closed = render(QueueWindow, {
+      props: { open: false, rows },
+    });
+    expect(closed.body).not.toContain("data-queue");
+
+    const suppressed = render(QueueWindow, {
+      props: {
+        rows: [row({ index: 0, path: "/m/1.flac", title: "Now Playing", active: true })],
+        playing: true,
+        showCoverBars: false,
+      },
+    });
+    expect(suppressed.body).not.toContain("data-cover-bars");
+    expect(suppressed.body).not.toContain("place-items-center rounded-[6px]");
   });
 });
 

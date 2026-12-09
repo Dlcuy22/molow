@@ -3,6 +3,7 @@
   import { Events, Window } from "@wailsio/runtime";
   import { get } from "svelte/store";
   import { createLikedController } from "./lib/like-state";
+  import { hasActiveModal } from "./lib/motion";
   import SpeakerHigh from "phosphor-svelte/lib/SpeakerHigh";
   import SpeakerSlash from "phosphor-svelte/lib/SpeakerSlash";
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
@@ -53,6 +54,7 @@
     cachedAccents,
     loadAccents,
     loadLyrics,
+    mapLyricsDocument,
     translateLyrics,
     addLibrary,
     addNavidromeLibrary,
@@ -184,7 +186,6 @@
   let addOpen = $state(false);
   let settingsInitialTab = $state<"general" | "playback" | "integration" | "stream">("general");
   let queueOpen = $state(false);
-  let queuePinned = $state(false);
   let playerOpen = $state(false);
   // Mounted stays true through the closing transition, so the sheet can
   // animate down before it is removed. Covered hides the background shell once
@@ -254,29 +255,10 @@
       (snap.title !== "" || snap.path.startsWith("ytm:")),
   );
 
-  const setLyrics = (path: string, doc: Awaited<ReturnType<typeof loadLyrics>>) => {
+  const setLyrics = (path: string, doc: Parameters<typeof mapLyricsDocument>[0]) => {
     lyricsDoc = {
       path,
-      doc: doc
-        ? {
-            lines: (doc.lines ?? []).map((l) => ({
-              timeMs: l.timeMs,
-              text: l.text,
-              translation: l.translation ?? "",
-              romanized: l.romanized || undefined,
-              words:
-                l.words?.map((w) => ({
-                  text: w.text,
-                  romanized: w.romanized || undefined,
-                  startMs: w.startMs,
-                  endMs: w.endMs,
-                })) ?? undefined,
-            })),
-            synced: doc.synced,
-            source: doc.source,
-            provider: doc.provider || undefined,
-          }
-        : null,
+      doc: mapLyricsDocument(doc),
     };
   };
 
@@ -398,7 +380,7 @@
       translateLoading = false;
       return;
     }
-    const key = `${path}|${doc.source}|${prefs}`;
+    const key = `${path}|${doc.source}|${doc.provider ?? ""}|${prefs}`;
     if (translatedKey === key) {
       return;
     }
@@ -544,7 +526,6 @@
 
   function closeQueue() {
     queueOpen = false;
-    queuePinned = false;
   }
 
   function toggleQueue() {
@@ -807,9 +788,6 @@
     const inside = (sel: string) => target?.closest(sel) != null;
     // Each toggle and its panel are one unit: a click inside either one is not
     // an outside click, and the toggle's own handler closes it.
-    if (queueOpen && !queuePinned && !inside('[data-queue]')) {
-      closeQueue();
-    }
     if (searchOpen && !inside('[data-search]')) {
       searchOpen = false;
     }
@@ -1083,6 +1061,8 @@
       settingsOpen = false;
     } else if (paletteOpen) {
       closePalette();
+    } else if (hasActiveModal()) {
+      return;
     } else if (playerOpen && playerVideoFullscreen) {
       playerVideoFullscreen = false;
     } else if (playerOpen) {
@@ -1311,16 +1291,16 @@
         />
       {/if}
 
-      {#if queueOpen}
-        <QueueWindow
-          rows={queue}
-          pinned={queuePinned}
-          onpin={() => (queuePinned = !queuePinned)}
-          onplay={(i) => commands.playIndex(i)}
-          onmove={(from, to) => commands.moveQueue(from, to)}
-          onopenArtist={(path, artist) => openYtmArtistFromTrack(path, artist)}
-        />
-      {/if}
+      <QueueWindow
+        open={queueOpen}
+        rows={queue}
+        playing={snap.state === "playing"}
+        {liked}
+        showCoverBars={$appSettings.playback.queueCoverBars ?? true}
+        onplay={(i) => commands.playIndex(i)}
+        onmove={(from, to) => commands.moveQueue(from, to)}
+        onopenArtist={(path, artist) => openYtmArtistFromTrack(path, artist)}
+      />
     </main>
   </div>
 
@@ -1365,6 +1345,11 @@
     bind:queueVisible={playerQueueOpen}
     bind:videoFullscreen={playerVideoFullscreen}
     bind:videoAvailable={playerVideoActive}
+    onlyricschange={(doc) => {
+      setLyrics(snap.path, doc);
+      lyricsSettledPath = snap.path;
+      translatedKey = "";
+    }}
     onclose={closePlayer}
     onentered={finishEnterPlayer}
     onexited={finishClosePlayer}

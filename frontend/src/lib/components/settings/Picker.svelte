@@ -37,6 +37,7 @@
   <span class="relative">
     <select
       class="w-full appearance-none rounded-[4px] border border-line bg-surface py-1.5 pl-2.5 pr-7 text-xs text-fg transition-colors hover:bg-hover disabled:text-disabled"
+      {value}
       {disabled}
       aria-label={label ?? ariaLabel}
       onchange={(e) => onchange(e.currentTarget.value)}

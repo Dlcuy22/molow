@@ -5,7 +5,15 @@ import type { Component } from "svelte";
 import type { IconComponentProps, IconWeight } from "phosphor-svelte";
 import type { Album, Playlist, Track } from "../types";
 
-export type MenuKind = "track" | "library" | "catalogue" | "playlist" | "queueTrack" | "upNextTrack" | "queueEmpty";
+export type MenuKind =
+  | "track"
+  | "library"
+  | "catalogue"
+  | "playlist"
+  | "queueTrack"
+  | "upNextTrack"
+  | "queueEmpty"
+  | "playerTool";
 
 export interface MenuTarget {
   kind: MenuKind;
@@ -13,6 +21,14 @@ export interface MenuTarget {
   id: string;
   label: string;
   libraryId: string;
+  /** Inline items provided by the caller instead of deriving from `menuItemsFor`. */
+  items?: MenuItem[];
+  /** Translucent backdrop surface matching AlbumPlayer chrome. */
+  variant?: "solid" | "translucent";
+  /** Position menu above the anchor element instead of below the pointer. */
+  placement?: "cursor" | "above";
+  /** Explicit anchor bounds used by `above` placement (e.g., an enclosing toolbar). */
+  anchorTop?: number;
   /** Attached when the opener already holds the row, avoiding a re-lookup. */
   track?: Track;
   playlist?: Playlist;
@@ -89,6 +105,31 @@ export function filterSubmenuItems(items: MenuItem[], query: string): MenuItem[]
     return items;
   }
   return items.filter((item) => (item.label ?? "").toLowerCase().includes(q));
+}
+
+/** Compute viewport-clamped context menu coordinates. */
+export function computeMenuPosition(params: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  margin?: number;
+  gap?: number;
+  placement?: "cursor" | "above";
+  anchorTop?: number;
+}): { left: number; top: number } {
+  const margin = params.margin ?? 8;
+  const gap = params.gap ?? 8;
+  const left = Math.max(margin, Math.min(params.x, params.viewportWidth - params.width - margin));
+  const desiredTop =
+    params.placement === "above" && params.anchorTop !== undefined
+      ? params.anchorTop - params.height - gap
+      : params.y;
+  const top = Math.max(margin, Math.min(desiredTop, params.viewportHeight - params.height - margin));
+
+  return { left, top };
 }
 
 export const contextMenu = $state({

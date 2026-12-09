@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { render } from "svelte/server";
+import ArrowsLeftRightIcon from "phosphor-svelte/lib/ArrowsLeftRightIcon";
 import ListPlusIcon from "phosphor-svelte/lib/ListPlusIcon";
 import Play from "phosphor-svelte/lib/Play";
 import Trash from "phosphor-svelte/lib/Trash";
 import ContextMenu from "./ContextMenu.svelte";
+import { menuItemsFor } from "./menu-items";
 import {
+  computeMenuPosition,
   filterSubmenuItems,
   shouldDismissMenuOnScroll,
   type MenuTarget,
@@ -178,5 +181,53 @@ describe("shouldDismissMenuOnScroll", () => {
 
     expect(shouldDismissMenuOnScroll(otherScroll, menuEl, null, disconnectedAnchor)).toBe(true);
     expect(shouldDismissMenuOnScroll(null, menuEl, null, makeNode())).toBe(true);
+  });
+});
+
+describe("ContextMenu translucent AlbumPlayer variant", () => {
+  it("renders borderless semi-transparent surface and font-display when variant is translucent", () => {
+    const toolTarget: MenuTarget = {
+      kind: "playerTool",
+      id: "lyrics",
+      label: "Lyrics",
+      libraryId: "",
+      variant: "translucent",
+      placement: "above",
+      items: [{ kind: "item", label: "Switch lyrics", icon: ArrowsLeftRightIcon }],
+    };
+
+    const resolved = menuItemsFor(toolTarget, {} as never);
+    expect(resolved).toHaveLength(1);
+    expect(resolved[0]?.label).toBe("Switch lyrics");
+
+    const { body } = render(ContextMenu, {
+      props: {
+        target: toolTarget,
+        items: resolved,
+      },
+    });
+
+    expect(body).toContain("bg-surface/55");
+    expect(body).toContain("font-display");
+    expect(body).toContain("backdrop-blur-md");
+    expect(body).toContain("Switch lyrics");
+    expect(body).not.toContain("border ");
+    expect(body).not.toContain("border-line");
+    expect(body).not.toContain("shadow-menu");
+  });
+
+  it("places menu above anchorTop when placement is above", () => {
+    expect(
+      computeMenuPosition({
+        x: 900,
+        y: 660,
+        width: 192,
+        height: 38,
+        viewportWidth: 1080,
+        viewportHeight: 720,
+        placement: "above",
+        anchorTop: 642,
+      }),
+    ).toEqual({ left: 880, top: 596 });
   });
 });

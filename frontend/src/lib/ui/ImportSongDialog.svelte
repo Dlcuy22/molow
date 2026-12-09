@@ -5,6 +5,7 @@
   import Plus from "phosphor-svelte/lib/Plus";
   import type { YTMAddTarget } from "../../../bindings/github.com/dlcuy22/molow/backend/models";
   import { closeImportSongModal, importSongModal, importYTMSong, ytmAddTargets } from "../library";
+  import { dialogOut, scrimOut } from "../motion";
 
   const modal = $derived($importSongModal);
 
@@ -108,11 +109,13 @@
 
 {#if modal}
   <div
+    out:scrimOut
     class="motion-scrim fixed inset-0 z-[60] grid place-items-center bg-black/50 p-4"
     role="presentation"
     onpointerdown={handleBackdropPointerDown}
   >
     <div
+      out:dialogOut
       class="motion-dialog w-[min(420px,calc(100vw-32px))] rounded-lg border border-line bg-surface p-5 shadow-menu"
       role="dialog"
       aria-modal="true"

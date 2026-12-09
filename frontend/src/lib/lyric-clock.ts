@@ -205,16 +205,37 @@ const LYRIC_PROVIDERS: Record<string, LyricProviderInfo> = {
   lyricsplus: { name: "LyricsPlus", url: "https://github.com/ibratabian17/LyricsPlus" },
   kugou: { name: "KuGou", url: "https://www.kugou.com" },
   lrclib: { name: "LrcLib", url: "https://lrclib.net" },
+  native: { name: "Native", url: "" },
   ytmusic: { name: "YouTube Music", url: "https://music.youtube.com" },
+  navidrome: { name: "Navidrome", url: "" },
 };
 
 /** lyricProviderInfo maps a backend provider key to its display name and site URL. */
-export function lyricProviderInfo(provider: string | undefined): LyricProviderInfo | null {
+export function lyricProviderInfo(
+  provider: string | undefined,
+  trackPath?: string,
+): LyricProviderInfo | null {
   if (!provider) {
     return null;
   }
+  const key = provider.toLowerCase();
+  if (key === "native" && trackPath) {
+    if (trackPath.startsWith("ytm:")) {
+      return LYRIC_PROVIDERS.ytmusic;
+    }
+    if (trackPath.startsWith("navidrome:")) {
+      return LYRIC_PROVIDERS.navidrome;
+    }
+  }
 
-  return LYRIC_PROVIDERS[provider.toLowerCase()] ?? null;
+  return LYRIC_PROVIDERS[key] ?? null;
+}
+
+/** lyricHasMultiAgent reports whether any line belongs to a secondary vocalist/agent. */
+export function lyricHasMultiAgent(lines: readonly { agent?: string }[]): boolean {
+  return lines.some(
+    (line) => line.agent && line.agent !== "v1" && line.agent !== "v1000" && line.agent !== "v2000",
+  );
 }
 
 /** lyricSyncLabel classifies a timed sheet as word-synced or line-synced. */

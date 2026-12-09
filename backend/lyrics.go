@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -68,6 +70,22 @@ type lyricsState struct {
 	preRunning bool
 	preQueue   []queuePreprocessTarget
 	preDone    map[string]string
+
+	// probeMeta serves the Switch lyrics probes; it has its own lock because a
+	// lookup can be slow and must not stall the prefetch bookkeeping above.
+	probeMeta  lyricsProbeMeta
+	probeCache map[string]map[string]cachedProviderProbe
+	probeOrder []string
+}
+
+// maxLyricsProbeTracks bounds how many tracks keep per-provider probe results in
+// memory so opening Switch lyrics reuses earlier chain attempts and probes.
+const maxLyricsProbeTracks = 32
+
+type cachedProviderProbe struct {
+	available bool
+	syncType  string
+	raw       string
 }
 
 // syncLyrics starts the prefetch for a track that just changed, unless one is
@@ -184,45 +202,53 @@ func startLyricsFetch(s *PlayerService, path, ref string, meta lyrics.TrackMeta)
 func (s *PlayerService) fetchAndSaveLyrics(ctx context.Context, path, ref string, meta lyrics.TrackMeta) *lyrics.Document {
 	log := s.logger()
 	enabled := s.lyricProvidersEnabled()
-	order := lyrics.ChainOrderForPreset(s.lyricProviderPreset())
-	raw, source, err := lyrics.FetchOrder(ctx, lyricsHTTP, meta, order, enabled, log)
+	order := s.LyricsProviderOrder()
+	var nativeDoc *lyrics.Document
+	var nativeTried bool
+	extras := map[string]lyrics.ExtraFetcher{
+		"native": func(nctx context.Context, _ lyrics.TrackMeta) (string, error) {
+			nativeTried = true
+			tier, ok := s.remoteSheetTier(nctx, path)
+			if !ok || tier == nil || len(tier.Lines) == 0 {
+				return "", fmt.Errorf("no lyrics")
+			}
+			nativeDoc = tier
+			return lyrics.Serialize(tier), nil
+		},
+	}
+	raw, source, tried, err := lyrics.FetchOrderWithExtras(ctx, lyricsHTTP, meta, order, enabled, extras, log)
+	s.recordChainProbes(path, tried)
 
 	var doc *lyrics.Document
 	if err == nil {
-		// The sheet is written in the same shape as every other sidecar,
-		// so a restart and the user's editor both read one format. If the
-		// save fails, only the session cache is lost.
-		target := s.lyricsTarget(path, ref, meta)
-		tagged := lyrics.TagProvider(raw, source)
-		log.Debug("lyrics: saving the winner", "path", path, "provider", source, "target", target, "bytes", len(tagged))
-		if target != "" && lyrics.Write(target, tagged) == nil {
-			lines, synced, perr := lyrics.Parse(tagged)
-			if perr != nil {
-				log.Warn("lyrics: written sheet does not parse", "target", target, "error", perr)
-			} else {
-				_, lang, unison := lyrics.ParseMeta(tagged)
-				doc = &lyrics.Document{
-					Lines:    lines,
-					Synced:   synced,
-					Source:   target,
-					Provider: source,
-					Language: lang,
-					Unison:   unison,
-				}
-				log.Debug("lyrics: sidecar live", "target", target, "source", source, "lines", len(lines), "synced", synced)
-			}
+		if source == "native" {
+			// Automatic source-native lyrics stay in session memory so the
+			// external chain retries on the next launch unless pinned explicitly.
+			doc = nativeDoc
+			log.Debug("lyrics: native tier", "path", path, "lines", len(doc.Lines), "synced", doc.Synced)
 		} else {
-			log.Warn("lyrics: sidecar write failed", "target", target, "provider", source)
+			// The sheet is written in the same shape as every other sidecar,
+			// so a restart and the user's editor both read one format. If the
+			// save fails, only the session cache is lost.
+			target := s.lyricsTarget(path, ref, meta)
+			tagged := lyrics.TagProvider(raw, source)
+			log.Debug("lyrics: saving the winner", "path", path, "provider", source, "target", target, "bytes", len(tagged))
+			if saved, serr := saveLyricsSheet(target, tagged, source); serr != nil {
+				log.Warn("lyrics: sidecar save failed", "target", target, "provider", source, "error", serr)
+			} else {
+				doc = saved
+				log.Debug("lyrics: sidecar live", "target", target, "source", source, "lines", len(doc.Lines), "synced", doc.Synced)
+			}
 		}
 	} else {
 		log.Debug("lyrics: chain missed", "path", path, "error", err)
 	}
-	if doc == nil {
-		// For a remote reference, the source's own lyric tier closes the chain.
-		// It is not written as a sidecar, so the next session runs the chain
-		// again.
-		if tier, ok := s.remoteSheetTier(ctx, path); ok {
+	if doc == nil && !nativeTried && !lyricProviderDisabled("native", enabled) && ctx.Err() == nil {
+		// External providers exhausted ChainBudget before reaching native; give
+		// the track's own source one fallback attempt.
+		if tier, ok := s.remoteSheetTier(ctx, path); ok && tier != nil && len(tier.Lines) > 0 {
 			doc = tier
+			s.recordChainProbes(path, []lyrics.ProviderResult{{Provider: "native", Raw: lyrics.Serialize(tier)}})
 			log.Debug("lyrics: catalogue tier", "path", path, "lines", len(tier.Lines), "synced", tier.Synced)
 		}
 	}
@@ -446,13 +472,6 @@ func (s *PlayerService) lyricsSaveLocation() string {
 	return s.appSettings.Playback.Lyrics.SaveLocation
 }
 
-func (s *PlayerService) lyricProviderPreset() string {
-	s.appSettingsMu.Lock()
-	defer s.appSettingsMu.Unlock()
-
-	return s.appSettings.Playback.Lyrics.ProviderPreset
-}
-
 func (s *PlayerService) lyricProvidersEnabled() map[string]bool {
 	s.appSettingsMu.Lock()
 	cfg := s.appSettings.Playback.Lyrics
@@ -583,6 +602,8 @@ func (s *PlayerService) ClearLyricsCache() (LyricsCacheClear, error) {
 	s.lyrics.missing = nil
 	s.lyrics.donePath = ""
 	s.lyrics.done = nil
+	s.lyrics.probeCache = nil
+	s.lyrics.probeOrder = nil
 	s.lyrics.mu.Unlock()
 
 	return removed, errors.Join(failures...)
@@ -640,14 +661,10 @@ func (s *PlayerService) instrumentalMarks(path string, doc *lyrics.Document) *ly
 		}
 	}
 
-	return &lyrics.Document{
-		Lines:    lyrics.MarkInstrumental(doc.Lines, duration),
-		Synced:   doc.Synced,
-		Source:   doc.Source,
-		Provider: doc.Provider,
-		Language: doc.Language,
-		Unison:   doc.Unison,
-	}
+	out := *doc
+	out.Lines = lyrics.MarkInstrumental(doc.Lines, duration)
+
+	return &out
 }
 
 func lyricProviderDisabled(provider string, enabled map[string]bool) bool {
@@ -685,26 +702,443 @@ func (s *PlayerService) resetLyricsProviders() {
 // readLyrics is the disk half of the lyric pane, for local tracks and cached
 // references alike.
 func (s *PlayerService) readLyrics(path string) (*lyrics.Document, error) {
-	var (
-		doc *lyrics.Document
-		err error
-	)
-	switch {
-	case isYTMRef(path):
-		doc, err = lyrics.LoadRef(ytmID(path), s.lyricsDirs())
-	default:
-		if _, _, native, ok := library.ParseRemoteRef(path); ok {
-			doc, err = lyrics.LoadRef(native, s.lyricsDirs())
-		} else {
-			doc, err = lyrics.Load(path)
-		}
-	}
+	doc, err := s.readLyricsUnfiltered(path)
 	if err != nil || doc == nil {
 		return doc, err
 	}
-	if lyricProviderDisabled(doc.Provider, s.lyricProvidersEnabled()) {
+	if !doc.Pinned && lyricProviderDisabled(doc.Provider, s.lyricProvidersEnabled()) {
 		return nil, nil
 	}
 
 	return doc, nil
+}
+
+func (s *PlayerService) readLyricsUnfiltered(path string) (*lyrics.Document, error) {
+	switch {
+	case isYTMRef(path):
+		return lyrics.LoadRef(ytmID(path), s.lyricsDirs())
+	default:
+		if _, _, native, ok := library.ParseRemoteRef(path); ok {
+			return lyrics.LoadRef(native, s.lyricsDirs())
+		}
+
+		return lyrics.Load(path)
+	}
+}
+
+// LyricsProviderCandidate describes one provider's lyric availability for a track.
+type LyricsProviderCandidate struct {
+	Provider  string           `json:"provider"`
+	Available bool             `json:"available"`
+	SyncType  string           `json:"syncType,omitempty"`
+	Raw       string           `json:"raw,omitempty"`
+	Doc       *lyrics.Document `json:"doc,omitempty"`
+}
+
+// LyricsProviderOrder returns the configured provider chain order. Custom
+// order overrides the preset default until a preset is re-selected in settings.
+func (s *PlayerService) LyricsProviderOrder() []string {
+	s.appSettingsMu.Lock()
+	cfg := s.appSettings.Playback.Lyrics
+	s.appSettingsMu.Unlock()
+
+	if len(cfg.ProviderOrder) > 0 {
+		return slices.Clone(cfg.ProviderOrder)
+	}
+
+	return slices.Clone(lyrics.ChainOrderForPreset(cfg.ProviderPreset))
+}
+
+// SetLyricsProviderOrder persists a custom provider priority order and updates
+// the active preset to "custom" unless the resulting order matches a preset.
+func (s *PlayerService) SetLyricsProviderOrder(order []string) ([]string, error) {
+	s.appSettingsMu.Lock()
+	cfg := s.appSettings.Playback.Lyrics
+	fallback := lyrics.ChainOrderForPreset(cfg.ProviderPreset)
+	normalized := lyrics.NormalizeOrder(order, fallback)
+	petitOn := true
+	if on, known := cfg.Providers["petitlyrics"]; known {
+		petitOn = on
+	}
+	preset := lyrics.PresetForOrder(normalized, petitOn)
+	s.appSettings.Playback.Lyrics.ProviderPreset = preset
+	if preset == lyrics.PresetCustom {
+		s.appSettings.Playback.Lyrics.ProviderOrder = normalized
+	} else {
+		s.appSettings.Playback.Lyrics.ProviderOrder = nil
+	}
+	next := s.appSettings
+	next.Playback.Lyrics.ProviderOrder = slices.Clone(s.appSettings.Playback.Lyrics.ProviderOrder)
+	next.Playback.Lyrics.Providers = maps.Clone(s.appSettings.Playback.Lyrics.Providers)
+	s.appSettingsMu.Unlock()
+
+	s.emit(eventSettings, next)
+	if err := saveAppSettings(s.logger(), next); err != nil {
+		return slices.Clone(normalized), err
+	}
+
+	return slices.Clone(normalized), nil
+}
+
+func (s *PlayerService) promoteLyricsProvider(provider string) {
+	promoted := lyrics.PromoteOrder(s.LyricsProviderOrder(), provider)
+	if _, err := s.SetLyricsProviderOrder(promoted); err != nil {
+		s.logger().Warn("lyrics: could not persist promoted provider order", "provider", provider, "error", err)
+	}
+}
+
+// lyricsProbeBudget caps one provider probe. A provider that is slower has
+// nothing worth previewing, and the modal row reports it as unavailable.
+const lyricsProbeBudget = 8 * time.Second
+
+// lyricsProbeMetaTTL is how long the resolved track metadata is reused, so the
+// concurrent probes of one modal open resolve it once.
+const lyricsProbeMetaTTL = 30 * time.Second
+
+// lyricsProbeMeta memoizes the metadata lookup behind the Switch lyrics probes.
+// mu stays held while the lookup runs, so concurrent probes wait for the first
+// answer instead of each assembling a full snapshot.
+type lyricsProbeMeta struct {
+	mu   sync.Mutex
+	path string
+	ref  string
+	meta lyrics.TrackMeta
+	at   time.Time
+}
+
+// ProbeLyricsProvider queries one provider for path and returns whether timed
+// lyrics are available along with a preview document.
+func (s *PlayerService) ProbeLyricsProvider(path, provider string) (LyricsProviderCandidate, error) {
+	start := time.Now()
+	out, cached, err := s.probeLyricsProvider(path, provider)
+	s.logger().Debug("lyrics: provider probe", "path", path, "provider", out.Provider,
+		"available", out.Available, "sync", out.SyncType, "cached", cached,
+		"elapsed", time.Since(start).Round(time.Millisecond))
+
+	return out, err
+}
+
+func (s *PlayerService) probeLyricsProvider(path, provider string) (LyricsProviderCandidate, bool, error) {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	out := LyricsProviderCandidate{Provider: provider}
+	if path == "" || provider == "" {
+		return out, false, nil
+	}
+
+	if cached, err := s.readLyricsUnfiltered(path); err == nil && cached != nil &&
+		strings.EqualFold(cached.Provider, provider) &&
+		cached.Synced && len(cached.Lines) > 0 && cached.Source != "" {
+		if rawBytes, rerr := os.ReadFile(cached.Source); rerr == nil && len(rawBytes) > 0 {
+			out.Available = true
+			out.SyncType = lyricSyncType(cached)
+			out.Raw = string(rawBytes)
+			out.Doc = s.romanizeLyrics(s.instrumentalMarks(path, cached))
+
+			return out, true, nil
+		}
+	}
+
+	if hit, ok := s.getProbeCache(path, provider); ok {
+		return s.candidateFromProbe(path, provider, hit), true, nil
+	}
+
+	_, meta, ok := s.probeMetaFor(path)
+	if !ok {
+		return out, false, nil
+	}
+
+	parent := s.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, lyricsProbeBudget)
+	defer cancel()
+
+	var (
+		raw string
+		err error
+	)
+	if provider == "native" {
+		if tier, ok := s.remoteSheetTier(ctx, path); ok && tier != nil && len(tier.Lines) > 0 {
+			raw = lyrics.Serialize(tier)
+		}
+	} else {
+		raw, err = lyrics.FetchProvider(ctx, lyricsHTTP, provider, meta)
+	}
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return out, false, err
+	}
+
+	entry, doc := probeEntryFromRaw(provider, raw)
+	s.setProbeCache(path, provider, entry)
+	if entry.available && doc != nil {
+		out.Available = true
+		out.SyncType = entry.syncType
+		out.Raw = entry.raw
+		out.Doc = s.romanizeLyrics(s.instrumentalMarks(path, doc))
+	}
+
+	return out, false, nil
+}
+
+func (s *PlayerService) candidateFromProbe(path, provider string, hit cachedProviderProbe) LyricsProviderCandidate {
+	out := LyricsProviderCandidate{Provider: provider}
+	if !hit.available || hit.raw == "" {
+		return out
+	}
+	doc, err := lyrics.ParseDocument(hit.raw)
+	if err != nil || !doc.Synced || len(doc.Lines) == 0 {
+		return out
+	}
+	if doc.Provider == "" {
+		doc.Provider = provider
+	}
+	out.Available = true
+	out.SyncType = hit.syncType
+	out.Raw = hit.raw
+	out.Doc = s.romanizeLyrics(s.instrumentalMarks(path, doc))
+
+	return out
+}
+
+func probeEntryFromRaw(provider, raw string) (cachedProviderProbe, *lyrics.Document) {
+	if strings.TrimSpace(raw) == "" {
+		return cachedProviderProbe{}, nil
+	}
+	doc, err := lyrics.ParseDocument(raw)
+	if err != nil || !doc.Synced || len(doc.Lines) == 0 {
+		return cachedProviderProbe{}, nil
+	}
+	if doc.Provider == "" {
+		doc.Provider = provider
+	}
+	syncType := lyricSyncType(doc)
+	if syncType == "line" && lyrics.Quality(raw) >= 3 {
+		syncType = "word"
+	}
+
+	return cachedProviderProbe{
+		available: true,
+		syncType:  syncType,
+		raw:       raw,
+	}, doc
+}
+
+func (s *PlayerService) recordChainProbes(path string, tried []lyrics.ProviderResult) {
+	if path == "" || len(tried) == 0 {
+		return
+	}
+	entries := make(map[string]cachedProviderProbe, len(tried))
+	for _, r := range tried {
+		provider := strings.ToLower(strings.TrimSpace(r.Provider))
+		if provider == "" {
+			continue
+		}
+		entry, _ := probeEntryFromRaw(provider, r.Raw)
+		entries[provider] = entry
+	}
+	if len(entries) == 0 {
+		return
+	}
+
+	s.lyrics.mu.Lock()
+	defer s.lyrics.mu.Unlock()
+	bucket := s.ensureProbeBucketLocked(path)
+	for provider, entry := range entries {
+		bucket[provider] = entry
+	}
+}
+
+func (s *PlayerService) getProbeCache(path, provider string) (cachedProviderProbe, bool) {
+	s.lyrics.mu.Lock()
+	defer s.lyrics.mu.Unlock()
+
+	bucket := s.lyrics.probeCache[path]
+	if bucket == nil {
+		return cachedProviderProbe{}, false
+	}
+	entry, ok := bucket[provider]
+
+	return entry, ok
+}
+
+func (s *PlayerService) setProbeCache(path, provider string, entry cachedProviderProbe) {
+	if path == "" || provider == "" {
+		return
+	}
+	s.lyrics.mu.Lock()
+	defer s.lyrics.mu.Unlock()
+
+	bucket := s.ensureProbeBucketLocked(path)
+	bucket[provider] = entry
+}
+
+func (s *PlayerService) ensureProbeBucketLocked(path string) map[string]cachedProviderProbe {
+	if s.lyrics.probeCache == nil {
+		s.lyrics.probeCache = make(map[string]map[string]cachedProviderProbe)
+	}
+	if bucket := s.lyrics.probeCache[path]; bucket != nil {
+		return bucket
+	}
+	if len(s.lyrics.probeOrder) >= maxLyricsProbeTracks {
+		evict := s.lyrics.probeOrder[0]
+		s.lyrics.probeOrder = s.lyrics.probeOrder[1:]
+		delete(s.lyrics.probeCache, evict)
+	}
+	bucket := make(map[string]cachedProviderProbe)
+	s.lyrics.probeCache[path] = bucket
+	s.lyrics.probeOrder = append(s.lyrics.probeOrder, path)
+
+	return bucket
+}
+
+// probeMetaFor resolves the search metadata for path once per burst of probes.
+func (s *PlayerService) probeMetaFor(path string) (string, lyrics.TrackMeta, bool) {
+	c := &s.lyrics.probeMeta
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.path == path && time.Since(c.at) < lyricsProbeMetaTTL {
+		return c.ref, c.meta, true
+	}
+	ref, meta, ok := s.lyricsMetaForPath(path)
+	if ok {
+		c.path, c.ref, c.meta, c.at = path, ref, meta, time.Now()
+	}
+
+	return ref, meta, ok
+}
+
+const (
+	lyricSwitchSelectOnly = "select"
+	lyricSwitchPromoteTop = "promote"
+)
+
+// SelectLyricsProvider saves raw from provider as path's active pinned sidecar
+// and returns the prepared lyric document.
+func (s *PlayerService) SelectLyricsProvider(path, provider, raw string) (*lyrics.Document, error) {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	if path == "" || provider == "" || strings.TrimSpace(raw) == "" {
+		return nil, errors.New("lyrics: invalid provider selection")
+	}
+
+	ref, meta, _ := s.lyricsMetaForPath(path)
+	target := s.lyricsTarget(path, ref, meta)
+	if target == "" {
+		return nil, errors.New("lyrics: cannot resolve target sidecar path")
+	}
+
+	var tagged string
+	if provider == "native" {
+		tagged = lyrics.TagPinned(lyrics.SetProviderTag(raw, "native"))
+	} else {
+		tagged = lyrics.TagPinned(lyrics.TagProvider(raw, provider))
+	}
+	doc, err := saveLyricsSheet(target, tagged, provider)
+	if err != nil {
+		return nil, err
+	}
+
+	s.lyrics.mu.Lock()
+	delete(s.lyrics.missing, path)
+	delete(s.lyrics.preDone, path)
+	s.lyrics.donePath = path
+	s.lyrics.done = doc
+	s.lyrics.mu.Unlock()
+
+	s.appSettingsMu.Lock()
+	promoteOnSelect := s.appSettings.Playback.Lyrics.SwitchSelectAction == lyricSwitchPromoteTop
+	s.appSettingsMu.Unlock()
+	if promoteOnSelect {
+		s.promoteLyricsProvider(provider)
+	}
+	s.emit(eventLyrics, path)
+
+	return s.romanizeLyrics(s.instrumentalMarks(path, doc)), nil
+}
+
+func saveLyricsSheet(target, tagged, provider string) (*lyrics.Document, error) {
+	if target == "" {
+		return nil, errors.New("lyrics: empty target path")
+	}
+	if err := lyrics.Write(target, tagged); err != nil {
+		return nil, err
+	}
+	doc, err := lyrics.ParseDocument(tagged)
+	if err != nil {
+		return nil, err
+	}
+	doc.Source = target
+	if doc.Provider == "" {
+		doc.Provider = provider
+	}
+
+	return doc, nil
+}
+
+func lyricSyncType(doc *lyrics.Document) string {
+	if doc == nil || !doc.Synced {
+		return ""
+	}
+	for _, line := range doc.Lines {
+		if len(line.Words) > 0 {
+			return "word"
+		}
+		if line.Background != nil && len(line.Background.Words) > 0 {
+			return "word"
+		}
+	}
+
+	return "line"
+}
+
+func (s *PlayerService) lyricsMetaForPath(path string) (string, lyrics.TrackMeta, bool) {
+	if s.player != nil {
+		snap := s.Snapshot()
+		if snap.Path == path {
+			ref, meta := s.trackLyricsMeta(QueueRow{
+				Path:   snap.Path,
+				Title:  snap.Title,
+				Artist: snap.Artist,
+				Album:  snap.Album,
+			})
+			if snap.Duration > 0 {
+				meta.DurationSec = int(snap.Duration / 1000)
+			}
+			_, _, _, isRemote := library.ParseRemoteRef(path)
+			return ref, meta, meta.Title != "" || isRemote
+		}
+		for _, row := range snap.Queue {
+			if row.Path == path {
+				ref, meta := s.trackLyricsMeta(row)
+				_, _, _, isRemote := library.ParseRemoteRef(path)
+				return ref, meta, meta.Title != "" || isRemote
+			}
+		}
+	}
+
+	s.libMu.Lock()
+	store := s.libStore
+	s.libMu.Unlock()
+	if store != nil {
+		if tr, ok, err := store.TrackByRef(path); err == nil && ok {
+			ref, meta := s.trackLyricsMeta(QueueRow{
+				Path:   path,
+				Title:  tr.Title,
+				Artist: tr.Artist,
+				Album:  tr.Album,
+			})
+			if tr.DurationMs > 0 {
+				meta.DurationSec = int(tr.DurationMs / 1000)
+			}
+			return ref, meta, true
+		}
+	}
+
+	if isYTMRef(path) {
+		ref := ytmID(path)
+		return ref, lyrics.TrackMeta{VideoID: ref}, true
+	}
+
+	return "", lyrics.TrackMeta{}, false
 }

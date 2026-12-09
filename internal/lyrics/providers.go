@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -69,20 +71,84 @@ const (
 	PresetBalanced = "balanced"
 	// PresetQuality turns off PetitLyrics for stricter timing and song accuracy.
 	PresetQuality = "quality"
+	// PresetCustom is selected automatically when the user sets a custom provider order.
+	PresetCustom = "custom"
 )
 
 // ChainProviders is the order the chain runs in, and a lower index wins a tie.
 // Word-synced hits end the run, so betterlyrics and lyricsplus lead ahead of
 // petitlyrics because petitlyrics suffers from offset drift and loose matches.
-var ChainProviders = []string{"unison", "betterlyrics", "lyricsplus", "petitlyrics", "kugou", "lrclib"}
+var ChainProviders = []string{"unison", "betterlyrics", "lyricsplus", "petitlyrics", "kugou", "lrclib", "native"}
 
 // ChainOrderForPreset returns the provider query order for preset.
 func ChainOrderForPreset(preset string) []string {
 	if preset == PresetWide {
-		return []string{"unison", "petitlyrics", "betterlyrics", "lyricsplus", "kugou", "lrclib"}
+		return []string{"unison", "petitlyrics", "betterlyrics", "lyricsplus", "kugou", "lrclib", "native"}
 	}
 
 	return ChainProviders
+}
+
+// NormalizeOrder returns known ChainProviders in order with duplicates removed,
+// appending any omitted providers in fallback order.
+func NormalizeOrder(order, fallback []string) []string {
+	if len(fallback) == 0 {
+		fallback = ChainProviders
+	}
+	known := make(map[string]bool, len(ChainProviders))
+	for _, p := range ChainProviders {
+		known[p] = true
+	}
+	seen := make(map[string]bool, len(ChainProviders))
+	out := make([]string, 0, len(ChainProviders))
+	for _, raw := range order {
+		p := strings.ToLower(strings.TrimSpace(raw))
+		if known[p] && !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	for _, p := range fallback {
+		if known[p] && !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+
+	return out
+}
+
+// PromoteOrder returns order with provider placed at index 0.
+func PromoteOrder(order []string, provider string) []string {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	for _, known := range ChainProviders {
+		if known == p {
+			return NormalizeOrder(append([]string{p}, order...), nil)
+		}
+	}
+
+	return NormalizeOrder(order, nil)
+}
+
+// PresetForOrder returns the built-in preset whose chain order matches order
+// given petitLyricsEnabled, or [PresetCustom] when the order is customized.
+func PresetForOrder(order []string, petitLyricsEnabled bool) string {
+	normalized := NormalizeOrder(order, ChainProviders)
+	if petitLyricsEnabled {
+		if slices.Equal(normalized, ChainOrderForPreset(PresetWide)) {
+			return PresetWide
+		}
+		if slices.Equal(normalized, ChainOrderForPreset(PresetBalanced)) {
+			return PresetBalanced
+		}
+
+		return PresetCustom
+	}
+	if slices.Equal(normalized, ChainOrderForPreset(PresetQuality)) {
+		return PresetQuality
+	}
+
+	return PresetCustom
 }
 
 // ChainBudget is the most one whole chain run may take, so a slow provider
@@ -100,11 +166,60 @@ func Fetch(ctx context.Context, h *http.Client, meta TrackMeta, enabled map[stri
 	return FetchOrder(ctx, h, meta, ChainProviders, enabled, log)
 }
 
+// ExtraFetcher queries an application-supplied provider inside the lyric chain.
+type ExtraFetcher func(ctx context.Context, meta TrackMeta) (string, error)
+
+// FetchProvider queries a single named provider within the per-provider timeout.
+func FetchProvider(ctx context.Context, h *http.Client, name string, meta TrackMeta) (string, error) {
+	return fetchWithTimeout(ctx, meta, func(pctx context.Context, m TrackMeta) (string, error) {
+		return fetchOne(pctx, h, name, m)
+	})
+}
+
+func fetchWithTimeout(ctx context.Context, meta TrackMeta, fn ExtraFetcher) (string, error) {
+	timeout := providerTimeout
+	if d, ok := ctx.Deadline(); ok {
+		if remaining := time.Until(d); remaining < timeout {
+			timeout = remaining
+		}
+	}
+	pctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	raw, err := fn(pctx, meta)
+	if err != nil && pctx.Err() != nil {
+		return "", pctx.Err()
+	}
+
+	return raw, err
+}
+
+// ProviderResult records one completed provider attempt from [FetchOrderDetailed].
+type ProviderResult struct {
+	Provider string
+	Raw      string
+	Err      error
+}
+
 // FetchOrder runs the chain in order and returns the winning LRC text and the
 // provider it came from. A word-synced hit ends the run, a line-synced winner
 // waits for something better, and one provider's failure never fails the chain.
 // Debug lines go to log; nil means the default logger.
 func FetchOrder(ctx context.Context, h *http.Client, meta TrackMeta, order []string, enabled map[string]bool, log *slog.Logger) (string, string, error) {
+	best, bestSource, _, err := FetchOrderDetailed(ctx, h, meta, order, enabled, log)
+
+	return best, bestSource, err
+}
+
+// FetchOrderDetailed runs the chain in order and returns the winning LRC text,
+// the winning provider, and every completed attempt made before stopping.
+func FetchOrderDetailed(ctx context.Context, h *http.Client, meta TrackMeta, order []string, enabled map[string]bool, log *slog.Logger) (string, string, []ProviderResult, error) {
+	return FetchOrderWithExtras(ctx, h, meta, order, enabled, nil, log)
+}
+
+// FetchOrderWithExtras runs the chain in order with optional custom fetchers
+// (such as source-native lyrics) overriding built-in lookup functions by name.
+func FetchOrderWithExtras(ctx context.Context, h *http.Client, meta TrackMeta, order []string, enabled map[string]bool, extras map[string]ExtraFetcher, log *slog.Logger) (string, string, []ProviderResult, error) {
 	if len(order) == 0 {
 		order = ChainProviders
 	}
@@ -121,6 +236,7 @@ func FetchOrder(ctx context.Context, h *http.Client, meta TrackMeta, order []str
 	}
 
 	best, bestSource, bestQ := "", "", 0
+	var tried []ProviderResult
 	for _, name := range order {
 		if enabled != nil && !enabled[name] {
 			log.Debug("lyrics: provider disabled", "provider", name)
@@ -130,15 +246,18 @@ func FetchOrder(ctx context.Context, h *http.Client, meta TrackMeta, order []str
 		if ctx.Err() != nil {
 			break
 		}
-		timeout := providerTimeout
-		if d, ok := ctx.Deadline(); ok {
-			if remaining := time.Until(d); remaining < timeout {
-				timeout = remaining
-			}
+		var (
+			raw string
+			err error
+		)
+		if fn := extras[name]; fn != nil {
+			raw, err = fetchWithTimeout(ctx, meta, fn)
+		} else {
+			raw, err = FetchProvider(ctx, h, name, meta)
 		}
-		pctx, cancel := context.WithTimeout(ctx, timeout)
-		raw, err := fetchOne(pctx, h, name, meta)
-		cancel()
+		if ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			tried = append(tried, ProviderResult{Provider: name, Raw: raw, Err: err})
+		}
 		if err != nil || raw == "" {
 			log.Debug("lyrics: provider missing", "provider", name, "error", err)
 
@@ -152,16 +271,16 @@ func FetchOrder(ctx context.Context, h *http.Client, meta TrackMeta, order []str
 		if bestQ >= 3 {
 			log.Debug("lyrics: word-synced ends the chain", "provider", bestSource, "quality", bestQ)
 
-			return best, bestSource, nil
+			return best, bestSource, tried, nil
 		}
 	}
 	if best == "" {
-		return "", "", fmt.Errorf("lyrics: no provider returned lyrics for %q", meta.Title)
+		return "", "", tried, fmt.Errorf("lyrics: no provider returned lyrics for %q", meta.Title)
 	}
 
 	log.Debug("lyrics: chain winner", "provider", bestSource, "quality", bestQ)
 
-	return best, bestSource, nil
+	return best, bestSource, tried, nil
 }
 
 // fetchOne runs a named provider's query.
@@ -173,6 +292,7 @@ func fetchOne(cxt context.Context, h *http.Client, name string, meta TrackMeta) 
 		"lyricsplus":   fetchLyricsPlus,
 		"kugou":        fetchKuGou,
 		"lrclib":       fetchLrcLib,
+		"native":       func(context.Context, *http.Client, TrackMeta) (string, error) { return "", fmt.Errorf("no lyrics") },
 	}[name]
 	if f == nil {
 		return "", fmt.Errorf("lyrics: unknown provider %q", name)
@@ -443,41 +563,80 @@ type lyricsPlusSylla struct {
 // stage returns.
 func fetchLyricsPlus(ctx context.Context, h *http.Client, meta TrackMeta) (string, error) {
 	for _, pair := range pairs(meta, 2) {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
 		if raw := fetchLyricsPlusMirrors(ctx, h, pair[0], pair[1], meta); raw != "" {
 			return raw, nil
 		}
+	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
 	}
 
 	return fetchBinimum(ctx, h, meta)
 }
 
+// fetchLyricsPlusMirrors races every mirror concurrently so one stalled host
+// cannot burn the provider timeout before healthier mirrors answer.
 func fetchLyricsPlusMirrors(ctx context.Context, h *http.Client, artist, title string, meta TrackMeta) string {
-	for _, base := range lyricsPlusStickyServers() {
-		q := url.Values{}
-		q.Set("title", title)
-		q.Set("artist", artist)
-		if meta.Album != "" {
-			q.Set("album", meta.Album)
-		}
-		if meta.DurationSec > 0 {
-			q.Set("duration", strconv.Itoa(meta.DurationSec))
-		}
-		var resp lyricsPlusResult
-		if err := getJSON(ctx, h, base+"/v2/lyrics/get?"+q.Encode(), &resp); err != nil {
-			continue
-		}
-		raw, err := lyricsPlusToLRC(&resp)
-		if err != nil {
-			continue
-		}
-		lyricsPlusMu.Lock()
-		lyricsPlusSticky = base
-		lyricsPlusMu.Unlock()
-
-		return raw
+	servers := lyricsPlusStickyServers()
+	if len(servers) == 0 {
+		return ""
 	}
+	q := url.Values{}
+	q.Set("title", title)
+	q.Set("artist", artist)
+	if meta.Album != "" {
+		q.Set("album", meta.Album)
+	}
+	if meta.DurationSec > 0 {
+		q.Set("duration", strconv.Itoa(meta.DurationSec))
+	}
+	query := q.Encode()
 
-	return ""
+	mctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	type mirrorHit struct {
+		base string
+		raw  string
+	}
+	hits := make(chan mirrorHit, len(servers))
+	var wg sync.WaitGroup
+	for _, base := range servers {
+		wg.Add(1)
+		go func(base string) {
+			defer wg.Done()
+			var resp lyricsPlusResult
+			if err := getJSON(mctx, h, base+"/v2/lyrics/get?"+query, &resp); err != nil {
+				return
+			}
+			raw, err := lyricsPlusToLRC(&resp)
+			if err != nil || raw == "" {
+				return
+			}
+			select {
+			case hits <- mirrorHit{base: base, raw: raw}:
+			default:
+			}
+		}(base)
+	}
+	go func() {
+		wg.Wait()
+		close(hits)
+	}()
+
+	hit, ok := <-hits
+	if !ok {
+		return ""
+	}
+	cancel()
+	lyricsPlusMu.Lock()
+	lyricsPlusSticky = hit.base
+	lyricsPlusMu.Unlock()
+
+	return hit.raw
 }
 
 // lyricsPlusStickyServers lists the mirrors, the last successful one first.

@@ -144,7 +144,8 @@ export const appSettings = writable<AppSettings>({
     videoQuality: "480p",
     lyrics: {
       providerPreset: "balanced",
-      providers: { unison: true, betterlyrics: true, lyricsplus: true, petitlyrics: true, kugou: true, lrclib: true },
+      switchSelectAction: "select",
+      providers: { unison: true, betterlyrics: true, lyricsplus: true, petitlyrics: true, kugou: true, lrclib: true, native: true },
       petitLyricsDelayMs: 0,
       saveLocation: "lyrics",
       folder: "",

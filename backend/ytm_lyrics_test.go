@@ -214,7 +214,7 @@ func TestLyricsChainFallsThroughToTheSheetTier(t *testing.T) {
 		},
 	)
 	for name := range svc.appSettings.Playback.Lyrics.Providers {
-		svc.appSettings.Playback.Lyrics.Providers[name] = false
+		svc.appSettings.Playback.Lyrics.Providers[name] = name == "native"
 	}
 
 	cancel, done := startLyricsFetch(svc, "ytm:abc123", "abc123", lyrics.TrackMeta{Title: "Song"})

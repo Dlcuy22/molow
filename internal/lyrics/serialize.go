@@ -35,7 +35,7 @@ func Serialize(doc *Document) string {
 	}
 
 	for _, line := range doc.Lines {
-		if line.TimeMs < 0 {
+		if !doc.Synced || line.TimeMs < 0 {
 			b.WriteString(line.Text)
 			b.WriteByte('\n')
 

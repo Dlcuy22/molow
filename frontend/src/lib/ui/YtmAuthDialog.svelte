@@ -10,6 +10,7 @@
     reSignInWithCookieHeader,
     reSignInWithWindow,
   } from "../auth";
+  import { dialogOut, scrimOut } from "../motion";
 
   let cookieInput = $state("");
   let browserBtn = $state<HTMLButtonElement | null>(null);
@@ -38,11 +39,13 @@
 
 {#if target}
   <div
+    out:scrimOut
     class="motion-scrim fixed inset-0 z-[60] grid place-items-center bg-black/50 p-4"
     role="presentation"
     onpointerdown={handleBackdropPointerDown}
   >
     <div
+      out:dialogOut
       class="motion-dialog w-[min(440px,calc(100vw-32px))] rounded-lg border border-line bg-surface p-5 shadow-menu"
       role="dialog"
       aria-modal="true"

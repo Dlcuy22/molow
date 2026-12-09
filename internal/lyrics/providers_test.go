@@ -2,10 +2,12 @@ package lyrics
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -330,5 +332,138 @@ func TestFetchOrderPresetWideVsBalanced(t *testing.T) {
 	}
 	if _, src, err := FetchOrder(context.Background(), testClient(t), meta, ChainOrderForPreset(PresetWide), nil, slog.Default()); err != nil || src != "petitlyrics" {
 		t.Fatalf("wide source = (%q, %v), want petitlyrics", src, err)
+	}
+}
+
+func TestFetchOrderDetailedRecordsAllTriedAttempts(t *testing.T) {
+	unison := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	lrclib := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"syncedLyrics":"[00:01.00]line hit\n"}`))
+	}))
+	better := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"ttml":` + strconv.Quote(wordTTML) + `}`))
+	}))
+	t.Cleanup(unison.Close)
+	t.Cleanup(lrclib.Close)
+	t.Cleanup(better.Close)
+
+	restore := swapEndpoints(map[string]string{
+		"unison":       unison.URL,
+		"lrclib":       lrclib.URL + "?",
+		"betterlyrics": better.URL,
+	})
+	defer restore()
+
+	meta := TrackMeta{Title: "Song", Artist: "Artist", DurationSec: 180}
+	order := []string{"unison", "lrclib", "betterlyrics", "petitlyrics"}
+	raw, winner, tried, err := FetchOrderDetailed(context.Background(), testClient(t), meta, order, nil, slog.Default())
+	if err != nil || winner != "betterlyrics" || raw == "" {
+		t.Fatalf("FetchOrderDetailed = (%d bytes, %q, %v), want betterlyrics", len(raw), winner, err)
+	}
+	if len(tried) != 3 {
+		t.Fatalf("tried len = %d (%+v), want 3 stopped at word-synced hit", len(tried), tried)
+	}
+	if tried[0].Provider != "unison" || tried[0].Raw != "" {
+		t.Fatalf("tried[0] = %+v, want unison miss", tried[0])
+	}
+	if tried[1].Provider != "lrclib" || !strings.Contains(tried[1].Raw, "line hit") {
+		t.Fatalf("tried[1] = %+v, want lrclib line-synced hit recorded", tried[1])
+	}
+	if tried[2].Provider != "betterlyrics" || tried[2].Raw == "" {
+		t.Fatalf("tried[2] = %+v, want betterlyrics hit", tried[2])
+	}
+}
+
+func TestPresetForOrder(t *testing.T) {
+	if got := PresetForOrder(ChainOrderForPreset(PresetBalanced), true); got != PresetBalanced {
+		t.Fatalf("balanced order with petit on = %q, want %q", got, PresetBalanced)
+	}
+	if got := PresetForOrder(ChainOrderForPreset(PresetWide), true); got != PresetWide {
+		t.Fatalf("wide order with petit on = %q, want %q", got, PresetWide)
+	}
+	if got := PresetForOrder(ChainOrderForPreset(PresetQuality), false); got != PresetQuality {
+		t.Fatalf("default order with petit off = %q, want %q", got, PresetQuality)
+	}
+	if got := PresetForOrder(ChainOrderForPreset(PresetWide), false); got != PresetCustom {
+		t.Fatalf("wide order with petit off = %q, want %q", got, PresetCustom)
+	}
+	if got := PresetForOrder([]string{"kugou", "unison"}, true); got != PresetCustom {
+		t.Fatalf("custom order with petit on = %q, want %q", got, PresetCustom)
+	}
+	if got := PresetForOrder([]string{"kugou", "unison"}, false); got != PresetCustom {
+		t.Fatalf("custom order with petit off = %q, want %q", got, PresetCustom)
+	}
+}
+
+func TestFetchLyricsPlusMirrorsRacesPastStalledMirror(t *testing.T) {
+	stalled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(lyricsPlusResult{
+			Type: "Word",
+			Lyrics: []lyricsPlusSyntax{
+				{
+					Time:     1000,
+					Text:     "hello world",
+					Syllabus: []lyricsPlusSylla{{Time: 1000, Duration: 400, Text: "hello"}, {Time: 1400, Duration: 400, Text: "world"}},
+				},
+			},
+		})
+	}))
+	t.Cleanup(stalled.Close)
+	t.Cleanup(healthy.Close)
+
+	restore := swapEndpoints(nil)
+	defer restore()
+	lyricsPlusMu.Lock()
+	prevSticky := lyricsPlusSticky
+	lyricsPlusSticky = stalled.URL
+	lyricsPlusMu.Unlock()
+	defer func() {
+		lyricsPlusMu.Lock()
+		lyricsPlusSticky = prevSticky
+		lyricsPlusMu.Unlock()
+	}()
+	providersEnd.lyricsPlus = []string{stalled.URL, healthy.URL}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
+	defer cancel()
+	got, err := fetchLyricsPlus(ctx, testClient(t), TrackMeta{Title: "Song", Artist: "Artist"})
+	if err != nil || !strings.Contains(got, "hello world") {
+		t.Fatalf("fetchLyricsPlus = (%q, %v), want healthy mirror hit before stalled mirror times out", got, err)
+	}
+	if sticky := lyricsPlusStickyServers()[0]; sticky != healthy.URL {
+		t.Fatalf("sticky mirror = %q, want healthy mirror %q", sticky, healthy.URL)
+	}
+}
+
+func TestFetchOrderWithExtrasNativeAndSetProviderTag(t *testing.T) {
+	restore := swapEndpoints(map[string]string{"lrclib": ""})
+	defer restore()
+
+	extras := map[string]ExtraFetcher{
+		"native": func(context.Context, TrackMeta) (string, error) {
+			return "[00:01.00]from source\n", nil
+		},
+	}
+	raw, winner, tried, err := FetchOrderWithExtras(
+		context.Background(),
+		testClient(t),
+		TrackMeta{Title: "Song", Artist: "Artist"},
+		[]string{"native"},
+		nil,
+		extras,
+		slog.Default(),
+	)
+	if err != nil || winner != "native" || !strings.Contains(raw, "from source") || len(tried) != 1 {
+		t.Fatalf("FetchOrderWithExtras = (%q, %q, %+v, %v), want native hit", raw, winner, tried, err)
+	}
+
+	retagged := SetProviderTag("[re:molow/ytmusic]\n[00:01.00]line\n", "native")
+	if strings.Contains(retagged, "[re:molow/ytmusic]") || !strings.HasPrefix(retagged, "[re:molow/native]\n") {
+		t.Fatalf("SetProviderTag = %q, want replaced native header", retagged)
 	}
 }

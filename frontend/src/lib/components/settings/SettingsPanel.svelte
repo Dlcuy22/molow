@@ -17,6 +17,7 @@
   import type { CrossfadeSettings, LyricsSettings, SpectrumConfig } from "../../../../bindings/github.com/dlcuy22/molow/backend/models";
   import type { Param } from "../../../../bindings/github.com/dlcuy22/molow/internal/spectrum/models";
   import { fftLabel } from "../../spectrum-fft";
+  import { clearLyricsProbeCache, resolveLyricsProviderPreset } from "../../library";
   import { visualizerBars } from "../../visualizer";
   import DiscordCard from "../DiscordCard.svelte";
   import Switch from "./Switch.svelte";
@@ -316,6 +317,10 @@
   function toggleProvider(name: string, on: boolean) {
     const nextProviders = { ...$appSettings.playback.lyrics.providers, [name]: on };
     if (name === "petitlyrics") {
+      if (providerPreset === "custom") {
+        setLyrics({ providers: nextProviders });
+        return;
+      }
       setLyrics({
         providerPreset: on ? (providerPreset === "quality" ? "balanced" : providerPreset) : "quality",
         providers: nextProviders,
@@ -326,8 +331,12 @@
   }
 
   function selectProviderPreset(preset: string) {
+    if (preset === "custom") {
+      return;
+    }
     setLyrics({
       providerPreset: preset,
+      providerOrder: [],
       providers: {
         ...$appSettings.playback.lyrics.providers,
         petitlyrics: preset !== "quality",
@@ -353,6 +362,7 @@
   async function clearLyricsCache() {
     try {
       const { files, bytes } = await PlayerService.ClearLyricsCache();
+      clearLyricsProbeCache();
       showToast({
         key: "lyrics-cache",
         kind: "message",
@@ -444,12 +454,9 @@
 
   const providers = $derived($appSettings.playback.lyrics.providers ?? {});
   const petitLyricsOn = $derived(providers.petitlyrics ?? true);
-  const providerPreset = $derived(
-    !petitLyricsOn
-      ? "quality"
-      : $appSettings.playback.lyrics.providerPreset === "wide"
-        ? "wide"
-        : "balanced",
+  const providerPreset = $derived(resolveLyricsProviderPreset($appSettings.playback.lyrics));
+  const switchSelectAction = $derived(
+    $appSettings.playback.lyrics.switchSelectAction === "promote" ? "promote" : "select",
   );
   const petitLyricsDelayMs = $derived($appSettings.playback.lyrics.petitLyricsDelayMs ?? 0);
   const saveLocation = $derived($appSettings.playback.lyrics.saveLocation);
@@ -813,8 +820,29 @@
                           { value: "wide", label: "Widest coverange but timings can be off" },
                           { value: "balanced", label: "Better quality and timings but lower coverange" },
                           { value: "quality", label: "Good quality with lowest coverage" },
+                          ...(providerPreset === "custom" ? [{ value: "custom", label: "Custom" }] : []),
                         ]}
                         onchange={(v) => selectProviderPreset(v)}
+                      />
+                    </div>
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow
+                  label="When you select a provider in switch lyrics"
+                  description={null}
+                >
+                  {#snippet control()}
+                    <div class="max-w-[300px]">
+                      <Picker
+                        label={null}
+                        ariaLabel="When you select a provider in switch lyrics"
+                        value={switchSelectAction}
+                        options={[
+                          { value: "select", label: "Just select" },
+                          { value: "promote", label: "Move provider to top of the chain" },
+                        ]}
+                        onchange={(v) => setLyrics({ switchSelectAction: v })}
                       />
                     </div>
                   {/snippet}
@@ -899,6 +927,15 @@
                 >
                   {#snippet control()}
                     <Switch checked={providers.lrclib ?? true} label="LrcLib" onchange={(on) => toggleProvider("lrclib", on)} />
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow
+                  label="Native"
+                  description="Lyrics returned by source like YTM and Navidrome"
+                >
+                  {#snippet control()}
+                    <Switch checked={providers.native ?? true} label="Native" onchange={(on) => toggleProvider("native", on)} />
                   {/snippet}
                 </SettingRow>
 

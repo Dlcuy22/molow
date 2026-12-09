@@ -5,6 +5,7 @@ import {
   instrumentalNoteProgress,
   isRTLText,
   JITTER_HOLD_MS,
+  lyricHasMultiAgent,
   lyricOffsetFor,
   lyricProviderInfo,
   lyricSyncLabel,
@@ -76,6 +77,9 @@ describe("lyricProviderInfo", () => {
       url: "https://betterlyrics.org",
     });
     expect(lyricProviderInfo("ytmusic")?.name).toBe("YouTube Music");
+    expect(lyricProviderInfo("native")?.name).toBe("Native");
+    expect(lyricProviderInfo("native", "ytm:abc123")?.name).toBe("YouTube Music");
+    expect(lyricProviderInfo("native", "navidrome:lib1:song1")?.name).toBe("Navidrome");
     expect(lyricProviderInfo("unknown")).toBeNull();
     expect(lyricProviderInfo(undefined)).toBeNull();
   });
@@ -86,6 +90,13 @@ describe("lyricSyncLabel", () => {
     expect(lyricSyncLabel([{ timeMs: 1000, words: [{ text: "a" }] }], true)).toBe("word synced");
     expect(lyricSyncLabel([{ timeMs: 1000 }], true)).toBe("line synced");
     expect(lyricSyncLabel([{ timeMs: -1 }], false)).toBeNull();
+  });
+});
+
+describe("lyricHasMultiAgent", () => {
+  it("detects secondary singers while ignoring solo and duet-group tags", () => {
+    expect(lyricHasMultiAgent([{ agent: "v1" }, { agent: "v1000" }, { agent: "v2000" }])).toBe(false);
+    expect(lyricHasMultiAgent([{ agent: "v1" }, { agent: "v2" }])).toBe(true);
   });
 });
 

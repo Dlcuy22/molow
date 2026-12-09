@@ -4,6 +4,7 @@
   import MusicNote from "phosphor-svelte/lib/MusicNote";
   import Pause from "phosphor-svelte/lib/Pause";
   import { appSettings, commands, previewConfig, searchYTM } from "../store";
+  import { dialogOut, scrimOut } from "../motion";
   import { artUrl, ytmSearchArtUrl } from "../artwork";
   import { importYTM, libraries, libraryId } from "../library";
   import { matchQueue, hasTags, isPlaylistKind, playlistIDFromQuery, ytmKindLabel, ytmPlaylistResult, ytmResultRow, ytmSubtitle } from "../search";
@@ -634,6 +635,7 @@
 -->
 {#if open}
   <div
+    out:scrimOut
     class="motion-scrim fixed inset-0 z-50 flex justify-center bg-black/50 p-4"
     role="presentation"
     onclick={(e) => {
@@ -641,6 +643,7 @@
     }}
   >
     <div
+      out:dialogOut
       class="motion-dialog mt-[8vh] flex max-h-[70vh] w-full max-w-xl flex-col overflow-hidden rounded-[6px] border border-line bg-surface"
       role="dialog"
       aria-modal="true"

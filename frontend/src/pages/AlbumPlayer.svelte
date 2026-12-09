@@ -2,6 +2,7 @@
   import { untrack } from "svelte";
   import { fade } from "svelte/transition";
   import { Browser } from "@wailsio/runtime";
+  import ArrowsLeftRightIcon from "phosphor-svelte/lib/ArrowsLeftRightIcon";
   import CaretDown from "phosphor-svelte/lib/CaretDown";
   import CornersIn from "phosphor-svelte/lib/CornersIn";
   import CornersOut from "phosphor-svelte/lib/CornersOut";
@@ -15,6 +16,7 @@
   import type { Lyrics, LyricLine, LyricWord } from "../lib/types";
   import { commands, spectrumConfig, appSettings, sessionState, videoBaseUrl, windowMinimized } from "../lib/store";
   import { formatDownloadProgress, formatTime } from "../lib/format";
+import { resolveLyricsProviderOrder } from "../lib/library";
   import { cycleRepeatMode, repeatLabel } from "../lib/repeat";
   import {
     computeSyncAction,
@@ -35,6 +37,7 @@
     JITTER_HOLD_MS,
     lyricOffsetFor,
     lyricProviderInfo,
+    lyricHasMultiAgent,
     lyricSyncLabel,
     nextClockWakeMs,
     reanchorClock,
@@ -51,6 +54,8 @@
   import LoadingSpinner from "../lib/ui/LoadingSpinner.svelte";
   import AlbumPlayerTools from "../lib/ui/AlbumPlayerTools.svelte";
   import AlbumPlayerQueue from "../lib/ui/AlbumPlayerQueue.svelte";
+  import SwitchLyricsModal from "../lib/ui/SwitchLyricsModal.svelte";
+  import { hasActiveModal } from "../lib/motion";
   import { readableAccent } from "../lib/ui/album-player-queue";
 
   let {
@@ -69,6 +74,7 @@
     onseek = (_ms: number) => {},
     onlike = () => {},
     onopenArtist,
+    onlyricschange = (_doc: Lyrics | null) => {},
     oneffects = () => {},
     onsettings = () => {},
     onentered = () => {},
@@ -89,6 +95,7 @@
     onseek?: (ms: number) => void;
     onlike?: () => void;
     onopenArtist?: (path: string, artist: string, artistId: string) => void;
+    onlyricschange?: (doc: Lyrics | null) => void;
     oneffects?: () => void;
     onsettings?: () => void;
     onentered?: () => void;
@@ -455,13 +462,14 @@
     return () => clearInterval(id);
   });
 
-  const lines = $derived(lyrics?.lines ?? []);
-  const providerCredit = $derived(lyricProviderInfo(lyrics?.provider));
-  const syncLabel = $derived(lyrics ? lyricSyncLabel(lines, lyrics.synced) : null);
+  let previewLyrics = $state<Lyrics | null>(null);
+  const displayedLyrics = $derived(previewLyrics ?? lyrics);
+
+  const lines = $derived(displayedLyrics?.lines ?? []);
+  const providerCredit = $derived(lyricProviderInfo(displayedLyrics?.provider, snap.path));
+  const syncLabel = $derived(displayedLyrics ? lyricSyncLabel(lines, displayedLyrics.synced) : null);
   const translateVisible = $derived($sessionState.translateLyrics ?? false);
-  const hasMultiAgent = $derived(
-    lines.some((l) => l.agent && l.agent !== "v1" && l.agent !== "v1000" && l.agent !== "v2000"),
-  );
+  const hasMultiAgent = $derived(lyricHasMultiAgent(lines));
   function lineAlign(agent: string | undefined): "left" | "center" | "right" {
     if (agent === "v1000" || agent === "v2000") {
       return hasMultiAgent ? "center" : "left";
@@ -472,13 +480,13 @@
     return "left";
   }
   const unisonSongUrl = $derived(
-    lyrics?.provider === "unison" && lyrics.unison?.videoId
-      ? `https://unison.betterlyrics.org/song/${encodeURIComponent(lyrics.unison.videoId)}`
+    displayedLyrics?.provider === "unison" && displayedLyrics.unison?.videoId
+      ? `https://unison.betterlyrics.org/song/${encodeURIComponent(displayedLyrics.unison.videoId)}`
       : providerCredit?.url,
   );
   const unisonCuratorUrl = $derived(
-    lyrics?.provider === "unison" && lyrics.unison?.submitterKey
-      ? `https://unison.betterlyrics.org/curator/${encodeURIComponent(lyrics.unison.submitterKey)}`
+    displayedLyrics?.provider === "unison" && displayedLyrics.unison?.submitterKey
+      ? `https://unison.betterlyrics.org/curator/${encodeURIComponent(displayedLyrics.unison.submitterKey)}`
       : null,
   );
 
@@ -531,7 +539,7 @@
   });
 
   const lyricOffsetMs = $derived(
-    lyricOffsetFor(lyrics?.provider, $appSettings.playback.lyrics.petitLyricsDelayMs),
+    lyricOffsetFor(displayedLyrics?.provider, $appSettings.playback.lyrics.petitLyricsDelayMs),
   );
 
   // Cap word-sweep DOM writes to ~30 fps and sleep rAF between words/lines so
@@ -732,10 +740,12 @@
     });
   });
 
+  const lyricsPaneActive = $derived(lyricsVisible || previewLyrics !== null);
+
   $effect(() => {
     stopClock();
-    if (!open || !lyricsVisible || snap.state !== "playing" || activeSeekTargetMs !== null) {
-      if (lyricsVisible) {
+    if (!open || !lyricsPaneActive || snap.state !== "playing" || activeSeekTargetMs !== null) {
+      if (lyricsPaneActive) {
         untrack(() => syncClock(false, true));
       }
       return;
@@ -796,9 +806,9 @@
   const visualizerFull = $derived($spectrumConfig.enabled && visualizerStyle === "full");
   const centerPlayer = $derived(
     $appSettings.playback.noLyricsBehaviour === "center" &&
-      (!lyricsVisible || (!showSpinner && lines.length === 0)),
+      (!lyricsPaneActive || (!showSpinner && lines.length === 0)),
   );
-  const lyricsPaneHidden = $derived(!lyricsVisible || centerPlayer);
+  const lyricsPaneHidden = $derived(!lyricsPaneActive || centerPlayer);
   const queueAccent = $derived(readableAccent(stops[0]));
   const openQueueArtist = $derived(
     onopenArtist ? (path: string, artist: string) => onopenArtist(path, artist, "") : undefined,
@@ -942,9 +952,9 @@
     if (armKeys.has(e.key)) beginUserScroll();
   }
 
-  // A fresh track clears any browse session and any flight in progress.
+  // A fresh track or preview switch clears any browse session and any flight in progress.
   $effect(() => {
-    void lyrics;
+    void displayedLyrics;
     endUserScroll();
     stopGlide();
   });
@@ -964,7 +974,8 @@
   // the user is not browsing. Clicks are handled by their own handler, which
   // seeks first, so the line the user chose has become the active one.
   $effect(() => {
-    if (!lyricsVisible) {
+    void displayedLyrics;
+    if (!lyricsPaneActive) {
       stopGlide();
       return;
     }
@@ -979,7 +990,7 @@
   // width or while the padding ease wraps lines, so the viewport never jumps
   // or drifts off the active line.
   function anchorActiveLyric() {
-    if (!lyricsVisible || userScrolling || showSpinner || glideRaf !== undefined) return;
+    if (!lyricsPaneActive || userScrolling || showSpinner || glideRaf !== undefined) return;
     const el = pairEls[active];
     if (el && el.isConnected) {
       snapCenterOn(el);
@@ -992,7 +1003,7 @@
     if (nextQueue === prevQueueVisible) return;
     prevQueueVisible = nextQueue;
     untrack(() => {
-      if (!lyricsVisible || userScrolling || showSpinner) return;
+      if (!lyricsPaneActive || userScrolling || showSpinner) return;
       const el = pairEls[active];
       if (el && el.isConnected) {
         snapCenterOn(el);
@@ -1023,10 +1034,19 @@
   let cursorIdle = $state(false);
   let cursorTimer: ReturnType<typeof setTimeout> | undefined;
 
+  const modalBlockingIdle = () => switchLyricsModalOpen || hasActiveModal();
+
   function wakeCursor() {
     cursorIdle = false;
     clearTimeout(cursorTimer);
-    cursorTimer = setTimeout(() => (cursorIdle = true), CURSOR_IDLE_MS);
+    if (modalBlockingIdle()) {
+      return;
+    }
+    cursorTimer = setTimeout(() => {
+      if (!modalBlockingIdle()) {
+        cursorIdle = true;
+      }
+    }, CURSOR_IDLE_MS);
   }
 
   let sheetEl = $state<HTMLDivElement | null>(null);
@@ -1081,11 +1101,37 @@
     return cancelEnterRaf;
   });
 
+  let switchLyricsModalOpen = $state(false);
+  const lyricsProviderOrder = $derived(
+    resolveLyricsProviderOrder($appSettings.playback.lyrics),
+  );
+  let switchLyricsToolsMenu = $derived({
+    lyrics: [
+      {
+        kind: "item" as const,
+        label: "Switch lyrics",
+        icon: ArrowsLeftRightIcon,
+        weight: "regular" as const,
+        run: () => {
+          switchLyricsModalOpen = true;
+        },
+      },
+    ],
+  });
+
   // The idle clock runs from the moment the sheet is up and is torn down with
   // it, so a closing sheet never leaves the pointer hidden.
   wakeCursor();
   $effect(() => {
-    if (!open) wakeCursor();
+    void switchLyricsModalOpen;
+    wakeCursor();
+  });
+  $effect(() => {
+    if (!open) {
+      wakeCursor();
+      switchLyricsModalOpen = false;
+      previewLyrics = null;
+    }
     return () => clearTimeout(cursorTimer);
   });
 </script>
@@ -1123,7 +1169,7 @@
   bind:this={sheetEl}
   class="album-sheet relative h-full w-full overflow-clip text-fg"
   class:open
-  class:cursor-idle={cursorIdle}
+  class:cursor-idle={cursorIdle && !switchLyricsModalOpen}
   style="background:{background}; --video-fs-duration:{VIDEO_FULLSCREEN_DURATION_MS}ms"
   onanimationend={handleSheetAnimationEnd}
   ontransitionend={handleSheetTransitionEnd}
@@ -1598,23 +1644,24 @@
             </div>
           {/each}
           {#if providerCredit}
+            {@const creditUrl = unisonSongUrl || providerCredit.url}
             <p class="mt-6 text-center text-[13px] text-fg/50">
               Lyrics provided by
-              <a
-                href={unisonSongUrl ?? providerCredit.url}
+              {#if creditUrl}<a
+                href={creditUrl}
                 class="underline decoration-fg/30 underline-offset-2 transition-colors hover:text-fg/85 hover:decoration-fg/70 focus-visible:rounded-sm focus-visible:text-fg/85 focus-visible:outline focus-visible:outline-1 focus-visible:outline-fg/60"
                 onclick={(e) => {
                   e.preventDefault();
-                  void Browser.OpenURL(unisonSongUrl ?? providerCredit.url);
+                  void Browser.OpenURL(creditUrl);
                 }}
-              >{providerCredit.name}</a>{#if lyrics?.provider === "unison" && lyrics.unison?.submitter}, submitted by {#if unisonCuratorUrl}<a
+              >{providerCredit.name}</a>{:else}{providerCredit.name}{/if}{#if displayedLyrics?.provider === "unison" && displayedLyrics.unison?.submitter}, submitted by {#if unisonCuratorUrl}<a
                 href={unisonCuratorUrl}
                 class="underline decoration-fg/30 underline-offset-2 transition-colors hover:text-fg/85 hover:decoration-fg/70 focus-visible:rounded-sm focus-visible:text-fg/85 focus-visible:outline focus-visible:outline-1 focus-visible:outline-fg/60"
                 onclick={(e) => {
                   e.preventDefault();
                   void Browser.OpenURL(unisonCuratorUrl);
                 }}
-              >{lyrics.unison.submitter}</a>{:else}{lyrics.unison.submitter}{/if}{/if}{#if syncLabel} ({syncLabel}){/if}
+              >{displayedLyrics.unison.submitter}</a>{:else}{displayedLyrics.unison.submitter}{/if}{/if}{#if syncLabel} ({syncLabel}){/if}
             </p>
           {/if}
         </div>
@@ -1648,7 +1695,7 @@
     {/if}
   {/if}
 
-  {#if videoFullscreen && lyricsVisible && active >= 0 && lines[active] && lines[active].text !== instrumentalMark}
+  {#if videoFullscreen && lyricsPaneActive && active >= 0 && lines[active] && lines[active].text !== instrumentalMark}
     {@const activeLine = lines[active]}
     {@const activeTiers = lyricTiers(activeLine)}
     <div
@@ -1693,6 +1740,7 @@
     translucentBg={videoFullscreen}
     onplay={(i) => commands.playIndex(i)}
     onplayUpNext={(i) => commands.playUpNext(i)}
+    onmove={(from, to) => commands.moveQueue(from, to)}
     ontoggleAutoMix={(disabled) => commands.setAutoMixDisabled(disabled)}
     onopenArtist={openQueueArtist}
   />
@@ -1706,11 +1754,33 @@
       translateActive={$sessionState.translateLyrics ?? false}
       {translateLoading}
       visibility={playerToolsVisibility}
+      contextMenus={switchLyricsToolsMenu}
       ontranslatechange={(on) => commands.setTranslateLyrics(on)}
       {oneffects}
       {onsettings}
     />
   </div>
+
+  {#if switchLyricsModalOpen}
+    <SwitchLyricsModal
+      trackPath={snap.path}
+      activeProvider={lyrics?.provider ?? ""}
+      currentDoc={lyrics}
+      providerOrder={lyricsProviderOrder}
+      promoteOnSelect={$appSettings.playback.lyrics.switchSelectAction === "promote"}
+      onpreview={(doc) => {
+        previewLyrics = doc;
+      }}
+      onselected={(doc) => {
+        previewLyrics = null;
+        onlyricschange(doc);
+      }}
+      onclose={() => {
+        previewLyrics = null;
+        switchLyricsModalOpen = false;
+      }}
+    />
+  {/if}
 </div>
 
 <style>

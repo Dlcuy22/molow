@@ -1589,7 +1589,11 @@ func ytmLyricsDocument(sheet *ytm.Lyrics) *lyrics.Document {
 		if line.Text == "" || line.Text == "♪" {
 			continue
 		}
-		doc.Lines = append(doc.Lines, lyrics.Line{TimeMs: line.StartMs, Text: line.Text})
+		timeMs := line.StartMs
+		if !sheet.Synced {
+			timeMs = -1
+		}
+		doc.Lines = append(doc.Lines, lyrics.Line{TimeMs: timeMs, Text: line.Text})
 	}
 
 	return doc

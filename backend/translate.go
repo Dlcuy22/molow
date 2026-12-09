@@ -83,14 +83,10 @@ func (s *PlayerService) translateDocument(ctx context.Context, doc *lyrics.Docum
 	}
 
 	resultDoc := func() *lyrics.Document {
-		return &lyrics.Document{
-			Lines:    out,
-			Synced:   doc.Synced,
-			Source:   doc.Source,
-			Provider: doc.Provider,
-			Language: doc.Language,
-			Unison:   doc.Unison,
-		}
+		copyDoc := *doc
+		copyDoc.Lines = out
+
+		return &copyDoc
 	}
 
 	if len(needIdx) == 0 {

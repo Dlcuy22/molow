@@ -576,10 +576,10 @@ func TestLoadAppSettingsNormalizesTheLyricsGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	lyrics := loadAppSettings(quietLog, "loaded").Playback.Lyrics
-	if len(lyrics.Providers) != 6 {
-		t.Fatalf("providers = %v, want the six chain names", lyrics.Providers)
+	if len(lyrics.Providers) != 7 {
+		t.Fatalf("providers = %v, want the seven chain names", lyrics.Providers)
 	}
-	for _, name := range []string{"unison", "petitlyrics", "betterlyrics", "lyricsplus", "kugou", "lrclib"} {
+	for _, name := range []string{"unison", "petitlyrics", "betterlyrics", "lyricsplus", "kugou", "lrclib", "native"} {
 		if !lyrics.Providers[name] {
 			t.Fatalf("provider %q = off, want the all-on default", name)
 		}
@@ -645,6 +645,9 @@ func TestLyricsProviderPresetDefaultsAndNormalization(t *testing.T) {
 	if got := defaultAppSettings().Playback.Lyrics.ProviderPreset; got != lyrics.PresetBalanced {
 		t.Fatalf("default providerPreset = %q, want %q", got, lyrics.PresetBalanced)
 	}
+	if got := defaultAppSettings().Playback.Lyrics.SwitchSelectAction; got != lyricSwitchSelectOnly {
+		t.Fatalf("default switchSelectAction = %q, want %q", got, lyricSwitchSelectOnly)
+	}
 
 	svc := newPlayerService()
 	svc.player = newFakePlayer()
@@ -679,6 +682,29 @@ func TestLyricsProviderPresetDefaultsAndNormalization(t *testing.T) {
 	}
 	if saved.Playback.Lyrics.ProviderPreset != lyrics.PresetQuality {
 		t.Fatalf("providerPreset with petitlyrics=false = %q, want %q", saved.Playback.Lyrics.ProviderPreset, lyrics.PresetQuality)
+	}
+
+	// Custom provider order sets preset to custom and survives toggling petitlyrics.
+	custom := svc.AppSettings()
+	custom.Playback.Lyrics.ProviderOrder = []string{"kugou", "unison"}
+	saved, err = svc.SetAppSettings(custom)
+	if err != nil {
+		t.Fatalf("SetAppSettings custom: %v", err)
+	}
+	if saved.Playback.Lyrics.ProviderPreset != lyrics.PresetCustom {
+		t.Fatalf("providerPreset with custom order = %q, want %q", saved.Playback.Lyrics.ProviderPreset, lyrics.PresetCustom)
+	}
+
+	// Setting order equal to a built-in preset snaps back to that preset instead of custom.
+	snapBack := svc.AppSettings()
+	snapBack.Playback.Lyrics.Providers["petitlyrics"] = true
+	snapBack.Playback.Lyrics.ProviderOrder = lyrics.ChainOrderForPreset(lyrics.PresetWide)
+	saved, err = svc.SetAppSettings(snapBack)
+	if err != nil {
+		t.Fatalf("SetAppSettings snapBack: %v", err)
+	}
+	if saved.Playback.Lyrics.ProviderPreset != lyrics.PresetWide || len(saved.Playback.Lyrics.ProviderOrder) != 0 {
+		t.Fatalf("snapBack = (preset=%q, order=%v), want wide with empty custom order", saved.Playback.Lyrics.ProviderPreset, saved.Playback.Lyrics.ProviderOrder)
 	}
 }
 

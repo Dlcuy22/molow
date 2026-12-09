@@ -64,6 +64,27 @@ type Document struct {
 	Provider string        `json:"provider,omitempty"`
 	Language string        `json:"language,omitempty"`
 	Unison   *UnisonCredit `json:"unison,omitempty"`
+	Pinned   bool          `json:"pinned,omitempty"`
+}
+
+// ParseDocument parses an LRC string into a Document with duplicate-time pairs
+// merged and metadata headers populated.
+func ParseDocument(src string) (*Document, error) {
+	lines, synced, err := Parse(src)
+	if err != nil {
+		return nil, err
+	}
+	provider, lang, unison := ParseMeta(src)
+	lines = pairDuplicateTimes(lines)
+
+	return &Document{
+		Lines:    lines,
+		Synced:   synced,
+		Provider: provider,
+		Language: lang,
+		Unison:   unison,
+		Pinned:   hasPinnedTag(src),
+	}, nil
 }
 
 // Load finds the lyric file for mediaPath and parses it. A missing file is
@@ -77,25 +98,18 @@ func Load(mediaPath string, extraDirs ...string) (*Document, error) {
 		return nil, nil
 	}
 
-	lines, synced, provider, lang, unison, err := parse(main)
+	doc, err := parse(main)
 	if err != nil {
 		return nil, err
 	}
 	if translation != "" {
-		if extra, _, _, _, _, err := parse(translation); err == nil {
-			mergeTranslation(lines, extra)
+		if extra, err := parse(translation); err == nil {
+			mergeTranslation(doc.Lines, extra.Lines)
 		}
 	}
-	lines = pairDuplicateTimes(lines)
+	doc.Source = main
 
-	return &Document{
-		Lines:    lines,
-		Synced:   synced,
-		Source:   main,
-		Provider: provider,
-		Language: lang,
-		Unison:   unison,
-	}, nil
+	return doc, nil
 }
 
 // LoadRef is the local-file lookup for a reference the music folders do not
@@ -108,20 +122,13 @@ func LoadRef(id string, dirs []string) (*Document, error) {
 		return nil, nil
 	}
 
-	lines, synced, provider, lang, unison, err := parse(main)
+	doc, err := parse(main)
 	if err != nil {
 		return nil, err
 	}
-	lines = pairDuplicateTimes(lines)
+	doc.Source = main
 
-	return &Document{
-		Lines:    lines,
-		Synced:   synced,
-		Source:   main,
-		Provider: provider,
-		Language: lang,
-		Unison:   unison,
-	}, nil
+	return doc, nil
 }
 
 // Write stores raw lyric text at path, atomically. Sidecar writes go through
@@ -185,6 +192,7 @@ var (
 
 const (
 	providerTagPrefix        = "[re:molow/"
+	pinnedTag                = "[molow-pinned:1]"
 	langTagPrefix            = "[lang:"
 	unisonVideoTagPrefix     = "[unison-video:"
 	unisonSubmitterTagPrefix = "[unison-submitter:"
@@ -203,6 +211,38 @@ func TagProvider(raw, provider string) string {
 	}
 
 	return providerTagPrefix + provider + "]\n" + raw
+}
+
+// SetProviderTag ensures raw carries an explicit `[re:molow/<provider>]` header,
+// replacing any existing provider tag when one is already present.
+func SetProviderTag(raw, provider string) string {
+	raw = strings.TrimSpace(raw)
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	if raw == "" || provider == "" {
+		return raw
+	}
+	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
+	filtered := make([]string, 0, len(lines))
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if len(trimmed) > len(providerTagPrefix)+1 && strings.EqualFold(trimmed[:len(providerTagPrefix)], providerTagPrefix) && strings.HasSuffix(trimmed, "]") {
+			continue
+		}
+		filtered = append(filtered, line)
+	}
+
+	return providerTagPrefix + provider + "]\n" + strings.TrimSpace(strings.Join(filtered, "\n"))
+}
+
+// TagPinned marks an LRC sheet as explicitly selected by the user so global
+// provider toggles do not discard a manual per-track choice.
+func TagPinned(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || hasPinnedTag(raw) {
+		return raw
+	}
+
+	return pinnedTag + "\n" + raw
 }
 
 // ParseMeta reads provider, language, and Unison attribution metadata tags from src.
@@ -241,19 +281,23 @@ func ParseMeta(src string) (provider, lang string, unison *UnisonCredit) {
 	return provider, lang, unison
 }
 
-func parse(path string) ([]Line, bool, string, string, *UnisonCredit, error) {
+func parse(path string) (*Document, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, false, "", "", nil, err
+		return nil, err
 	}
-	src := string(raw)
-	lines, synced, err := Parse(src)
-	if err != nil {
-		return nil, false, "", "", nil, err
-	}
-	provider, lang, unison := ParseMeta(src)
 
-	return lines, synced, provider, lang, unison, nil
+	return ParseDocument(string(raw))
+}
+
+func hasPinnedTag(src string) bool {
+	for _, line := range strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n") {
+		if strings.EqualFold(strings.TrimSpace(line), pinnedTag) {
+			return true
+		}
+	}
+
+	return false
 }
 
 func parseExplicitProvider(src string) string {

@@ -385,5 +385,7 @@ export function menuItemsFor(target: MenuTarget, deps: MenuDeps): MenuItem[] {
       return upNextTrackItems(target, deps);
     case "queueEmpty":
       return queueEmptyItems(deps);
+    case "playerTool":
+      return target.items ?? [];
   }
 }

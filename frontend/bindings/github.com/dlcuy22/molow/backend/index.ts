@@ -26,6 +26,7 @@ export type {
     LibraryProgress,
     LogFileClear,
     LyricsCacheClear,
+    LyricsProviderCandidate,
     LyricsSettings,
     NavidromeConfigInfo,
     Options,

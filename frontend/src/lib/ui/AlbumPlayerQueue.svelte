@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
+  import Play from "phosphor-svelte/lib/Play";
   import type { QueueRow } from "../../../bindings/github.com/dlcuy22/molow/backend/models";
   import Cover from "./Cover.svelte";
   import CoverBars from "./CoverBars.svelte";
@@ -8,6 +9,16 @@
   import { computeVirtualRange, rowScrollTopForCenter, type VirtualRange } from "./album-player-queue";
   import { contextMenu, openContextMenu } from "./context-menu.svelte";
   import { isLiked } from "../library";
+  import {
+    beginSlotDrag,
+    classifyPendingDrag,
+    DRAG_HOLD_MS,
+    moveItem,
+    reorderFlip,
+    stepSlotDrag,
+    type PendingSlotDrag,
+    type VerticalDragSession,
+  } from "./vertical-reorder";
 
   let {
     open = false,
@@ -24,6 +35,7 @@
     translucentBg = false,
     onplay = (_index: number) => {},
     onplayUpNext = (_index: number) => {},
+    onmove = (_from: number, _to: number) => {},
     ontoggleAutoMix = (_disabled: boolean) => {},
     onopenArtist,
   }: {
@@ -41,6 +53,7 @@
     translucentBg?: boolean;
     onplay?: (index: number) => void;
     onplayUpNext?: (index: number) => void;
+    onmove?: (from: number, to: number) => void;
     ontoggleAutoMix?: (disabled: boolean) => void;
     onopenArtist?: (path: string, artist: string) => void;
   } = $props();
@@ -51,18 +64,205 @@
     "mask-image: linear-gradient(to bottom, #000 calc(100% - 96px), transparent 100%)",
   ].join("; ");
 
+  const rowKey = (row: QueueRow) => `${row.index}:${row.path}`;
+
   let rendered = $state(untrack(() => open));
   let animating = $state(false);
   let paneEl: HTMLElement | undefined = $state();
   let listEl: HTMLDivElement | undefined = $state();
+  let queueRowsEl: HTMLDivElement | undefined = $state();
   let lastOpen = untrack(() => open);
   let wasOpen = false;
+  let displayRows = $state<QueueRow[]>(untrack(() => rows));
+  let lastRowsProp: readonly QueueRow[] = untrack(() => rows);
+  let pendingSyncTimer: ReturnType<typeof setTimeout> | undefined;
+  let pressedKey = $state<string | null>(null);
+  let draggingKey = $state<string | null>(null);
+  let suppressHoverPath = $state<string | null>(null);
+  let dragTranslateY = $state(0);
+  let dragSession: VerticalDragSession | null = null;
+  let pendingDrag: PendingSlotDrag | null = null;
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
+  let suppressCoverClick = false;
   let range = $state<VirtualRange>(computeVirtualRange(untrack(() => rows.length), 0, 0));
 
-  const activeIndex = $derived(rows.findIndex((r) => r.active));
-  const visibleRows = $derived(rows.slice(range.start, range.end));
+  const dragging = $derived(draggingKey !== null);
+  const activeIndex = $derived(displayRows.findIndex((r) => r.active));
+  const visibleRows = $derived(displayRows.slice(range.start, range.end));
+
+  $effect(() => {
+    const incoming = rows;
+    if (incoming === lastRowsProp) {
+      return;
+    }
+    lastRowsProp = incoming;
+    if (untrack(() => draggingKey) !== null) {
+      return;
+    }
+    clearTimeout(pendingSyncTimer);
+    pendingSyncTimer = undefined;
+    displayRows = incoming;
+  });
+
+  $effect(() => {
+    if (typeof document === "undefined") {
+      return;
+    }
+    const prev = document.body.style.cursor;
+    if (dragging) {
+      document.body.style.cursor = "grabbing";
+    }
+    return () => {
+      document.body.style.cursor = prev;
+    };
+  });
+
+  onDestroy(() => {
+    clearTimeout(holdTimer);
+    clearTimeout(pendingSyncTimer);
+  });
+
+  function rowFlip(node: Element, animation: { from: DOMRect; to: DOMRect }) {
+    return reorderFlip(node, animation, dragging);
+  }
+
+  function clearPending() {
+    clearTimeout(holdTimer);
+    holdTimer = undefined;
+    pendingDrag = null;
+    pressedKey = null;
+  }
+
+  function activateDrag(clientY: number) {
+    if (!pendingDrag || !queueRowsEl) {
+      clearPending();
+      return;
+    }
+    const { key, index } = pendingDrag;
+    clearPending();
+    const session = beginSlotDrag(
+      queueRowsEl,
+      ":scope > div[data-drag-key]",
+      key,
+      clientY,
+      index,
+    );
+    if (!session) {
+      return;
+    }
+    dragSession = session;
+    draggingKey = key;
+    dragTranslateY = 0;
+  }
+
+  function startDrag(e: PointerEvent, key: string, fullIndex: number) {
+    if (e.button !== 0 || !queueRowsEl || displayRows.length < 2) {
+      return;
+    }
+    e.stopPropagation();
+    suppressHoverPath = null;
+    clearPending();
+    pendingDrag = {
+      key,
+      index: fullIndex,
+      startX: e.clientX,
+      startY: e.clientY,
+      clientY: e.clientY,
+    };
+    pressedKey = key;
+    holdTimer = setTimeout(() => {
+      if (pendingDrag) {
+        activateDrag(pendingDrag.clientY);
+      }
+    }, DRAG_HOLD_MS);
+  }
+
+  function onPointerMove(e: PointerEvent) {
+    if (pendingDrag && draggingKey === null) {
+      pendingDrag.clientY = e.clientY;
+      const decision = classifyPendingDrag(pendingDrag, e.clientX, e.clientY);
+      if (decision === "cancel") {
+        clearPending();
+        return;
+      }
+      if (decision === "start") {
+        activateDrag(e.clientY);
+      } else {
+        return;
+      }
+    }
+    if (!dragSession || draggingKey === null) {
+      return;
+    }
+    const visibleIdx = visibleRows.findIndex((row) => rowKey(row) === draggingKey);
+    if (visibleIdx < 0) {
+      return;
+    }
+    const { targetIdx, translateY } = stepSlotDrag(dragSession, visibleIdx, e.clientY);
+    if (targetIdx !== visibleIdx) {
+      const fromFullIdx = range.start + visibleIdx;
+      const toFullIdx = range.start + targetIdx;
+      displayRows = moveItem(displayRows, fromFullIdx, toFullIdx);
+    }
+    dragTranslateY = translateY;
+  }
+
+  function stopDrag(commit = true) {
+    const hadPending = pendingDrag !== null;
+    clearPending();
+    if (!dragSession) {
+      if (hadPending && !commit) {
+        suppressCoverClick = false;
+      }
+      return;
+    }
+    const session = dragSession;
+    const targetIdx = displayRows.findIndex((row) => rowKey(row) === session.key);
+    const changed = targetIdx >= 0 && targetIdx !== session.startIndex;
+    const droppedPath = targetIdx >= 0 ? displayRows[targetIdx].path : null;
+
+    dragSession = null;
+    draggingKey = null;
+    dragTranslateY = 0;
+    suppressHoverPath = droppedPath;
+
+    // Release after an active hold/drag should never fire click-to-play.
+    suppressCoverClick = true;
+    requestAnimationFrame(() => {
+      suppressCoverClick = false;
+    });
+
+    if (commit && changed) {
+      clearTimeout(pendingSyncTimer);
+      pendingSyncTimer = setTimeout(() => {
+        pendingSyncTimer = undefined;
+        displayRows = rows;
+      }, 600);
+      onmove(session.startIndex, targetIdx);
+    } else if (!commit && changed) {
+      displayRows = rows;
+    }
+  }
+
+  function onHandleKey(e: KeyboardEvent, fullIndex: number) {
+    let targetIdx = -1;
+    if (e.key === "ArrowUp" && fullIndex > 0) {
+      targetIdx = fullIndex - 1;
+    } else if (e.key === "ArrowDown" && fullIndex < displayRows.length - 1) {
+      targetIdx = fullIndex + 1;
+    }
+    if (targetIdx < 0) {
+      return;
+    }
+    e.preventDefault();
+    displayRows = moveItem(displayRows, fullIndex, targetIdx);
+    onmove(fullIndex, targetIdx);
+  }
 
   function syncRange(total: number) {
+    if (dragSession) {
+      return;
+    }
     const next = computeVirtualRange(total, listEl?.scrollTop ?? 0, listEl?.clientHeight ?? 0);
     if (
       next.start !== range.start ||
@@ -77,7 +277,7 @@
   $effect(() => {
     const list = listEl;
     const isRendered = rendered;
-    const total = rows.length;
+    const total = displayRows.length;
     if (!isRendered || !list) {
       syncRange(total);
       return;
@@ -151,7 +351,7 @@
       }
       return;
     }
-    if (untrack(() => contextMenu.open)) {
+    if (untrack(() => contextMenu.open || draggingKey !== null)) {
       return;
     }
     const list = listEl;
@@ -160,7 +360,7 @@
       return;
     }
     const rafId = requestAnimationFrame(() => {
-      if (!list.isConnected || contextMenu.open) {
+      if (!list.isConnected || contextMenu.open || draggingKey !== null) {
         return;
       }
       const top = rowScrollTopForCenter(idx, total, list.clientHeight);
@@ -212,6 +412,13 @@
   }
 </script>
 
+<svelte:window
+  onpointermove={onPointerMove}
+  onpointerup={() => stopDrag(true)}
+  onpointercancel={() => stopDrag(false)}
+  onblur={() => stopDrag(false)}
+/>
+
 {#if rendered}
   <aside
     bind:this={paneEl}
@@ -246,88 +453,136 @@
         class="scroll-none h-full overflow-y-auto overscroll-contain pr-5"
         style={fadeBottom ? listFade : ""}
       >
-        {#if rows.length === 0}
+        {#if displayRows.length === 0}
           <p class="px-2 pt-2 text-[12px] text-fg/50">Nothing in the queue.</p>
         {:else}
-          {#snippet trackRow(row: QueueRow, allowActive: boolean, handleClick: () => void, menuKind: "queueTrack" | "upNextTrack")}
-            {@const label = row.title || row.name}
-            {@const isActive = allowActive && row.active}
-            <button
-              type="button"
-              class="flex h-[52px] w-full shrink-0 cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left transition-colors hover:bg-fg/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {isActive
-                ? 'bg-fg/[0.08]'
-                : ''}"
-              aria-current={isActive ? "true" : undefined}
-              onclick={handleClick}
-              oncontextmenu={(e) => openRowMenu(e, row, menuKind)}
-            >
-              <span class="relative shrink-0">
-                <Cover id={row.coverId} path={row.path} size={40} radius={6} />
-                {#if isActive && showCoverBars}
+          {#snippet trackContent(row: QueueRow, isActive: boolean)}
+            <span class="min-w-0 flex-1">
+              <span
+                class="block {isActive ? 'text-fg' : 'text-fg/92'}"
+                style={isActive && accent ? `color: ${accent}` : undefined}
+              >
+                {#if isActive}
+                  <Marquee
+                    text={row.title || row.name}
+                    class="font-display text-[13px] font-semibold leading-tight"
+                  />
+                {:else}
                   <span
-                    class="absolute inset-0 grid place-items-center rounded-[6px] text-white"
-                    aria-hidden="true"
+                    class="block truncate font-display text-[13px] font-semibold leading-tight"
+                    title={row.title || row.name}
                   >
-                    {#if playing}
-                      <CoverBars {playing} useSpectrum={useSpectrumBars} />
-                    {/if}
+                    {row.title || row.name}
                   </span>
                 {/if}
               </span>
-
-              <span class="min-w-0 flex-1">
+              {#if onopenArtist && row.path.startsWith("ytm:") && row.artist}
                 <span
-                  class="block {isActive ? 'text-fg' : 'text-fg/92'}"
-                  style={isActive && accent ? `color: ${accent}` : undefined}
-                >
-                  {#if isActive}
-                    <Marquee
-                      text={label}
-                      class="font-display text-[13px] font-semibold leading-tight"
-                    />
-                  {:else}
-                    <span
-                      class="block truncate font-display text-[13px] font-semibold leading-tight"
-                      title={label}
-                    >
-                      {label}
-                    </span>
-                  {/if}
-                </span>
-                {#if onopenArtist && row.path.startsWith("ytm:") && row.artist}
-                  <span
-                    role="link"
-                    tabindex="0"
-                    class="mt-0.5 block w-fit max-w-full cursor-pointer truncate text-[11px] leading-tight text-fg/55 transition-colors hover:text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                    onclick={(e) => {
+                  role="link"
+                  tabindex="0"
+                  class="mt-0.5 block w-fit max-w-full cursor-pointer truncate text-[11px] leading-tight text-fg/55 transition-colors hover:text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    onopenArtist(row.path, row.artist);
+                  }}
+                  onkeydown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
                       e.stopPropagation();
                       onopenArtist(row.path, row.artist);
-                    }}
-                    onkeydown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        onopenArtist(row.path, row.artist);
-                      }
-                    }}
-                  >
-                    {row.artist}
-                  </span>
-                {:else}
-                  <span class="mt-0.5 block truncate text-[11px] leading-tight text-fg/55">
-                    {row.artist}
-                  </span>
-                {/if}
-              </span>
-            </button>
+                    }
+                  }}
+                >
+                  {row.artist}
+                </span>
+              {:else}
+                <span class="mt-0.5 block truncate text-[11px] leading-tight text-fg/55">
+                  {row.artist}
+                </span>
+              {/if}
+            </span>
           {/snippet}
 
           <div
+            bind:this={queueRowsEl}
+            role="list"
             class="flex flex-col gap-0.5"
             style="padding-top: {range.topPad}px; padding-bottom: {range.bottomPad}px;"
           >
-            {#each visibleRows as row (row.index + ":" + row.path)}
-              {@render trackRow(row, true, () => onplay(row.index), "queueTrack")}
+            {#each visibleRows as row, localIdx (rowKey(row))}
+              {@const key = rowKey(row)}
+              {@const fullIdx = range.start + localIdx}
+              {@const isDragging = draggingKey === key}
+              {@const isPressed = pressedKey === key}
+              {@const isActive = row.active}
+              {@const label = row.title || row.name}
+              <div
+                animate:rowFlip
+                role="listitem"
+                data-drag-key={key}
+                data-dragging={isDragging ? "true" : undefined}
+                class="queue-row group/row relative flex h-[52px] w-full shrink-0 items-center gap-2.5 rounded-lg px-2 {isDragging
+                  ? 'z-10 bg-fg/[0.16]'
+                  : isActive
+                    ? 'bg-fg/[0.08]'
+                    : 'hover:bg-fg/[0.08]'}"
+                style={isDragging
+                  ? `transform: translate3d(0, ${dragTranslateY}px, 0) scale(1.01)`
+                  : undefined}
+                aria-current={isActive ? "true" : undefined}
+                onpointerleave={() => {
+                  if (suppressHoverPath === row.path) {
+                    suppressHoverPath = null;
+                  }
+                }}
+                oncontextmenu={(e) => openRowMenu(e, row, "queueTrack")}
+              >
+                <button
+                  type="button"
+                  class="relative shrink-0 touch-none rounded-[6px] transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {isDragging
+                    ? 'cursor-grabbing'
+                    : 'cursor-pointer'} {isPressed ? 'scale-[0.96]' : ''}"
+                  aria-label="Click to play or drag cover to reorder {label}, position {fullIdx + 1} of {displayRows.length}. Use ArrowUp and ArrowDown to move."
+                  title="Click to play, hold & drag to reorder"
+                  onpointerdown={(e) => startDrag(e, key, fullIdx)}
+                  onkeydown={(e) => onHandleKey(e, fullIdx)}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    if (suppressCoverClick) {
+                      suppressCoverClick = false;
+                      return;
+                    }
+                    onplay(row.index);
+                  }}
+                >
+                  <Cover id={row.coverId} path={row.path} size={40} radius={6} />
+                  {#if isActive && showCoverBars}
+                    <span
+                      class="pointer-events-none absolute inset-0 grid place-items-center rounded-[6px] text-white"
+                      aria-hidden="true"
+                    >
+                      {#if playing}
+                        <CoverBars {playing} useSpectrum={useSpectrumBars} />
+                      {/if}
+                    </span>
+                  {:else if !isActive && !dragging && suppressHoverPath !== row.path}
+                    <span
+                      class="pointer-events-none absolute inset-0 grid place-items-center rounded-[6px] bg-black/45 opacity-0 transition-opacity duration-150 group-hover/row:opacity-100"
+                      aria-hidden="true"
+                    >
+                      <Play size="14" weight="fill" class="text-white" />
+                    </span>
+                  {/if}
+                </button>
+
+                <button
+                  type="button"
+                  class="min-w-0 flex-1 cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                  onclick={() => onplay(row.index)}
+                >
+                  {@render trackContent(row, isActive)}
+                </button>
+              </div>
             {/each}
           </div>
 
@@ -360,7 +615,17 @@
               {#if upNext.length > 0}
                 <div class="flex flex-col gap-0.5 pt-0.5">
                   {#each upNext as row (row.index + ":" + row.path)}
-                    {@render trackRow(row, false, () => onplayUpNext(row.index), "upNextTrack")}
+                    <button
+                      type="button"
+                      class="flex h-[52px] w-full shrink-0 cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left transition-colors hover:bg-fg/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                      onclick={() => onplayUpNext(row.index)}
+                      oncontextmenu={(e) => openRowMenu(e, row, "upNextTrack")}
+                    >
+                      <span class="relative shrink-0">
+                        <Cover id={row.coverId} path={row.path} size={40} radius={6} />
+                      </span>
+                      {@render trackContent(row, false)}
+                    </button>
                   {/each}
                 </div>
               {:else if autoMixLoading}
@@ -416,12 +681,19 @@
     backface-visibility: hidden;
   }
 
+  .queue-row:not([data-dragging="true"]) {
+    transition: background-color var(--dur-fast) ease;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .queue-pane {
       transition: none;
     }
     .queue-pane.open {
       animation: none;
+    }
+    .queue-row:not([data-dragging="true"]) {
+      transition: none;
     }
   }
 </style>

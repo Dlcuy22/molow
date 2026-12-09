@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -343,5 +344,263 @@ func TestReadLyricsSkipsDisabledProviderCacheAndToggleResets(t *testing.T) {
 	}
 	if got, err := svc.readLyrics("ytm:vid1"); err != nil || got == nil || got.Provider != "petitlyrics" {
 		t.Fatalf("readLyrics after re-enable = (%+v, %v), want petitlyrics", got, err)
+	}
+}
+
+func TestLyricsProviderOrderAndSwitchLyrics(t *testing.T) {
+	root := isolateConfig(t)
+
+	svc := newPlayerService()
+	svc.player = newFakePlayer()
+
+	// Preset determines provider order.
+	order := svc.LyricsProviderOrder()
+	if len(order) < 2 || order[1] != "betterlyrics" {
+		t.Fatalf("balanced order = %v, want betterlyrics second", order)
+	}
+	next := svc.AppSettings()
+	next.Playback.Lyrics.ProviderPreset = lyrics.PresetWide
+	if _, err := svc.SetAppSettings(next); err != nil {
+		t.Fatalf("SetAppSettings wide: %v", err)
+	}
+	wideOrder := svc.LyricsProviderOrder()
+	if len(wideOrder) < 2 || wideOrder[1] != "petitlyrics" {
+		t.Fatalf("wide order = %v, want petitlyrics second", wideOrder)
+	}
+
+	// Cached active provider is returned directly by ProbeLyricsProvider with syncType.
+	sidecar := filepath.Join(root, "molow", "lyrics", "vid2.lrc")
+	wordLRC := lyrics.TagProvider("[00:01.00]hello world\n<hello:1.0:1.5|world:1.5:2.0>\n", "unison")
+	if err := lyrics.Write(sidecar, wordLRC); err != nil {
+		t.Fatal(err)
+	}
+	cand, err := svc.ProbeLyricsProvider("ytm:vid2", "unison")
+	if err != nil {
+		t.Fatalf("ProbeLyricsProvider: %v", err)
+	}
+	if !cand.Available || cand.SyncType != "word" || cand.Doc == nil || len(cand.Doc.Lines) == 0 {
+		t.Fatalf("candidate = %+v, want available word-synced", cand)
+	}
+
+	// Selecting another provider saves a pinned sidecar that stays readable even if disabled globally.
+	quality := svc.AppSettings()
+	quality.Playback.Lyrics.ProviderPreset = lyrics.PresetQuality
+	quality.Playback.Lyrics.Providers["petitlyrics"] = false
+	if _, err := svc.SetAppSettings(quality); err != nil {
+		t.Fatalf("SetAppSettings quality: %v", err)
+	}
+
+	doc, err := svc.SelectLyricsProvider("ytm:vid2", "petitlyrics", "[00:02.00]petit chosen\n")
+	if err != nil {
+		t.Fatalf("SelectLyricsProvider: %v", err)
+	}
+	if doc == nil || doc.Provider != "petitlyrics" || !doc.Pinned {
+		t.Fatalf("selected doc = %+v, want pinned petitlyrics", doc)
+	}
+	reloaded, err := svc.readLyrics("ytm:vid2")
+	if err != nil || reloaded == nil || reloaded.Provider != "petitlyrics" {
+		t.Fatalf("readLyrics after manual select = (%+v, %v), want pinned petitlyrics", reloaded, err)
+	}
+
+	// Default switchSelectAction ("select") leaves the chain priority and preset unchanged.
+	unchangedOrder := svc.LyricsProviderOrder()
+	if len(unchangedOrder) == 0 || unchangedOrder[0] != "unison" {
+		t.Fatalf("order after default select = %v, want unison still first", unchangedOrder)
+	}
+	if got := svc.AppSettings().Playback.Lyrics.ProviderPreset; got != lyrics.PresetQuality {
+		t.Fatalf("providerPreset after default select = %q, want %q", got, lyrics.PresetQuality)
+	}
+
+	// When switchSelectAction is "promote", selecting promotes to index 0 and marks preset custom.
+	promoteCfg := svc.AppSettings()
+	promoteCfg.Playback.Lyrics.SwitchSelectAction = lyricSwitchPromoteTop
+	if _, err := svc.SetAppSettings(promoteCfg); err != nil {
+		t.Fatalf("SetAppSettings promote: %v", err)
+	}
+	if _, err := svc.SelectLyricsProvider("ytm:vid2", "petitlyrics", "[00:02.00]petit promoted\n"); err != nil {
+		t.Fatalf("SelectLyricsProvider promote: %v", err)
+	}
+	promoted := svc.LyricsProviderOrder()
+	if len(promoted) == 0 || promoted[0] != "petitlyrics" {
+		t.Fatalf("promoted order after select = %v, want petitlyrics first", promoted)
+	}
+	if got := svc.AppSettings().Playback.Lyrics.ProviderPreset; got != lyrics.PresetCustom {
+		t.Fatalf("providerPreset after non-preset promote = %q, want %q", got, lyrics.PresetCustom)
+	}
+
+	// Manual drag order persists across AppSettings and switches preset to custom.
+	custom, err := svc.SetLyricsProviderOrder([]string{"kugou", "lrclib", "betterlyrics"})
+	if err != nil {
+		t.Fatalf("SetLyricsProviderOrder: %v", err)
+	}
+	wantCustom := []string{"kugou", "lrclib", "betterlyrics", "unison", "lyricsplus", "petitlyrics", "native"}
+	if !slices.Equal(custom, wantCustom) {
+		t.Fatalf("custom order = %v, want %v", custom, wantCustom)
+	}
+	if got := svc.LyricsProviderOrder(); !slices.Equal(got, wantCustom) {
+		t.Fatalf("LyricsProviderOrder = %v, want %v", got, wantCustom)
+	}
+	if got := svc.AppSettings().Playback.Lyrics; got.ProviderPreset != lyrics.PresetCustom || !slices.Equal(got.ProviderOrder, wantCustom) {
+		t.Fatalf("AppSettings().Lyrics = (%q, %v), want (%q, %v)", got.ProviderPreset, got.ProviderOrder, lyrics.PresetCustom, wantCustom)
+	}
+
+	// Moving order back to match a built-in preset snaps ProviderPreset out of custom.
+	if _, err := svc.SetLyricsProviderOrder(lyrics.ChainOrderForPreset(lyrics.PresetQuality)); err != nil {
+		t.Fatalf("SetLyricsProviderOrder match quality: %v", err)
+	}
+	if got := svc.AppSettings().Playback.Lyrics; got.ProviderPreset != lyrics.PresetQuality || len(got.ProviderOrder) != 0 {
+		t.Fatalf("after matching quality order = (%q, %v), want (%q, empty)", got.ProviderPreset, got.ProviderOrder, lyrics.PresetQuality)
+	}
+
+	// Re-selecting a preset with empty ProviderOrder restores the preset hierarchy.
+	presetReset := svc.AppSettings()
+	presetReset.Playback.Lyrics.ProviderPreset = lyrics.PresetWide
+	presetReset.Playback.Lyrics.Providers["petitlyrics"] = true
+	presetReset.Playback.Lyrics.ProviderOrder = nil
+	if _, err := svc.SetAppSettings(presetReset); err != nil {
+		t.Fatalf("SetAppSettings reset order: %v", err)
+	}
+	if got := svc.LyricsProviderOrder(); len(got) < 2 || got[0] != "unison" || got[1] != "petitlyrics" {
+		t.Fatalf("order after preset reset = %v, want wide preset order", got)
+	}
+	if got := svc.AppSettings().Playback.Lyrics.ProviderPreset; got != lyrics.PresetWide {
+		t.Fatalf("providerPreset after preset reset = %q, want %q", got, lyrics.PresetWide)
+	}
+}
+
+func TestLyricsProbeCacheReusesChainResultsAndClearsCache(t *testing.T) {
+	isolateConfig(t)
+
+	svc := newPlayerService()
+	svc.player = newFakePlayer()
+
+	path := "ytm:chain-cache-1"
+	svc.recordChainProbes(path, []lyrics.ProviderResult{
+		{Provider: "unison", Raw: ""},
+		{Provider: "lrclib", Raw: "[00:01.00]line hit\n"},
+		{Provider: "betterlyrics", Raw: "[00:02.00]word\n<word:2.0:2.5>\n"},
+	})
+
+	// Unison confirmed miss is reused without hitting the network.
+	miss, cached, err := svc.probeLyricsProvider(path, "unison")
+	if err != nil || !cached || miss.Available {
+		t.Fatalf("cached miss = (%+v, cached=%v, err=%v), want unavailable & cached", miss, cached, err)
+	}
+
+	// LrcLib & BetterLyrics hits from the chain run are both reused directly.
+	lineCand, cached, err := svc.probeLyricsProvider(path, "lrclib")
+	if err != nil || !cached || !lineCand.Available || lineCand.SyncType != "line" {
+		t.Fatalf("cached line cand = (%+v, cached=%v, err=%v)", lineCand, cached, err)
+	}
+	wordCand, cached, err := svc.probeLyricsProvider(path, "betterlyrics")
+	if err != nil || !cached || !wordCand.Available || wordCand.SyncType != "word" {
+		t.Fatalf("cached word cand = (%+v, cached=%v, err=%v)", wordCand, cached, err)
+	}
+
+	// ClearLyricsCache drops the session probe cache.
+	if _, err := svc.ClearLyricsCache(); err != nil {
+		t.Fatalf("ClearLyricsCache: %v", err)
+	}
+	if _, ok := svc.getProbeCache(path, "lrclib"); ok {
+		t.Fatal("expected ClearLyricsCache to clear cached chain probes")
+	}
+}
+
+func TestNativeProviderProbePinAndToggle(t *testing.T) {
+	root := isolateConfig(t)
+
+	svc := newPlayerService()
+	svc.player = newFakePlayer()
+	svc.ytmProv = lyricProvider(
+		func(context.Context, string) (*ytm.Song, error) {
+			return &ytm.Song{ID: "nat1", LyricsBrowseID: "MPLY_nat1"}, nil
+		},
+		func(context.Context, string) (*ytm.Lyrics, error) {
+			return &ytm.Lyrics{
+				Synced: true,
+				Lines: []ytm.LyricLine{
+					{Text: "native line one", StartMs: 1000},
+					{Text: "native line two", StartMs: 3000},
+				},
+			}, nil
+		},
+	)
+
+	// Default order ends with native.
+	order := svc.LyricsProviderOrder()
+	if len(order) == 0 || order[len(order)-1] != "native" {
+		t.Fatalf("default order = %v, want native last", order)
+	}
+
+	// Local tracks report native unavailable without touching remote sources.
+	localCand, err := svc.ProbeLyricsProvider("/music/local.flac", "native")
+	if err != nil || localCand.Available {
+		t.Fatalf("local native probe = (%+v, %v), want unavailable", localCand, err)
+	}
+
+	// Remote synced native lyrics probe cleanly and preview with ytmusic provider attribution.
+	remoteCand, err := svc.ProbeLyricsProvider("ytm:nat1", "native")
+	if err != nil {
+		t.Fatalf("ProbeLyricsProvider(native): %v", err)
+	}
+	if !remoteCand.Available || remoteCand.SyncType != "line" || remoteCand.Doc == nil || remoteCand.Doc.Provider != "ytmusic" {
+		t.Fatalf("remote native candidate = %+v, want synced ytmusic preview", remoteCand)
+	}
+
+	// Pinning native writes [molow-pinned:1] and [re:molow/native] to disk.
+	savedDoc, err := svc.SelectLyricsProvider("ytm:nat1", "native", remoteCand.Raw)
+	if err != nil {
+		t.Fatalf("SelectLyricsProvider(native): %v", err)
+	}
+	if savedDoc == nil || !savedDoc.Pinned || savedDoc.Provider != "native" {
+		t.Fatalf("selected native doc = %+v, want pinned native", savedDoc)
+	}
+	sidecarPath := filepath.Join(root, "molow", "lyrics", "nat1.lrc")
+	rawBytes, err := os.ReadFile(sidecarPath)
+	if err != nil {
+		t.Fatalf("read pinned sidecar: %v", err)
+	}
+	content := string(rawBytes)
+	if !strings.Contains(content, "[molow-pinned:1]") || !strings.Contains(content, "[re:molow/native]") || strings.Contains(content, "[re:molow/ytmusic]") {
+		t.Fatalf("pinned sidecar content = %q, want [molow-pinned:1] and [re:molow/native]", content)
+	}
+
+	// Disabling native (with external providers off) stops automatic native fallback.
+	noNative := svc.AppSettings()
+	for name := range noNative.Playback.Lyrics.Providers {
+		noNative.Playback.Lyrics.Providers[name] = false
+	}
+	if _, err := svc.SetAppSettings(noNative); err != nil {
+		t.Fatalf("SetAppSettings noNative: %v", err)
+	}
+	_ = os.Remove(sidecarPath)
+	if doc := svc.fetchAndSaveLyrics(context.Background(), "ytm:nat1", "nat1", lyrics.TrackMeta{Title: "Nat"}); doc != nil {
+		t.Fatalf("expected nil when native and externals disabled/missing, got %+v", doc)
+	}
+}
+
+func TestNativeUnsyncedExcludedFromProbeModal(t *testing.T) {
+	isolateConfig(t)
+
+	svc := newPlayerService()
+	svc.player = newFakePlayer()
+	svc.ytmProv = lyricProvider(
+		func(context.Context, string) (*ytm.Song, error) {
+			return &ytm.Song{ID: "unsync1", LyricsBrowseID: "MPLY_u1"}, nil
+		},
+		func(context.Context, string) (*ytm.Lyrics, error) {
+			return &ytm.Lyrics{
+				Synced: false,
+				Lines:  []ytm.LyricLine{{Text: "plain line"}},
+			}, nil
+		},
+	)
+
+	cand, err := svc.ProbeLyricsProvider("ytm:unsync1", "native")
+	if err != nil {
+		t.Fatalf("ProbeLyricsProvider(unsynced native): %v", err)
+	}
+	if cand.Available {
+		t.Fatalf("unsynced native candidate = %+v, want Available=false", cand)
 	}
 }

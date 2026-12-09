@@ -1,16 +1,21 @@
+<script module lang="ts">
+  export type AlbumPlayerToolId = "lyrics" | "queue" | "translate" | "effects" | "settings";
+</script>
+
 <script lang="ts">
   import GearIcon from "phosphor-svelte/lib/GearIcon";
   import Queue from "phosphor-svelte/lib/Queue";
   import TextAlignLeft from "phosphor-svelte/lib/TextAlignLeft";
   import Translate from "phosphor-svelte/lib/Translate";
-  import Waveform from "phosphor-svelte/lib/Waveform";
-  import SlidersIcon from "phosphor-svelte/lib/SlidersIcon"
+  import SlidersIcon from "phosphor-svelte/lib/SlidersIcon";
+  import { contextMenu, openContextMenu, type MenuItem } from "./context-menu.svelte";
   let {
     lyricsActive = $bindable(false),
     queueActive = $bindable(false),
     translateActive = $bindable(false),
     translateLoading = false,
     visibility = "stay",
+    contextMenus,
     onlyricschange = (_active: boolean) => {},
     onqueuechange = (_active: boolean) => {},
     ontranslatechange = (_active: boolean) => {},
@@ -22,6 +27,7 @@
     translateActive?: boolean;
     translateLoading?: boolean;
     visibility?: "stay" | "hover";
+    contextMenus?: Partial<Record<AlbumPlayerToolId, MenuItem[]>>;
     onlyricschange?: (active: boolean) => void;
     onqueuechange?: (active: boolean) => void;
     ontranslatechange?: (active: boolean) => void;
@@ -30,6 +36,7 @@
   } = $props();
 
   const HOVER_HOLD_MS = 2000;
+  let toolbarEl = $state<HTMLDivElement | null>(null);
   let revealed = $state(false);
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -40,8 +47,10 @@
     revealed = true;
   }
 
+  const menuOpen = $derived(contextMenu.open && contextMenu.target?.kind === "playerTool");
+
   function scheduleHideTools() {
-    if (visibility !== "hover") return;
+    if (visibility !== "hover" || menuOpen) return;
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
       hideTimer = undefined;
@@ -54,6 +63,10 @@
       clearTimeout(hideTimer);
       hideTimer = undefined;
       revealed = false;
+    } else if (menuOpen) {
+      clearTimeout(hideTimer);
+      hideTimer = undefined;
+      revealed = true;
     }
     return () => {
       clearTimeout(hideTimer);
@@ -61,7 +74,15 @@
     };
   });
 
-  const tools = $derived([
+  type ToolEntry = {
+    id: AlbumPlayerToolId;
+    label: string;
+    icon: typeof TextAlignLeft;
+    active: boolean | undefined;
+    onclick: () => void;
+  };
+
+  const tools = $derived<ToolEntry[]>([
     {
       id: "lyrics",
       label: "Lyrics",
@@ -107,13 +128,30 @@
       onclick: () => onsettings(),
     },
   ]);
+
+  function openToolMenu(e: MouseEvent, tool: ToolEntry) {
+    const items = contextMenus?.[tool.id];
+    if (!items || items.length === 0) {
+      return;
+    }
+    openContextMenu(e, {
+      kind: "playerTool",
+      id: tool.id,
+      label: tool.label,
+      libraryId: "",
+      items,
+      variant: "translucent",
+      placement: "above",
+      anchorTop: toolbarEl?.getBoundingClientRect().top,
+    });
+  }
 </script>
 
 <div
   class="tools-zone absolute right-0 bottom-0 z-20 pt-[14px] pl-[14px] pr-[13px] pb-[13px] {visibility === 'hover'
     ? 'tools-hover'
     : 'pointer-events-none'}"
-  class:tools-revealed={visibility === "hover" && revealed}
+  class:tools-revealed={visibility === "hover" && (revealed || menuOpen)}
   role="presentation"
   onpointerenter={showTools}
   onpointermove={() => {
@@ -122,6 +160,7 @@
   onpointerleave={scheduleHideTools}
 >
   <div
+    bind:this={toolbarEl}
     class="tools-bar grid h-[45px] w-[180px] grid-cols-5 items-center rounded-full bg-surface/30 px-1.5 {visibility === 'hover'
       ? ''
       : 'pointer-events-auto'}"
@@ -139,6 +178,7 @@
         aria-pressed={tool.active}
         title={tool.label}
         onclick={tool.onclick}
+        oncontextmenu={(e) => openToolMenu(e, tool)}
       >
         <Icon
           size={21}

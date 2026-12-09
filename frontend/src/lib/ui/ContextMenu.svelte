@@ -6,6 +6,7 @@
   import MagnifyingGlassIcon from "phosphor-svelte/lib/MagnifyingGlassIcon";
   import {
     closeContextMenu,
+    computeMenuPosition,
     contextMenu,
     filterSubmenuItems,
     shouldDismissMenuOnScroll,
@@ -28,6 +29,7 @@
     iconWeight?: IconWeight;
   } = $props();
 
+  const translucent = $derived(target.variant === "translucent");
   const hasIcons = $derived(items.some((row) => row.kind === "item" && row.icon !== undefined));
   const iconSlotWidth = $derived(
     typeof iconSize === "number" || /^\d+(\.\d+)?$/.test(iconSize) ? `${iconSize}px` : iconSize,
@@ -102,8 +104,20 @@
   onMount(() => {
     const width = el?.offsetWidth ?? 0;
     const height = el?.offsetHeight ?? 0;
-    left = Math.max(MARGIN, Math.min(contextMenu.x, window.innerWidth - width - MARGIN));
-    top = Math.max(MARGIN, Math.min(contextMenu.y, window.innerHeight - height - MARGIN));
+    const anchorTop =
+      target.anchorTop ??
+      contextMenu.anchor?.getBoundingClientRect().top;
+    ({ left, top } = computeMenuPosition({
+      x: contextMenu.x,
+      y: contextMenu.y,
+      width,
+      height,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      margin: MARGIN,
+      placement: target.placement,
+      anchorTop,
+    }));
     placed = true;
 
     // Capture scroll because it does not bubble; dismiss before position goes stale,
@@ -302,7 +316,9 @@
 
 <div
   bind:this={el}
-  class="fixed z-50 min-w-48 rounded-[6px] border border-line bg-surface py-1 shadow-menu"
+  class="fixed z-50 min-w-48 rounded-[6px] py-1 {translucent
+    ? 'bg-surface/55 font-display backdrop-blur-md'
+    : 'border border-line bg-surface shadow-menu'}"
   class:invisible={!placed}
   class:motion-popover={placed}
   style="left:{left}px; top:{top}px"
@@ -314,16 +330,20 @@
 >
   {#each items as row, i (row.kind + (row.label ?? "") + i)}
     {#if row.kind === "separator"}
-      <div class="my-1 h-px bg-line" role="separator"></div>
+      <div class="my-1 h-px {translucent ? 'bg-fg/12' : 'bg-line'}" role="separator"></div>
     {:else}
       <button
         type="button"
         data-menu-index={i}
-        class="flex h-[30px] w-full items-center gap-2.5 px-3 text-left text-xs transition-colors focus:bg-hover"
-        class:bg-hover={openSubmenuIndex === i}
+        class="flex h-[30px] w-full items-center gap-2.5 px-3 text-left text-xs transition-colors {translucent
+          ? 'focus:bg-fg/10'
+          : 'focus:bg-hover'} {openSubmenuIndex === i ? (translucent ? 'bg-fg/10' : 'bg-hover') : ''} {!row.disabled
+          ? translucent
+            ? 'hover:bg-fg/10'
+            : 'hover:bg-hover'
+          : ''}"
         class:text-danger={row.danger}
         class:text-fg={!row.danger}
-        class:hover:bg-hover={!row.disabled}
         class:text-disabled={row.disabled}
         role={row.checked !== undefined ? "menuitemcheckbox" : "menuitem"}
         aria-checked={row.checked !== undefined ? row.checked : undefined}
@@ -342,7 +362,8 @@
         {#if hasIcons}
           <span
             class="grid shrink-0 place-items-center"
-            class:text-muted={!row.danger && !row.disabled}
+            class:text-muted={!translucent && !row.danger && !row.disabled}
+            class:text-fg={translucent && !row.danger && !row.disabled}
             style="width:{iconSlotWidth}"
             aria-hidden="true"
           >
@@ -368,7 +389,9 @@
 {#if activeSubmenu !== null}
   <div
     bind:this={submenuEl}
-    class="fixed z-50 w-56 rounded-[6px] border border-line bg-surface p-1 shadow-menu"
+    class="fixed z-50 w-56 rounded-[6px] p-1 {translucent
+      ? 'bg-surface/55 font-display backdrop-blur-md'
+      : 'border border-line bg-surface shadow-menu'}"
     class:invisible={!submenuPlaced}
     class:motion-popover={submenuPlaced}
     style="left:{submenuLeft}px; top:{submenuTop}px"

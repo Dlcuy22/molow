@@ -4,6 +4,9 @@
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as library$0 from "../internal/library/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as lyrics$0 from "../internal/lyrics/models.js";
 
 /**
  * ActivityEvent describes a background or user-initiated library task.
@@ -220,11 +223,24 @@ export interface LyricsCacheClear {
 }
 
 /**
+ * LyricsProviderCandidate describes one provider's lyric availability for a track.
+ */
+export interface LyricsProviderCandidate {
+    "provider": string;
+    "available": boolean;
+    "syncType"?: string;
+    "raw"?: string;
+    "doc"?: lyrics$0.Document | null;
+}
+
+/**
  * LyricsSettings carries the lyric-provider configuration.
  * PetitLyricsDelayMs is milliseconds, KaraokeStyle is "performance" or "quality".
  */
 export interface LyricsSettings {
     "providerPreset": string;
+    "providerOrder"?: string[] | null;
+    "switchSelectAction": string;
     "providers": { [_ in string]?: boolean } | null;
     "petitLyricsDelayMs": number;
     "saveLocation": string;

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { dialogOut, scrimOut } from "../motion";
 
   let {
     title,
@@ -29,8 +30,9 @@
   }
 </script>
 
-<div class="motion-scrim fixed inset-0 z-50 grid place-items-center bg-black/40" role="presentation">
+<div out:scrimOut class="motion-scrim fixed inset-0 z-50 grid place-items-center bg-black/40" role="presentation">
   <div
+    out:dialogOut
     class="motion-dialog w-[min(360px,calc(100vw-32px))] rounded-lg border border-line bg-surface p-4 shadow-menu"
     role="dialog"
     aria-modal="true"

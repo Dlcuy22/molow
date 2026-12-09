@@ -10,6 +10,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import X from "phosphor-svelte/lib/X";
+  import { dialogOut, scrimOut } from "../motion";
 
   let {
     title = "Error",
@@ -35,6 +36,7 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <div
+  out:scrimOut
   class="motion-scrim fixed inset-0 z-50 grid place-items-center bg-black/40"
   role="presentation"
   onclick={(e) => {
@@ -42,6 +44,7 @@
   }}
 >
   <div
+    out:dialogOut
     class="motion-dialog w-[min(380px,calc(100vw-32px))] rounded-lg border border-line bg-surface p-4 shadow-menu"
     role="dialog"
     aria-modal="true"

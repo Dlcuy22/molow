@@ -1316,6 +1316,277 @@ export async function loadLyrics(path: string) {
   }
 }
 
+export const DEFAULT_LYRIC_PROVIDERS = [
+  "unison",
+  "betterlyrics",
+  "lyricsplus",
+  "petitlyrics",
+  "kugou",
+  "lrclib",
+  "native",
+] as const;
+
+const WIDE_LYRIC_PROVIDERS = [
+  "unison",
+  "petitlyrics",
+  "betterlyrics",
+  "lyricsplus",
+  "kugou",
+  "lrclib",
+  "native",
+] as const;
+
+const KNOWN_LYRIC_PROVIDERS = new Set<string>(DEFAULT_LYRIC_PROVIDERS);
+
+/** resolveLyricsProviderOrder returns the synchronized provider priority order from settings. */
+export function resolveLyricsProviderOrder(lyrics?: {
+  providerOrder?: readonly string[] | null;
+  providerPreset?: string;
+}): string[] {
+  const fallback =
+    lyrics?.providerPreset === "wide" ? [...WIDE_LYRIC_PROVIDERS] : [...DEFAULT_LYRIC_PROVIDERS];
+  const custom = lyrics?.providerOrder;
+  if (!custom || custom.length === 0) {
+    return fallback;
+  }
+
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of custom) {
+    const provider = raw.toLowerCase().trim();
+    if (KNOWN_LYRIC_PROVIDERS.has(provider) && !seen.has(provider)) {
+      seen.add(provider);
+      out.push(provider);
+    }
+  }
+  for (const provider of fallback) {
+    if (!seen.has(provider)) {
+      seen.add(provider);
+      out.push(provider);
+    }
+  }
+
+  return out;
+}
+
+/** resolveLyricsProviderPreset resolves the displayed preset key from lyrics settings. */
+export function resolveLyricsProviderPreset(lyrics?: {
+  providerPreset?: string;
+  providers?: Record<string, boolean | undefined> | null;
+}): "wide" | "balanced" | "quality" | "custom" {
+  if (lyrics?.providerPreset === "custom") {
+    return "custom";
+  }
+  const petitLyricsOn = lyrics?.providers?.petitlyrics ?? true;
+  if (!petitLyricsOn) {
+    return "quality";
+  }
+  if (lyrics?.providerPreset === "wide") {
+    return "wide";
+  }
+
+  return "balanced";
+}
+
+export interface LyricProviderProbe {
+  provider: string;
+  available: boolean;
+  /** failed is true when the check itself timed out or errored, as opposed to a provider with no lyrics. */
+  failed: boolean;
+  syncType: "word" | "line" | "";
+  raw: string;
+  doc: Lyrics | null;
+}
+
+/** LYRIC_PROBE_TIMEOUT_MS outlasts the backend's own probe budget, so it only fires on a stalled call. */
+export const LYRIC_PROBE_TIMEOUT_MS = 10_000;
+
+const PROBE_CACHE_MAX = 64;
+const probeCache = new Map<string, LyricProviderProbe>();
+
+function emptyProbe(provider: string, failed: boolean): LyricProviderProbe {
+  return { provider, available: false, failed, syncType: "", raw: "", doc: null };
+}
+
+/** peekLyricsProbe returns a remembered hit without a backend call, so a row can render ready on its first frame. */
+export function peekLyricsProbe(path: string, provider: string): LyricProviderProbe | undefined {
+  return probeCache.get(`${path}|${provider}`);
+}
+
+/** clearLyricsProbeCache drops frontend-cached Switch lyrics hits after clearing the lyrics cache. */
+export function clearLyricsProbeCache(): void {
+  probeCache.clear();
+}
+
+type RawLyricWord = {
+  text?: string;
+  romanized?: string;
+  startMs: number;
+  endMs: number;
+};
+
+type RawLyricDocument = {
+  lines?: Array<{
+    timeMs: number;
+    text: string;
+    translation?: string;
+    translationLang?: string;
+    romanized?: string;
+    words?: RawLyricWord[] | null;
+    agent?: string;
+    background?: { text: string; words?: RawLyricWord[] | null } | null;
+  }> | null;
+  synced: boolean;
+  source: string;
+  provider?: string;
+  language?: string;
+  unison?: {
+    videoId?: string;
+    submitter?: string;
+    submitterKey?: string;
+  } | null;
+};
+
+function mapLyricWords(words: RawLyricWord[] | null | undefined) {
+  return words?.map((w) => ({
+    text: w.text ?? "",
+    romanized: w.romanized || undefined,
+    startMs: w.startMs,
+    endMs: w.endMs,
+  }));
+}
+
+/** mapLyricsDocument normalizes a backend lyric document into the UI Lyrics model. */
+export function mapLyricsDocument(doc: RawLyricDocument | null | undefined): Lyrics | null {
+  if (!doc) {
+    return null;
+  }
+
+  return {
+    lines: (doc.lines ?? []).map((l) => ({
+      timeMs: l.timeMs,
+      text: l.text,
+      translation: l.translation ?? "",
+      translationLang: l.translationLang || undefined,
+      romanized: l.romanized || undefined,
+      words: mapLyricWords(l.words),
+      agent: l.agent || undefined,
+      background: l.background
+        ? {
+            text: l.background.text,
+            words: mapLyricWords(l.background.words),
+          }
+        : undefined,
+    })),
+    synced: doc.synced,
+    source: doc.source,
+    provider: doc.provider || undefined,
+    language: doc.language || undefined,
+    unison: doc.unison ?? undefined,
+  };
+}
+
+/** lyricsProviderOrder returns the configured provider chain order for Switch lyrics. */
+export async function lyricsProviderOrder(): Promise<string[]> {
+  try {
+    const order = await PlayerService.LyricsProviderOrder();
+    if (order && order.length > 0) {
+      return order;
+    }
+  } catch {
+    // Fall back to default order when backend order is unavailable.
+  }
+
+  return [...DEFAULT_LYRIC_PROVIDERS];
+}
+
+/**
+ * probeLyricsProvider checks a single provider's timed availability and preview
+ * doc. A call that outlives timeoutMs is cancelled and reported as failed, so a
+ * stalled backend never leaves a row loading. Only hits are cached: a miss or a
+ * failure may be a passing network problem, so reopening retries it.
+ */
+export async function probeLyricsProvider(
+  path: string,
+  provider: string,
+  timeoutMs = LYRIC_PROBE_TIMEOUT_MS,
+): Promise<LyricProviderProbe> {
+  if (path === "" || provider === "") {
+    return emptyProbe(provider, false);
+  }
+  const key = `${path}|${provider}`;
+  const hit = probeCache.get(key);
+  if (hit) {
+    return hit;
+  }
+
+  const call = PlayerService.ProbeLyricsProvider(path, provider);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const res = await Promise.race([
+      call,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("probe timed out")), timeoutMs);
+      }),
+    ]);
+    const mapped = res.available ? mapLyricsDocument(res.doc) : null;
+    const syncType = res.syncType === "word" || res.syncType === "line" ? res.syncType : "";
+    const probe: LyricProviderProbe = {
+      provider: res.provider || provider,
+      available: Boolean(res.available && mapped?.synced),
+      failed: false,
+      syncType,
+      raw: res.raw ?? "",
+      doc: mapped?.synced ? mapped : null,
+    };
+    if (probe.available) {
+      if (probeCache.size >= PROBE_CACHE_MAX) {
+        probeCache.delete(probeCache.keys().next().value as string);
+      }
+      probeCache.set(key, probe);
+    }
+
+    return probe;
+  } catch {
+    if (typeof call.cancel === "function") {
+      call.cancel();
+    }
+
+    return emptyProbe(provider, true);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** setLyricsProviderOrder persists a custom provider priority order. */
+export async function setLyricsProviderOrder(order: string[]): Promise<string[]> {
+  try {
+    const saved = await PlayerService.SetLyricsProviderOrder(order);
+    if (saved && saved.length > 0) {
+      return saved;
+    }
+  } catch {
+    // Keep caller order when persistence fails.
+  }
+
+  return [...order];
+}
+
+/** selectLyricsProvider persists a manually chosen provider sheet for path. */
+export async function selectLyricsProvider(
+  path: string,
+  provider: string,
+  raw: string,
+): Promise<Lyrics | null> {
+  if (path === "" || provider === "" || raw.trim() === "") {
+    return null;
+  }
+  const doc = await PlayerService.SelectLyricsProvider(path, provider, raw);
+  const mapped = mapLyricsDocument(doc);
+
+  return mapped?.synced ? mapped : null;
+}
+
 export async function translateLyrics(path: string): Promise<Lyrics | null> {
   if (path === "") {
     return null;

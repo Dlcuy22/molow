@@ -404,6 +404,14 @@ export function Lyrics(path: string): $CancellablePromise<lyrics$0.Document | nu
 }
 
 /**
+ * LyricsProviderOrder returns the configured provider chain order. Custom
+ * order overrides the preset default until a preset is re-selected in settings.
+ */
+export function LyricsProviderOrder(): $CancellablePromise<string[] | null> {
+    return $Call.ByID(445784544);
+}
+
+/**
  * MoveEffect moves the stage with id to index to in processing order. The index
  * is a final index in the resulting list, matching the engine.
  */
@@ -556,6 +564,14 @@ export function PreviewStop(): $CancellablePromise<void> {
 }
 
 /**
+ * ProbeLyricsProvider queries one provider for path and returns whether timed
+ * lyrics are available along with a preview document.
+ */
+export function ProbeLyricsProvider(path: string, provider: string): $CancellablePromise<$models.LyricsProviderCandidate> {
+    return $Call.ByID(2828693204, path, provider);
+}
+
+/**
  * QueueAndPlayRefs inserts refs after the active track without clearing the
  * queue and starts playing the first inserted entry immediately.
  */
@@ -686,6 +702,14 @@ export function SeekTo(ms: number): $CancellablePromise<void> {
 }
 
 /**
+ * SelectLyricsProvider saves raw from provider as path's active pinned sidecar
+ * and returns the prepared lyric document.
+ */
+export function SelectLyricsProvider(path: string, provider: string, raw: string): $CancellablePromise<lyrics$0.Document | null> {
+    return $Call.ByID(822768448, path, provider, raw);
+}
+
+/**
  * SessionState returns normalized persisted UI state (volume, pins, sidebar width).
  */
 export function SessionState(): $CancellablePromise<$models.SessionState> {
@@ -778,6 +802,14 @@ export function SetEffectParam(id: string, key: string, value: any): $Cancellabl
  */
 export function SetLiked(libraryID: string, ref: string, liked: boolean): $CancellablePromise<void> {
     return $Call.ByID(2942672408, libraryID, ref, liked);
+}
+
+/**
+ * SetLyricsProviderOrder persists a custom provider priority order and updates
+ * the active preset to "custom" unless the resulting order matches a preset.
+ */
+export function SetLyricsProviderOrder(order: string[] | null): $CancellablePromise<string[] | null> {
+    return $Call.ByID(1922775970, order);
 }
 
 /**

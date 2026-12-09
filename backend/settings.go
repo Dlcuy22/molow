@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/dlcuy22/molo"
@@ -46,6 +47,8 @@ type PlaybackSettings struct {
 // PetitLyricsDelayMs is milliseconds, KaraokeStyle is "performance" or "quality".
 type LyricsSettings struct {
 	ProviderPreset       string          `json:"providerPreset"`
+	ProviderOrder        []string        `json:"providerOrder,omitempty"`
+	SwitchSelectAction   string          `json:"switchSelectAction"`
 	Providers            map[string]bool `json:"providers"`
 	PetitLyricsDelayMs   int             `json:"petitLyricsDelayMs"`
 	SaveLocation         string          `json:"saveLocation"`
@@ -139,6 +142,7 @@ func defaultLyricsSettings() LyricsSettings {
 
 	return LyricsSettings{
 		ProviderPreset:       lyrics.PresetBalanced,
+		SwitchSelectAction:   lyricSwitchSelectOnly,
 		Providers:            providers,
 		PetitLyricsDelayMs:   0,
 		SaveLocation:         "lyrics",
@@ -353,11 +357,24 @@ func normalizeLyricsSettings(s LyricsSettings, def LyricsSettings) LyricsSetting
 		}
 		out.Providers[name] = on
 	}
-	out.ProviderPreset = oneOf(s.ProviderPreset, def.ProviderPreset, lyrics.PresetWide, lyrics.PresetBalanced, lyrics.PresetQuality)
-	if !out.Providers["petitlyrics"] {
-		out.ProviderPreset = lyrics.PresetQuality
-	} else if out.ProviderPreset == lyrics.PresetQuality {
-		out.ProviderPreset = lyrics.PresetBalanced
+	out.ProviderPreset = oneOf(s.ProviderPreset, def.ProviderPreset, lyrics.PresetWide, lyrics.PresetBalanced, lyrics.PresetQuality, lyrics.PresetCustom)
+	out.SwitchSelectAction = oneOf(s.SwitchSelectAction, def.SwitchSelectAction, lyricSwitchSelectOnly, lyricSwitchPromoteTop)
+	if len(s.ProviderOrder) > 0 {
+		order := lyrics.NormalizeOrder(s.ProviderOrder, lyrics.ChainOrderForPreset(out.ProviderPreset))
+		matched := lyrics.PresetForOrder(order, out.Providers["petitlyrics"])
+		out.ProviderPreset = matched
+		if matched == lyrics.PresetCustom {
+			out.ProviderOrder = order
+		}
+	} else {
+		if out.ProviderPreset == lyrics.PresetCustom {
+			out.ProviderPreset = def.ProviderPreset
+		}
+		if !out.Providers["petitlyrics"] {
+			out.ProviderPreset = lyrics.PresetQuality
+		} else if out.ProviderPreset == lyrics.PresetQuality {
+			out.ProviderPreset = lyrics.PresetBalanced
+		}
 	}
 	out.SaveLocation = oneOf(s.SaveLocation, def.SaveLocation, "lyrics", "beside")
 	out.RomanizationLanguage = oneOf(s.RomanizationLanguage, def.RomanizationLanguage, "jp")
@@ -460,6 +477,7 @@ func (s *PlayerService) AppSettings() AppSettings {
 	defer s.appSettingsMu.Unlock()
 
 	out := s.appSettings
+	out.Playback.Lyrics.ProviderOrder = slices.Clone(s.appSettings.Playback.Lyrics.ProviderOrder)
 	out.Playback.Lyrics.Providers = maps.Clone(s.appSettings.Playback.Lyrics.Providers)
 
 	return out
@@ -471,6 +489,7 @@ func (s *PlayerService) SetAppSettings(next AppSettings) (AppSettings, error) {
 
 	s.appSettingsMu.Lock()
 	prevPreset := s.appSettings.Playback.Lyrics.ProviderPreset
+	prevOrder := s.appSettings.Playback.Lyrics.ProviderOrder
 	prevProviders := s.appSettings.Playback.Lyrics.Providers
 	s.appSettings = next
 	s.appSettingsMu.Unlock()
@@ -479,7 +498,7 @@ func (s *PlayerService) SetAppSettings(next AppSettings) (AppSettings, error) {
 	s.syncRomanizer()
 	s.applyLogSettings()
 	s.applyTrackCacheSettings()
-	if prevPreset != next.Playback.Lyrics.ProviderPreset || !maps.Equal(prevProviders, next.Playback.Lyrics.Providers) {
+	if prevPreset != next.Playback.Lyrics.ProviderPreset || !slices.Equal(prevOrder, next.Playback.Lyrics.ProviderOrder) || !maps.Equal(prevProviders, next.Playback.Lyrics.Providers) {
 		s.resetLyricsProviders()
 	}
 	s.emit(eventSettings, next)

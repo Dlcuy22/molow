@@ -21,6 +21,7 @@ export interface Document {
     "provider"?: string;
     "language"?: string;
     "unison"?: UnisonCredit | null;
+    "pinned"?: boolean;
 }
 
 /**

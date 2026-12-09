@@ -18,41 +18,42 @@
 
 ## What is this?
 
-MoLow is a feature-rich yet lightweight audio player. It
-plays most common audio formats and codecs (see the
-[codec support table](#codec-and-container-support)).
+MoLow is a feature-rich yet lightweight music player, with support for multiple providers such as Navidrome, YouTube Music, and local files.
 
-It covers the basics of an audio player like playback control, parsing and
-loading local songs from a single file or a folder. It can also stream music
-directly from online music libraries notably YouTube Music through
-[ytm-go](https://github.com/dlcuy22/ytm-go) and network, and it supports system media
-protocols such as MPRIS2 and SMTC.
+MoLow is cross-platform, but currently only focuses on Windows and Linux support.
 
-MoLow is cross-platform. The library behind it,
-[molo](https://github.com/dlcuy22/molo), is built with portability in mind, and
-the UI is built with [Wails](https://v3.wails.io), which makes building for
-other platforms straightforward (an Android version is coming soon).
 
-MoLow is extensible: you can write your own effects in Lua through its Effects
-API. Some of the effects bundled in `backend/effects/` are written in Lua, and
-it also ships built-in effects written in Go, EQ among them.
+## Features
+- **Multi Library**: You can create multiple libraries for your collection, and each library can also use a remote provider. Libraries can automatically group albums, artists, and playlists.
+- **Multi Provider**: Built-in support for Navidrome/Subsonic, YouTube Music, and local folders.
+- **Automatic Lyrics**: MoLow can fetch lyrics from multiple providers; they can be word/syllable-synced or line-synced.
+- **Video Playback**: MoLow can directly play the video stream from a track like YTM.
+- **Semi-keyboard driven**: Shortcuts and arrow keys are functional, but not consistently implemented across all fields.
+- **Secure credentials store**: Definitely not a shiny feature, but MoLow encrypts your remote credentials with AES-256-GCM for your own good.
+- **Alternative Native UI**: Currently only available on Windows, MoLow has a simple native UI that is much lighter with fewer features. This fits if you want to use your resources for something else.
+- **DSP & Effects**: MoLow has extensive support for effects. DSP, Compressor, Limiter, etc. are built in. You can create your own effects with Lua, though it is not currently documented.
+
 
 ## Project state
 
-MoLow is at its earliest stage of development. We spent our time building a
-ready-to-use audio library before focusing on this UI implementation.
+MoLow is at its earliest stage of development.
+Currently on a pre-0.x version, so breaking changes per 0.x version bump are expected.
+Please read CHANGELOG.md if you are concerned.
 
-The current UI is functional and every control is in place, but it is still not
-perfect, and I am working on it.
+We plan to release 1.0 when the project is stable.
 
 ## Screenshots
 
 <p align="center">
-  <img src=".github/assets/screenshot-1.webp" width="880" alt="Now playing view with cover art, controls, synced lyrics and the visualizer">
+  <img src=".github/assets/screenshot-1.webp" width="880" alt="Now playing view with cover art, controls, word-synced lyrics, and the full visualizer">
 </p>
 
 <p align="center">
-  <img src=".github/assets/screenshot-2.webp" width="880" alt="Library view with the album grid, filter tabs and the player bar">
+  <img src=".github/assets/screenshot-2.webp" width="880" alt="Now playing view with translated synced lyrics, visualizer, and the queue panel">
+</p>
+
+<p align="center">
+  <img src=".github/assets/screenshot-3.webp" width="880" alt="Playlist view with sidebar, right-side queue drawer, and the bottom player bar">
 </p>
 
 ## Codec and container support
@@ -81,7 +82,7 @@ device, so one output stream serves every track.
 
 ## Downloads
 
-You can download nightly build from the [release page](https://github.com/dlcuy22/molow/releases), for windows there is no standalone installer yet. Keep in mind that nightly = unstable. 
+You can download nightly builds from the [release page](https://github.com/dlcuy22/molow/releases); for Windows, there is no standalone installer yet. Keep in mind that nightly = unstable.
 
 
 ## Developing
@@ -143,4 +144,10 @@ Copyright (C) 2026 Asrian Putra.
 
 MoLow is released under the [GNU General Public License v3.0](LICENSE) (`GPL-3.0-only`).
 
-Third-party licenses and notices, including ytm-rs (GPL-3.0-only), Kawarp from Better Lyrics (MIT), `go-aac` (LGPL-2.1-or-later), and `ebitengine/oto` (Apache-2.0), are listed in [NOTICE](NOTICE). The standalone [molo](https://github.com/dlcuy22/molo) audio engine remains under the MIT License.
+Third-party licenses and notices, including ytm-rs (GPL-3.0-only), Kawarp from Better Lyrics (MIT), `go-aac` (LGPL-2.1-or-later), and `ebitengine/oto` (Apache-2.0), are listed in [NOTICE](NOTICE). 
+
+## ~~~
+Now, what does "Made with ❤️" mean?
+
+It means we, or at least [me](https://github.com/Dlcuy22), the core maintainer, use feelings while building it,
+though I can't promise any mind-blowing features, perfect code, or a perfect UI.

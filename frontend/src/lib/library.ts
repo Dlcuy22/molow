@@ -60,6 +60,9 @@ export function closeImportSongModal(): void {
 let currentLibraryTab = "all";
 let playlistSeq = 0;
 let librarySeq = 0;
+const TRACKS_PAGE_SIZE = 60;
+let desiredTracksMin = 0;
+let tracksMoreInFlight: Promise<void> | null = null;
 const LIBRARY_TAB_CACHE_MAX = 16;
 const LIBRARY_PLAYLISTS_CACHE_MAX = 8;
 const libraryTabCache = new Map<string, Page>();
@@ -88,6 +91,7 @@ function setLRU<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
 
 /** invalidateLibraryCache drops cached tab pages so the next load fetches fresh data. */
 export function invalidateLibraryCache(id?: string): void {
+  desiredTracksMin = 0;
   if (!id) {
     libraryTabCache.clear();
     libraryPlaylistsCache.clear();
@@ -111,11 +115,13 @@ function toTrack(t: GenTrack): Track {
     title: t.title,
     artist: t.artist,
     album: t.album,
+    albumArtist: t.albumArtist ?? "",
     durationMs: t.durationMs,
     coverId: t.coverId ?? "",
     liked: t.liked,
     flags: Number(t.flags ?? 0),
     trackNo: t.trackNo ?? 0,
+    year: t.year ?? 0,
   };
 }
 
@@ -521,6 +527,155 @@ export async function loadLibrary(
   }
 }
 
+function trackRowKey(track: Track): string {
+  return `${track.libraryId}\0${track.nativeId}\0${track.ref}`;
+}
+
+function patchPageTracksLiked(page: Page, ref: string, liked: boolean): Page {
+  let changed = false;
+  const shelves = page.shelves.map((shelf) => {
+    if (shelf.items.length === 0) {
+      return shelf;
+    }
+    let shelfChanged = false;
+    const items = shelf.items.map((row) => {
+      if (row.ref !== ref || row.liked === liked) {
+        return row;
+      }
+      shelfChanged = true;
+      return { ...row, liked };
+    });
+    if (!shelfChanged) {
+      return shelf;
+    }
+    changed = true;
+    return { ...shelf, items };
+  });
+  return changed ? { ...page, shelves } : page;
+}
+
+/**
+ * Fetches subsequent slices of the active library's Tracks tab without
+ * pre-loading the entire catalogue when the tab first opens.
+ */
+export async function loadMoreLibraryTracks(minLoaded = 0): Promise<void> {
+  const id = get(libraryId);
+  if (id === "" || currentLibraryTab !== "tracks") {
+    return;
+  }
+  const initialShelf = get(libraryPage).shelves.find((s) => s.kind === "tracks");
+  if (!initialShelf || !initialShelf.cursor) {
+    return;
+  }
+
+  desiredTracksMin = Math.max(
+    desiredTracksMin,
+    initialShelf.items.length + TRACKS_PAGE_SIZE,
+    minLoaded,
+  );
+  if (tracksMoreInFlight) {
+    return tracksMoreInFlight;
+  }
+
+  const startSeq = librarySeq;
+  const startLibId = id;
+
+  let task: Promise<void> | null = null;
+  task = (async () => {
+    try {
+      while (
+        startSeq === librarySeq &&
+        get(libraryId) === startLibId &&
+        currentLibraryTab === "tracks"
+      ) {
+        const curPage = get(libraryPage);
+        const curShelf = curPage.shelves.find((s) => s.kind === "tracks");
+        const cursor = curShelf?.cursor ?? "";
+        if (!curShelf || cursor === "" || curShelf.items.length >= desiredTracksMin) {
+          break;
+        }
+
+        const remainingNeeded = desiredTracksMin - curShelf.items.length;
+        const pageLimit = Math.min(200, Math.max(TRACKS_PAGE_SIZE, remainingNeeded));
+        const nextPage = toPage(
+          await PlayerService.LibraryFeed(startLibId, "tracks", cursor, pageLimit),
+        );
+        if (
+          startSeq !== librarySeq ||
+          get(libraryId) !== startLibId ||
+          currentLibraryTab !== "tracks"
+        ) {
+          break;
+        }
+
+        const latestPage = get(libraryPage);
+        const latestShelf = latestPage.shelves.find((s) => s.kind === "tracks");
+        if (!latestShelf || latestShelf.cursor !== cursor) {
+          break;
+        }
+
+        const nextShelf =
+          nextPage.shelves.find((s) => s.kind === "tracks") ?? nextPage.shelves[0];
+        if (!nextShelf || nextShelf.items.length === 0) {
+          const finishedPage: Page = {
+            ...latestPage,
+            shelves: latestPage.shelves.map((s) =>
+              s.kind === "tracks" ? { ...s, cursor: "" } : s,
+            ),
+          };
+          libraryPage.set(finishedPage);
+          setLRU(libraryTabCache, `${startLibId}:tracks`, finishedPage, LIBRARY_TAB_CACHE_MAX);
+          break;
+        }
+
+        const seen = new Set(latestShelf.items.map(trackRowKey));
+        const appended: Track[] = [];
+        for (const item of nextShelf.items) {
+          const key = trackRowKey(item);
+          if (!seen.has(key)) {
+            seen.add(key);
+            appended.push(item);
+          }
+        }
+
+        const merged =
+          appended.length > 0 ? [...latestShelf.items, ...appended] : latestShelf.items;
+        const nextCursor =
+          nextShelf.cursor && nextShelf.cursor !== cursor ? nextShelf.cursor : "";
+        const nextTotal = Math.max(
+          merged.length,
+          nextShelf.total ?? latestShelf.total ?? merged.length,
+        );
+
+        const updatedPage: Page = {
+          ...latestPage,
+          shelves: latestPage.shelves.map((s) =>
+            s.kind === "tracks"
+              ? { ...s, items: merged, cursor: nextCursor, total: nextTotal }
+              : s,
+          ),
+        };
+        libraryPage.set(updatedPage);
+        setLRU(libraryTabCache, `${startLibId}:tracks`, updatedPage, LIBRARY_TAB_CACHE_MAX);
+
+        if (nextCursor === "" || appended.length === 0) {
+          break;
+        }
+      }
+    } catch {
+      // Transient fetch failures leave the currently loaded slice intact so the next scroll can retry.
+    } finally {
+      if (tracksMoreInFlight === task) {
+        tracksMoreInFlight = null;
+        desiredTracksMin = 0;
+      }
+    }
+  })();
+
+  tracksMoreInFlight = task;
+  return task;
+}
+
 export async function searchLibrary(query: string): Promise<void> {
   const id = get(libraryId);
   if (id === "" || query.trim() === "") {
@@ -532,6 +687,28 @@ export async function searchLibrary(query: string): Promise<void> {
     searchPage.set(toPage(await PlayerService.LibrarySearch(id, query.trim(), 40)));
   } catch {
     searchPage.set({ shelves: [], cursor: "" });
+  }
+}
+
+/**
+ * Searches tracks inside a single library for the Tracks tab filter without
+ * altering the global SearchOverlay store.
+ */
+export async function searchLibraryTracks(
+  targetLibraryId: string,
+  query: string,
+  limit = 200,
+): Promise<Track[]> {
+  const id = targetLibraryId || get(libraryId);
+  const trimmed = query.trim();
+  if (id === "" || trimmed === "") {
+    return [];
+  }
+  try {
+    const page = toPage(await PlayerService.LibrarySearch(id, trimmed, limit));
+    return page.shelves.flatMap((shelf) => shelf.items);
+  } catch {
+    return [];
   }
 }
 
@@ -1000,16 +1177,37 @@ export async function setLiked(track: Track, liked: boolean): Promise<boolean> {
   activePlaylistTracks.update((rows) =>
     rows.map((row) => (row.ref === track.ref ? { ...row, liked } : row)),
   );
+  libraryPage.update((page) => patchPageTracksLiked(page, track.ref, liked));
+  const tracksCacheKey = `${track.libraryId}:tracks`;
+  const cachedTracks = libraryTabCache.get(tracksCacheKey);
+  if (cachedTracks) {
+    libraryTabCache.set(tracksCacheKey, patchPageTracksLiked(cachedTracks, track.ref, liked));
+  }
   try {
     await PlayerService.SetLiked(track.libraryId, track.ref, liked);
-    invalidateLibraryCache(track.libraryId);
-    await Promise.all([loadHome(), loadLibrary(currentLibraryTab, { force: true, silent: true })]);
+    if (currentLibraryTab === "tracks" && get(libraryId) === track.libraryId) {
+      const prefix = `${track.libraryId}:`;
+      for (const key of libraryTabCache.keys()) {
+        if (key.startsWith(prefix) && key !== tracksCacheKey) {
+          libraryTabCache.delete(key);
+        }
+      }
+      await loadHome();
+    } else {
+      invalidateLibraryCache(track.libraryId);
+      await Promise.all([loadHome(), loadLibrary(currentLibraryTab, { force: true, silent: true })]);
+    }
 
     return true;
   } catch {
     activePlaylistTracks.update((rows) =>
       rows.map((row) => (row.ref === track.ref ? { ...row, liked: previous } : row)),
     );
+    libraryPage.update((page) => patchPageTracksLiked(page, track.ref, previous));
+    const latestCached = libraryTabCache.get(tracksCacheKey);
+    if (latestCached) {
+      libraryTabCache.set(tracksCacheKey, patchPageTracksLiked(latestCached, track.ref, previous));
+    }
 
     return false;
   }

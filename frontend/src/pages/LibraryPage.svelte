@@ -5,20 +5,40 @@
   import { cubicIn, cubicOut } from "svelte/easing";
   import ArrowsClockwise from "phosphor-svelte/lib/ArrowsClockwise";
   import CaretDown from "phosphor-svelte/lib/CaretDown";
+  import Clock from "phosphor-svelte/lib/Clock";
+  import Heart from "phosphor-svelte/lib/Heart";
+  import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
+  import Play from "phosphor-svelte/lib/Play";
   import Plus from "phosphor-svelte/lib/Plus";
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
+  import X from "phosphor-svelte/lib/X";
   import { activityStore } from "../lib/activity";
+  import { displayArtist, formatTime } from "../lib/format";
   import { showToast } from "../lib/toast";
   import type { Album, Artist, LibraryInfo, Playlist, Shelf, Track } from "../lib/types";
   import AlbumCard from "../lib/ui/AlbumCard.svelte";
   import BigArtistCard from "../lib/ui/BigArtistCard.svelte";
   import Chip from "../lib/ui/Chip.svelte";
+  import Cover from "../lib/ui/Cover.svelte";
   import LibraryActivity from "../lib/ui/LibraryActivity.svelte";
   import LoadingSpinner from "../lib/ui/LoadingSpinner.svelte";
+  import OverlayScrollbar from "../lib/ui/OverlayScrollbar.svelte";
   import type { LibraryAuthStatus } from "../lib/auth";
   import PlaylistCard from "../lib/ui/PlaylistCard.svelte";
   import PlaylistView from "../lib/ui/PlaylistView.svelte";
   import TrackTile from "../lib/ui/TrackTile.svelte";
+  import { openContextMenu } from "../lib/ui/context-menu.svelte";
+  import {
+    TRACK_OVERSCAN,
+    TRACK_PREFETCH_AHEAD,
+    TRACK_ROW_HEIGHT,
+    computeVirtualWindow,
+    filterTracksByQuery,
+    formatTrackYear,
+    hasTrackYears,
+    mergeTrackSearchResults,
+    shouldLoadMoreTracks,
+  } from "../lib/ui/virtual-list";
   import { librarySyncRev } from "../lib/library";
   import { stabilizeSyncedOrder } from "../lib/catalogue-order";
   import { sessionState } from "../lib/store";
@@ -58,6 +78,8 @@
     onplayPlaylistTrack = (_track: Track, _index: number, _ordered: Track[]) => {},
     onlikeTrack = (_track: Track, _liked: boolean) => {},
     onrenamePlaylist = (_list: Playlist) => {},
+    onloadMoreTracks = (_minLoaded?: number) => {},
+    onsearchTracks = async (_query: string) => [] as Track[],
   }: {
     library?: LibraryInfo | null;
     shelves?: Shelf[];
@@ -92,6 +114,8 @@
     onplayPlaylistTrack?: (track: Track, index: number, ordered: Track[]) => void;
     onlikeTrack?: (track: Track, liked: boolean) => void;
     onrenamePlaylist?: (list: Playlist) => void;
+    onloadMoreTracks?: (minLoaded?: number) => Promise<void> | void;
+    onsearchTracks?: (query: string) => Promise<Track[]>;
   } = $props();
 
   const filters = [
@@ -99,6 +123,7 @@
     { id: "playlists", label: "Playlists" },
     { id: "albums", label: "Albums" },
     { id: "artists", label: "Artists" },
+    { id: "tracks", label: "Tracks" },
   ];
 
   const canRefresh = $derived(Boolean(library?.capabilities.includes("refresh")));
@@ -173,6 +198,8 @@
   let artists = $state.raw<Artist[]>([]);
   let playlists = $state.raw<Playlist[]>([]);
   let tracks = $state.raw<Track[]>([]);
+  let tracksTotal = $state(0);
+  let tracksCursor = $state("");
 
   let prevLibId = "";
   let prevFilter = "";
@@ -209,7 +236,10 @@
     const nextAlbums = curShelves.find((s) => s.kind === "albums")?.albums ?? [];
     const nextArtists = curShelves.find((s) => s.kind === "artists")?.artists ?? [];
     const nextPlaylists = curShelves.find((s) => s.kind === "playlists")?.playlists ?? [];
-    const nextTracks = curShelves.flatMap((s) => s.items);
+    const trackShelf = curShelves.find((s) => s.kind === "tracks");
+    const nextTracks = trackShelf?.items ?? curShelves.flatMap((s) => s.items);
+    const nextTracksTotal = Math.max(nextTracks.length, trackShelf?.total ?? nextTracks.length);
+    const nextTracksCursor = trackShelf?.cursor ?? "";
 
     const contextChanged = curLibId !== prevLibId || curFilter !== prevFilter;
     if (contextChanged) {
@@ -221,6 +251,8 @@
       artists = nextArtists;
       playlists = nextPlaylists;
       tracks = nextTracks;
+      tracksTotal = nextTracksTotal;
+      tracksCursor = nextTracksCursor;
       albumOrder = nextAlbums.map((a) => a.id);
       artistOrder = nextArtists.map((a) => a.id);
       playlistOrder = nextPlaylists.map((p) => p.id);
@@ -247,6 +279,8 @@
 
       const tr = stabilizeSyncedOrder(trackOrder, nextTracks, (t) => t.ref, preserve);
       tracks = tr.items;
+      tracksTotal = nextTracksTotal;
+      tracksCursor = nextTracksCursor;
       trackOrder = tr.keys;
     }
   });
@@ -264,6 +298,16 @@
   let sortBy = $state("Recently added");
   let sortOpen = $state(false);
   let scroller = $state<HTMLDivElement | null>(null);
+  let tracksHeaderEl = $state<HTMLDivElement | null>(null);
+  let tracksScrollTop = $state(0);
+  let tracksViewportHeight = $state(600);
+  let tracksHeaderHeight = $state(36);
+  let loadingMoreTracks = $state(false);
+  let trackQuery = $state("");
+  let remoteSearchTracks = $state.raw<Track[]>([]);
+  let trackSearchLoading = $state(false);
+  let trackSearchSeq = 0;
+  let trackSearchTimer: ReturnType<typeof setTimeout> | undefined;
 
   const SPINNER_FADE_MS = 180;
   let spinnerMounted = $state(false);
@@ -293,14 +337,237 @@
   const showSpinner = $derived(loading || spinnerMounted);
 
   let lastFilter = "";
+  let lastScrollLibId = "";
+  let lastTrackQuery = "";
   $effect(() => {
-    if (filter !== lastFilter) {
+    const curLib = library?.id ?? "";
+    if (filter !== lastFilter || curLib !== lastScrollLibId) {
+      const leftTracksContext = lastFilter === "tracks" && filter !== "tracks";
+      const switchedLibrary = curLib !== lastScrollLibId;
       lastFilter = filter;
+      lastScrollLibId = curLib;
+      tracksScrollTop = 0;
+      if (leftTracksContext || switchedLibrary) {
+        trackSearchSeq++;
+        clearTimeout(trackSearchTimer);
+        trackQuery = "";
+        remoteSearchTracks = [];
+        trackSearchLoading = false;
+        lastTrackQuery = "";
+      }
       if (scroller) {
         scroller.scrollTop = 0;
       }
     }
   });
+
+  const trimmedTrackQuery = $derived(trackQuery.trim());
+  const isSearchingTracks = $derived(filter === "tracks" && trimmedTrackQuery !== "");
+
+  $effect(() => {
+    const q = trimmedTrackQuery;
+    const active = filter === "tracks";
+    const curLib = library?.id ?? "";
+    clearTimeout(trackSearchTimer);
+    if (!active || q === "" || curLib === "") {
+      trackSearchSeq++;
+      remoteSearchTracks = [];
+      trackSearchLoading = false;
+      return;
+    }
+    const seq = ++trackSearchSeq;
+    trackSearchLoading = true;
+    trackSearchTimer = setTimeout(() => {
+      void Promise.resolve(onsearchTracks(q))
+        .then((rows) => {
+          if (seq !== trackSearchSeq || filter !== "tracks" || (library?.id ?? "") !== curLib) {
+            return;
+          }
+          remoteSearchTracks = rows ?? [];
+        })
+        .catch(() => {
+          if (seq === trackSearchSeq) {
+            remoteSearchTracks = [];
+          }
+        })
+        .finally(() => {
+          if (seq === trackSearchSeq) {
+            trackSearchLoading = false;
+          }
+        });
+    }, 140);
+    return () => clearTimeout(trackSearchTimer);
+  });
+
+  $effect(() => {
+    const q = trimmedTrackQuery;
+    if (q !== lastTrackQuery) {
+      lastTrackQuery = q;
+      tracksScrollTop = 0;
+      if (scroller) {
+        scroller.scrollTop = 0;
+      }
+    }
+  });
+
+  const trackLikedOverrides = $derived.by(() => {
+    const map = new Map<string, boolean>();
+    for (const row of tracks) {
+      if (row.ref !== "") {
+        map.set(row.ref, row.liked);
+      }
+    }
+    return map;
+  });
+
+  const displayedTracks = $derived.by(() => {
+    if (!isSearchingTracks) {
+      return tracks;
+    }
+    const localMatches = filterTracksByQuery(tracks, trimmedTrackQuery);
+    const merged = mergeTrackSearchResults(remoteSearchTracks, localMatches);
+    return merged.map((row) => {
+      const synced = row.ref !== "" ? trackLikedOverrides.get(row.ref) : undefined;
+      return synced !== undefined && synced !== row.liked ? { ...row, liked: synced } : row;
+    });
+  });
+
+  const effectiveTracksTotal = $derived(
+    isSearchingTracks ? displayedTracks.length : tracksTotal,
+  );
+
+  $effect(() => {
+    const el = scroller;
+    const headerEl = tracksHeaderEl;
+    if (!el || filter !== "tracks") {
+      return;
+    }
+    const measure = () => {
+      tracksViewportHeight = el.clientHeight || 600;
+      tracksHeaderHeight = headerEl?.offsetHeight || 36;
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      return;
+    }
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    if (headerEl) {
+      ro.observe(headerEl);
+    }
+    return () => ro.disconnect();
+  });
+
+  const showTrackYear = $derived(hasTrackYears(displayedTracks));
+  const trackRowCols = $derived(
+    showTrackYear
+      ? "grid-cols-[40px_minmax(0,2.2fr)_minmax(0,1.4fr)_56px]"
+      : "grid-cols-[40px_minmax(0,2.2fr)_minmax(0,1.4fr)]",
+  );
+
+  const virtualTracksWindow = $derived(
+    filter === "tracks"
+      ? computeVirtualWindow({
+          scrollTop: tracksScrollTop,
+          viewportHeight: tracksViewportHeight,
+          itemHeight: TRACK_ROW_HEIGHT,
+          totalCount: effectiveTracksTotal,
+          headerHeight: tracksHeaderHeight,
+          overscan: TRACK_OVERSCAN,
+        })
+      : { startIndex: 0, endIndex: 0, offsetY: 0, totalHeight: 0 },
+  );
+
+  const visibleTrackIndices = $derived.by(() => {
+    const { startIndex, endIndex } = virtualTracksWindow;
+    const count = Math.max(0, endIndex - startIndex);
+    return Array.from({ length: count }, (_, idx) => startIndex + idx);
+  });
+
+  function maybeLoadMoreTracks() {
+    if (filter !== "tracks" || isSearchingTracks) {
+      return;
+    }
+    if (
+      !shouldLoadMoreTracks({
+        endIndex: virtualTracksWindow.endIndex,
+        loadedCount: tracks.length,
+        totalCount: tracksTotal,
+        cursor: tracksCursor,
+        prefetch: TRACK_PREFETCH_AHEAD,
+        loading: loadingMoreTracks,
+      })
+    ) {
+      return;
+    }
+    loadingMoreTracks = true;
+    const targetMin = Math.max(
+      tracks.length + 60,
+      virtualTracksWindow.endIndex + TRACK_PREFETCH_AHEAD,
+    );
+    void Promise.resolve(onloadMoreTracks(targetMin)).finally(() => {
+      loadingMoreTracks = false;
+    });
+  }
+
+  $effect(() => {
+    if (filter === "tracks" && !loading && !isSearchingTracks) {
+      maybeLoadMoreTracks();
+    }
+  });
+
+  function handleScrollerScroll(e: Event) {
+    if (filter !== "tracks") {
+      return;
+    }
+    tracksScrollTop = (e.currentTarget as HTMLDivElement).scrollTop;
+  }
+
+  function handleLikeTrackRow(track: Track, nextLiked: boolean) {
+    if (remoteSearchTracks.length > 0) {
+      remoteSearchTracks = remoteSearchTracks.map((row) =>
+        row.ref === track.ref ? { ...row, liked: nextLiked } : row,
+      );
+    }
+    onlikeTrack(track, nextLiked);
+  }
+
+  function openTrackMenu(e: MouseEvent, track: Track) {
+    openContextMenu(e, {
+      kind: "track",
+      id: track.ref,
+      label: track.title || "this track",
+      libraryId: track.libraryId,
+      track,
+    });
+  }
+
+  function openTrackAlbum(track: Track) {
+    const albumName = track.album.trim();
+    const libId = track.libraryId || library?.id || "";
+    if (albumName === "" || libId === "") {
+      return;
+    }
+    const albumArtist = (track.albumArtist || track.artist || "").trim();
+    const existing = albums.find(
+      (a) => a.name === albumName && (albumArtist === "" || a.artist === albumArtist),
+    );
+    if (existing) {
+      onopenAlbum(existing);
+      return;
+    }
+    onopenAlbum({
+      id: `${libId}\0${albumName}\0${albumArtist}`,
+      libraryId: libId,
+      name: albumName,
+      artist: albumArtist,
+      coverId: track.coverId,
+      imageUrl: track.imageUrl,
+      songCount: 0,
+      durationMs: track.durationMs,
+      year: track.year ?? 0,
+    });
+  }
 
   const sortedAlbums = $derived.by(() => {
     if (sortBy === "Recently added") {
@@ -375,7 +642,7 @@
 </script>
 
 {#snippet playlistCard(list: Playlist)}
-  <PlaylistCard list={list} onopen={() => onopenPlaylist(list)} onplay={onplayPlaylistCard} />
+  <PlaylistCard list={list} fluid onopen={() => onopenPlaylist(list)} onplay={onplayPlaylistCard} />
 {/snippet}
 
 {#if activePlaylist}
@@ -397,8 +664,8 @@
     {onopenTrackArtist}
   />
 {:else}
-<div class="flex h-full flex-col overflow-hidden pl-[50px] pr-9 pt-[41px]">
-  <div class="flex items-start justify-between gap-4">
+<div class="flex h-full flex-col overflow-hidden pt-6">
+  <div class="flex items-start justify-between gap-4 px-6">
     <div class="min-w-0">
       <h1 class="truncate font-display text-[40px] font-bold leading-none tracking-tight">
         {library ? library.name : "Your Library"}
@@ -458,7 +725,7 @@
   </div>
 
   {#if !library}
-    <div class="mt-10 max-w-[420px]">
+    <div class="mt-10 max-w-[468px] px-6">
       <p class="text-[12px] leading-relaxed text-muted">
         No libraries yet. Create a library to organize your albums, folders with songs, or YouTube Music playlists.
       </p>
@@ -472,7 +739,7 @@
   {:else}
   {#if library.kind === "ytm" && (authStatus?.expired || library.status === "signedOut" || (authStatus && !authStatus.signedIn))}
     <div
-      class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface px-3.5 py-2.5 text-[12px]"
+      class="mx-6 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface px-3.5 py-2.5 text-[12px]"
       role="status"
     >
       <span class="text-fg">
@@ -492,7 +759,7 @@
     </div>
   {:else if library.kind === "navidrome" && (library.status === "signedOut" || library.status === "error")}
     <div
-      class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface px-3.5 py-2.5 text-[12px]"
+      class="mx-6 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface px-3.5 py-2.5 text-[12px]"
       role="status"
     >
       <span class="text-fg">
@@ -500,7 +767,7 @@
       </span>
     </div>
   {/if}
-  <div class="mt-4 flex items-center justify-between">
+  <div class="mt-4 flex items-center justify-between px-6">
     <div class="flex gap-2">
       {#each filters as f (f.id)}
         <Chip
@@ -510,41 +777,89 @@
         />
       {/each}
     </div>
-    <div class="relative">
-      <button
-        class="flex items-center gap-2 text-[12px] text-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-        aria-haspopup="menu"
-        aria-expanded={sortOpen}
-        onclick={() => (sortOpen = !sortOpen)}
-      >
-        {sortBy}
-        <CaretDown size="14" weight="bold" />
-      </button>
-      {#if sortOpen}
+    {#if filter === "tracks"}
+      <div class="flex items-center gap-3">
         <div
-          class="absolute right-0 top-6 z-30 w-[160px] rounded-lg bg-surface p-1.5 shadow-menu"
-          role="menu"
+          class="flex h-7 w-[220px] items-center gap-2 rounded-[2px] border border-line bg-bg-dark px-2.5 transition-colors focus-within:border-muted"
         >
-          {#each sorts as option (option)}
+          <MagnifyingGlass size="14" class="shrink-0 text-muted" aria-hidden="true" />
+          <input
+            bind:value={trackQuery}
+            type="text"
+            placeholder="Search tracks"
+            aria-label="Search tracks"
+            autocomplete="off"
+            spellcheck="false"
+            class="min-w-0 flex-1 bg-transparent text-[12px] text-fg placeholder:text-muted/65 focus:outline-none"
+            onkeydown={(e) => {
+              if (e.key === "Escape" && trackQuery !== "") {
+                e.stopPropagation();
+                trackQuery = "";
+              }
+            }}
+          />
+          {#if trackQuery !== ""}
             <button
-              class="flex h-[30px] w-full items-center rounded-md px-2.5 text-left text-[12px] text-fg hover:bg-hover"
-              class:bg-selected={option === sortBy}
-              role="menuitemradio"
-              aria-checked={option === sortBy}
+              type="button"
+              class="grid size-4 shrink-0 cursor-pointer place-items-center rounded text-muted transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus"
+              aria-label="Clear track search"
               onclick={() => {
-                sortBy = option;
-                sortOpen = false;
+                trackQuery = "";
               }}
             >
-              {option}
+              <X size="12" weight="bold" aria-hidden="true" />
             </button>
-          {/each}
+          {/if}
         </div>
-      {/if}
-    </div>
+        {#if effectiveTracksTotal > 0 || isSearchingTracks}
+          <span class="shrink-0 text-[12px] tabular-nums text-muted">
+            {effectiveTracksTotal} {effectiveTracksTotal === 1 ? "song" : "songs"}
+          </span>
+        {/if}
+      </div>
+    {:else}
+      <div class="relative">
+        <button
+          class="flex items-center gap-2 text-[12px] text-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          aria-haspopup="menu"
+          aria-expanded={sortOpen}
+          onclick={() => (sortOpen = !sortOpen)}
+        >
+          {sortBy}
+          <CaretDown size="14" weight="bold" />
+        </button>
+        {#if sortOpen}
+          <div
+            class="absolute right-0 top-6 z-30 w-[160px] rounded-lg bg-surface p-1.5 shadow-menu"
+            role="menu"
+          >
+            {#each sorts as option (option)}
+              <button
+                class="flex h-[30px] w-full items-center rounded-md px-2.5 text-left text-[12px] text-fg hover:bg-hover"
+                class:bg-selected={option === sortBy}
+                role="menuitemradio"
+                aria-checked={option === sortBy}
+                onclick={() => {
+                  sortBy = option;
+                  sortOpen = false;
+                }}
+              >
+                {option}
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    {/if}
   </div>
 
-  <div bind:this={scroller} class="scroll-thin mt-4 min-h-0 flex-1 overflow-y-auto pb-6">
+  <div class="relative mt-4 min-h-0 flex-1">
+    <div
+      id="library-page-list"
+      bind:this={scroller}
+      class="scroll-none h-full overflow-y-auto px-6 pb-6"
+      onscroll={handleScrollerScroll}
+    >
     {#if showSpinner}
       <div
         class="flex h-full min-h-[240px] items-center justify-center transition-opacity duration-[180ms] ease-out"
@@ -561,7 +876,7 @@
             {#if artists.length === 0}
               <p class="text-[12px] text-muted">No artists in this library yet.</p>
             {:else}
-              <div class="relative flex flex-wrap gap-x-4 gap-y-5">
+              <div class="relative grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-x-4 gap-y-5">
                 {#each artists as artist (artist.id)}
                   <div
                     animate:cardFlip
@@ -569,6 +884,7 @@
                   >
                     <BigArtistCard
                       {artist}
+                      fluid
                       subtitle="{artist.songCount} {artist.songCount === 1 ? 'song' : 'songs'}"
                       onopen={onopenArtist}
                     />
@@ -580,7 +896,7 @@
             {#if playlists.length === 0}
               <p class="text-[12px] text-muted">No playlists yet.</p>
             {:else}
-              <div class="relative flex flex-wrap gap-x-4 gap-y-5">
+              <div class="relative grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-x-4 gap-y-5">
                 {#each pinnedPlaylists as list (list.id)}
                   <div
                     animate:cardFlip
@@ -613,7 +929,7 @@
                 </div>
               </div>
             {:else}
-              <div class="relative flex flex-wrap gap-x-4 gap-y-5">
+              <div class="relative grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-x-4 gap-y-5">
                 {#each orderedAllGridItems as item (item.key)}
                   <div
                     animate:cardFlip
@@ -625,26 +941,240 @@
                       <AlbumCard
                         album={item.album}
                         variant="library"
+                        fluid
                         onopen={onopenAlbum}
                         onplay={onplayAlbum}
                       />
                     {:else}
-                      <TrackTile track={item.track} onplay={onplay} onopenArtist={onopenTrackArtist} />
+                      <TrackTile track={item.track} fluid onplay={onplay} onopenArtist={onopenTrackArtist} />
                     {/if}
                   </div>
                 {/each}
               </div>
             {/if}
+          {:else if filter === "tracks"}
+            {#if isSearchingTracks && displayedTracks.length === 0}
+              {#if trackSearchLoading}
+                <p class="text-[12px] text-muted">Searching tracks...</p>
+              {:else}
+                <div class="max-w-[380px]">
+                  <p class="text-[12px] text-muted">
+                    No tracks match "{trimmedTrackQuery}".
+                  </p>
+                  <button
+                    type="button"
+                    class="mt-3 h-7 cursor-pointer rounded-md border border-line bg-surface px-2.5 text-[12px] font-medium text-fg transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                    onclick={() => {
+                      trackQuery = "";
+                    }}
+                  >
+                    Clear search
+                  </button>
+                </div>
+              {/if}
+            {:else if effectiveTracksTotal === 0 && displayedTracks.length === 0}
+              <p class="text-[12px] text-muted">No tracks in this library yet.</p>
+            {:else}
+              <div class="min-w-0">
+                <div
+                  bind:this={tracksHeaderEl}
+                  class="sticky top-0 z-10 flex items-center gap-3 border-b border-line/60 bg-bg-dark px-2 py-2 text-[11px] font-medium uppercase tracking-wider text-muted"
+                >
+                  <div class="grid min-w-0 flex-1 items-center gap-3 {trackRowCols}">
+                    <span class="text-right pr-2">#</span>
+                    <span>Title</span>
+                    <span>Album</span>
+                    {#if showTrackYear}
+                      <span>Year</span>
+                    {/if}
+                  </div>
+                  <span class="grid w-[44px] shrink-0 place-items-center" aria-label="Liked" title="Liked">
+                    <Heart size="14" aria-hidden="true" />
+                  </span>
+                  <span class="flex w-[60px] shrink-0 justify-end" aria-label="Duration" title="Duration">
+                    <Clock size="14" aria-hidden="true" />
+                  </span>
+                </div>
+
+                <div class="relative w-full" style="height: {virtualTracksWindow.totalHeight}px;">
+                  <ul
+                    class="absolute inset-x-0 top-0 flex flex-col"
+                    style="transform: translateY({virtualTracksWindow.offsetY}px);"
+                    role="list"
+                  >
+                    {#each visibleTrackIndices as rowIndex (rowIndex)}
+                      {@const track = displayedTracks[rowIndex]}
+                      {#if track}
+                        {@const active = currentPath !== "" && track.ref === currentPath}
+                        {@const artistLabel = displayArtist(track.artist)}
+                        {@const ytmArtistClickable = Boolean(onopenTrackArtist && track.ref.startsWith("ytm:") && artistLabel)}
+                        {@const yearText = formatTrackYear(track.year)}
+                        <li
+                          class="group flex items-center gap-3 px-2 transition-colors {active
+                          ? 'bg-fg/[0.07]'
+                          : 'hover:bg-fg/[0.04]'}"
+                          style="height: {TRACK_ROW_HEIGHT}px;"
+                          oncontextmenu={(e) => openTrackMenu(e, track)}
+                        >
+                          <button
+                            type="button"
+                            class="grid min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-sm py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {trackRowCols}"
+                            onclick={() => onplay(track)}
+                          >
+                            <span
+                              class="pr-2 text-right text-[12px] tabular-nums {active
+                                ? 'font-medium text-accent'
+                                : 'text-muted'}"
+                            >
+                              {rowIndex + 1}
+                            </span>
+
+                            <span class="flex min-w-0 items-center gap-3">
+                              <span class="group/cover relative size-10 shrink-0 overflow-hidden rounded-[4px]">
+                                <Cover id={track.coverId} src={track.imageUrl ?? ""} size={40} radius={0} class="block" />
+                                <span
+                                  class="pointer-events-none absolute inset-0 grid place-items-center bg-black/50 text-fg opacity-0 transition-opacity group-hover/cover:opacity-100"
+                                  aria-hidden="true"
+                                >
+                                  <Play size="16" weight="fill" class="-translate-x-[1px]" />
+                                </span>
+                              </span>
+                              <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+                                <span
+                                  class="truncate font-content text-[13px] font-bold leading-snug {active
+                                    ? 'text-accent'
+                                    : 'text-fg'}"
+                                >
+                                  {track.title}
+                                </span>
+                                {#if ytmArtistClickable}
+                                  <span class="flex min-w-0 items-center">
+                                    <span
+                                      role="link"
+                                      tabindex="0"
+                                      class="max-w-full cursor-pointer truncate text-[11px] leading-snug text-muted transition-colors hover:text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                                      onclick={(e) => {
+                                        e.stopPropagation();
+                                        onopenTrackArtist?.(track);
+                                      }}
+                                      onkeydown={(e) => {
+                                        if (e.key === "Enter" || e.key === " ") {
+                                          e.preventDefault();
+                                          e.stopPropagation();
+                                          onopenTrackArtist?.(track);
+                                        }
+                                      }}
+                                    >
+                                      {artistLabel}
+                                    </span>
+                                  </span>
+                                {:else if artistLabel !== ""}
+                                  <span class="truncate text-[11px] leading-snug text-muted">
+                                    {artistLabel}
+                                  </span>
+                                {/if}
+                              </span>
+                            </span>
+
+                            {#if track.album.trim() !== ""}
+                              <span class="flex min-w-0 items-center">
+                                <span
+                                  role="link"
+                                  tabindex="0"
+                                  title={track.album}
+                                  class="max-w-full cursor-pointer truncate text-[12px] text-muted transition-colors hover:text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                                  onclick={(e) => {
+                                    e.stopPropagation();
+                                    openTrackAlbum(track);
+                                  }}
+                                  onkeydown={(e) => {
+                                    if (e.key === "Enter" || e.key === " ") {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      openTrackAlbum(track);
+                                    }
+                                  }}
+                                >
+                                  {track.album}
+                                </span>
+                              </span>
+                            {:else}
+                              <span></span>
+                            {/if}
+
+                            {#if showTrackYear}
+                              <span class="text-[12px] tabular-nums text-muted">
+                                {yearText}
+                              </span>
+                            {/if}
+                          </button>
+
+                          <div class="grid w-[44px] shrink-0 place-items-center">
+                            <button
+                              type="button"
+                              class="dock-btn grid size-8 place-items-center rounded-md transition-colors hover:bg-fg/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {track.liked
+                                ? 'text-fg'
+                                : 'text-muted hover:text-fg'}"
+                              aria-label={track.liked ? `Unlike ${track.title}` : `Like ${track.title}`}
+                              title={track.liked ? "Unlike" : "Like"}
+                              aria-pressed={track.liked}
+                              onclick={(e) => {
+                                e.stopPropagation();
+                                handleLikeTrackRow(track, !track.liked);
+                              }}
+                            >
+                              <Heart size="17" weight={track.liked ? "fill" : "regular"} />
+                            </button>
+                          </div>
+
+                          <button
+                            type="button"
+                            tabindex="-1"
+                            class="w-[60px] shrink-0 cursor-pointer text-right text-[12px] tabular-nums text-muted"
+                            onclick={() => onplay(track)}
+                          >
+                            {track.durationMs > 0 ? formatTime(track.durationMs) : "--:--"}
+                          </button>
+                        </li>
+                      {:else}
+                        <li
+                          class="flex items-center gap-3 px-2 text-muted/60"
+                          style="height: {TRACK_ROW_HEIGHT}px;"
+                          aria-hidden="true"
+                        >
+                          <div class="grid min-w-0 flex-1 items-center gap-3 {trackRowCols}">
+                            <span class="pr-2 text-right text-[12px] tabular-nums">{rowIndex + 1}</span>
+                            <span class="flex min-w-0 items-center gap-3">
+                              <span class="size-10 shrink-0 rounded-[4px] bg-surface/50"></span>
+                              <span class="flex min-w-0 flex-1 flex-col gap-1.5">
+                                <span class="h-3 w-40 max-w-full rounded bg-surface/50"></span>
+                                <span class="h-2.5 w-24 max-w-full rounded bg-surface/40"></span>
+                              </span>
+                            </span>
+                            <span class="h-3 w-28 max-w-full rounded bg-surface/40"></span>
+                            {#if showTrackYear}
+                              <span class="h-3 w-9 rounded bg-surface/40"></span>
+                            {/if}
+                          </div>
+                          <span class="w-[44px] shrink-0"></span>
+                          <span class="w-[60px] shrink-0"></span>
+                        </li>
+                      {/if}
+                    {/each}
+                  </ul>
+                </div>
+              </div>
+            {/if}
           {:else if albums.length === 0}
             <p class="text-[12px] text-muted">No albums in this library yet.</p>
           {:else}
-            <div class="relative flex flex-wrap gap-x-4 gap-y-5">
+            <div class="relative grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-x-4 gap-y-5">
               {#each sortedAlbums as album (album.id)}
                 <div
                   animate:cardFlip
                   out:cardExit
                 >
-                  <AlbumCard {album} variant="library" onopen={onopenAlbum} onplay={onplayAlbum} />
+                  <AlbumCard {album} variant="library" fluid onopen={onopenAlbum} onplay={onplayAlbum} />
                 </div>
               {/each}
             </div>
@@ -652,6 +1182,14 @@
         </div>
       {/key}
     {/if}
+    </div>
+
+    <OverlayScrollbar
+      target={scroller ?? undefined}
+      controlsId="library-page-list"
+      label="Library scroll"
+      contentKey={`${filter}:${library?.id ?? ""}:${playlists.length}:${albums.length}:${artists.length}:${displayedTracks.length}:${effectiveTracksTotal}:${trimmedTrackQuery}:${loading}`}
+    />
   </div>
   {/if}
 </div>

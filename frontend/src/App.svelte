@@ -32,6 +32,8 @@
     activePlaylistLoading,
     activePlaylistError,
     loadLibrary,
+    loadMoreLibraryTracks,
+    searchLibraryTracks,
     selectLibrary,
     openAlbumView,
     openArtistView,
@@ -228,6 +230,8 @@
         return "playlists";
       case "albums":
         return "albums";
+      case "tracks":
+        return "tracks";
       default:
         return "all";
     }
@@ -1306,6 +1310,10 @@
           onplayPlaylistTrack={(_track, index, ordered) => playPlaylistTracks(ordered, index)}
           onlikeTrack={handleLikeTrack}
           onrenamePlaylist={(list) => (renaming = list)}
+          onloadMoreTracks={(minLoaded) => loadMoreLibraryTracks(minLoaded)}
+          onsearchTracks={(query) =>
+            activeLibraryInfo ? searchLibraryTracks(activeLibraryInfo.id, query) : Promise.resolve([])
+          }
         />
       {/if}
 

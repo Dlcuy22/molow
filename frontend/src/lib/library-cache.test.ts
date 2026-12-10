@@ -2,13 +2,18 @@ import { get } from "svelte/store";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const libraryFeedCall = vi.fn();
+const librarySearchCall = vi.fn();
 const playlistsCall = vi.fn();
+const setLikedCall = vi.fn();
 
 vi.mock("../../bindings/github.com/dlcuy22/molow/backend", () => ({
   PlayerService: {
     LibraryFeed: (id: string, tab: string, cursor: string, limit: number) =>
       libraryFeedCall(id, tab, cursor, limit),
+    LibrarySearch: (id: string, query: string, limit: number) =>
+      librarySearchCall(id, query, limit),
     Playlists: (id: string) => playlistsCall(id),
+    SetLiked: (id: string, ref: string, liked: boolean) => setLikedCall(id, ref, liked),
   },
 }));
 
@@ -19,7 +24,51 @@ import {
   libraryPage,
   loadHome,
   loadLibrary,
+  loadMoreLibraryTracks,
+  searchLibraryTracks,
+  searchPage,
+  setLiked,
 } from "./library";
+
+function makeTrackPage(offset: number, count: number, total: number, year = 0) {
+  const items = Array.from({ length: count }, (_, i) => {
+    const n = offset + i;
+    return {
+      ref: `local:${n}`,
+      libraryId: "lib-1",
+      kind: "local",
+      nativeId: `track-${n}`,
+      title: `Track ${n}`,
+      artist: `Artist ${n}`,
+      album: `Album ${n}`,
+      year,
+      trackNo: n + 1,
+      durationMs: 180_000,
+      coverId: "",
+      liked: false,
+      flags: 1,
+    };
+  });
+  const nextOffset = offset + items.length;
+  return {
+    shelves: [
+      {
+        id: "tracks",
+        title: "Songs",
+        subtitle: "",
+        layout: "list",
+        kind: "tracks",
+        items,
+        albums: [],
+        artists: [],
+        playlists: [],
+        cursor: nextOffset < total ? String(nextOffset) : "",
+        total,
+      },
+    ],
+    cursor: "",
+  };
+}
 
 function makePage(shelfId: string) {
   return {
@@ -46,6 +95,7 @@ describe("loadLibrary tab cache", () => {
   beforeEach(() => {
     libraryFeedCall.mockReset();
     playlistsCall.mockReset();
+    setLikedCall.mockReset();
     invalidateLibraryCache();
     libraryId.set("lib-1");
     libraryPage.set({ shelves: [], cursor: "" });
@@ -168,5 +218,107 @@ describe("loadLibrary tab cache", () => {
 
     await loadLibrary("tab-1");
     expect(libraryFeedCall).toHaveBeenCalledTimes(18);
+  });
+});
+
+describe("loadMoreLibraryTracks", () => {
+  beforeEach(() => {
+    libraryFeedCall.mockReset();
+    playlistsCall.mockReset();
+    setLikedCall.mockReset();
+    invalidateLibraryCache();
+    libraryId.set("lib-1");
+    libraryPage.set({ shelves: [], cursor: "" });
+    libraryLoading.set(false);
+  });
+
+  it("loads only the first slice on tab open, then paginates incrementally", async () => {
+    playlistsCall.mockResolvedValue([]);
+    libraryFeedCall.mockImplementation((_id: string, tab: string, cursor: string, limit: number) => {
+      expect(tab).toBe("tracks");
+      const offset = cursor === "" ? 0 : Number(cursor);
+      const count = Math.min(limit, 150 - offset);
+      return Promise.resolve(makeTrackPage(offset, count, 150, 2024));
+    });
+
+    await loadLibrary("tracks");
+    expect(libraryFeedCall).toHaveBeenCalledTimes(1);
+    expect(libraryFeedCall).toHaveBeenLastCalledWith("lib-1", "tracks", "", 60);
+    expect(get(libraryPage).shelves[0]?.items).toHaveLength(60);
+    expect(get(libraryPage).shelves[0]?.total).toBe(150);
+    expect(get(libraryPage).shelves[0]?.cursor).toBe("60");
+    expect(get(libraryPage).shelves[0]?.items[0]?.year).toBe(2024);
+
+    // Concurrent calls share the same page request.
+    await Promise.all([loadMoreLibraryTracks(), loadMoreLibraryTracks()]);
+    expect(libraryFeedCall).toHaveBeenCalledTimes(2);
+    expect(get(libraryPage).shelves[0]?.items).toHaveLength(120);
+    expect(get(libraryPage).shelves[0]?.cursor).toBe("120");
+
+    // Final slice clears cursor.
+    await loadMoreLibraryTracks();
+    expect(libraryFeedCall).toHaveBeenCalledTimes(3);
+    expect(get(libraryPage).shelves[0]?.items).toHaveLength(150);
+    expect(get(libraryPage).shelves[0]?.cursor).toBe("");
+  });
+
+  it("updates liked state in place without truncating paginated tracks", async () => {
+    playlistsCall.mockResolvedValue([]);
+    setLikedCall.mockResolvedValue(undefined);
+    libraryFeedCall.mockImplementation((_id: string, tab: string, cursor: string, limit: number) => {
+      if (tab === "home") {
+        return Promise.resolve(makePage("home"));
+      }
+      const offset = cursor === "" ? 0 : Number(cursor);
+      const count = Math.min(limit, 120 - offset);
+      return Promise.resolve(makeTrackPage(offset, count, 120, 2023));
+    });
+
+    await loadLibrary("tracks");
+    await loadMoreLibraryTracks();
+    const loaded = get(libraryPage).shelves[0]?.items ?? [];
+    expect(loaded).toHaveLength(120);
+
+    const target = loaded[85];
+    const ok = await setLiked(target, true);
+    expect(ok).toBe(true);
+    expect(get(libraryPage).shelves[0]?.items).toHaveLength(120);
+    expect(get(libraryPage).shelves[0]?.items[85]?.liked).toBe(true);
+  });
+
+  it("drops late page responses if user switches away from tracks", async () => {
+    playlistsCall.mockResolvedValue([]);
+    let resolveSecond!: (v: ReturnType<typeof makeTrackPage>) => void;
+    libraryFeedCall.mockImplementation((_id: string, tab: string, cursor: string, limit: number) => {
+      if (tab === "albums") {
+        return Promise.resolve(makePage("shelf-albums"));
+      }
+      if (cursor === "") {
+        return Promise.resolve(makeTrackPage(0, Math.min(limit, 150), 150));
+      }
+      return new Promise((r) => {
+        resolveSecond = r;
+      });
+    });
+
+    await loadLibrary("tracks");
+    const pendingMore = loadMoreLibraryTracks();
+    await loadLibrary("albums");
+    resolveSecond(makeTrackPage(60, 60, 150));
+    await pendingMore;
+
+    expect(get(libraryPage).shelves[0]?.id).toBe("shelf-albums");
+  });
+
+  it("searchLibraryTracks queries the active library without mutating searchPage", async () => {
+    librarySearchCall.mockReset();
+    searchPage.set({ shelves: [], cursor: "" });
+    librarySearchCall.mockResolvedValue(makeTrackPage(280, 2, 2, 2024));
+
+    const hits = await searchLibraryTracks("lib-1", "Track 28");
+    expect(librarySearchCall).toHaveBeenCalledWith("lib-1", "Track 28", 200);
+    expect(hits).toHaveLength(2);
+    expect(hits[0]?.nativeId).toBe("track-280");
+    expect(get(searchPage).shelves).toHaveLength(0);
   });
 });

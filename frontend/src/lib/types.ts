@@ -9,6 +9,7 @@ export interface Track {
   title: string;
   artist: string;
   album: string;
+  albumArtist?: string;
   durationMs: number;
   coverId: string;
   imageUrl?: string;
@@ -16,6 +17,8 @@ export interface Track {
   flags: number;
   /** Track number in its album, when the tags carry one. */
   trackNo: number;
+  /** Release year when the library source or file tags carry one. */
+  year?: number;
 }
 
 export interface Album {

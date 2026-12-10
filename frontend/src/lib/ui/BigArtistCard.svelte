@@ -6,17 +6,19 @@
   let {
     artist,
     subtitle = "",
+    fluid = false,
     onopen,
   }: {
     artist: Artist;
     subtitle?: string;
+    fluid?: boolean;
     onopen?: (artist: Artist) => void;
   } = $props();
 
   const src = $derived(
     artist.imageUrl
-      ? resizeRemoteArtUrl(artist.imageUrl, 166)
-      : artUrl(artist.coverId, 166),
+      ? resizeRemoteArtUrl(artist.imageUrl, fluid ? 240 : 166)
+      : artUrl(artist.coverId, fluid ? 240 : 166),
   );
   const sub = $derived(subtitle || artist.subtitle || "");
 
@@ -28,7 +30,7 @@
 </script>
 
 {#snippet avatar(hoverable: boolean)}
-  <span class="relative block size-[166px] shrink-0 overflow-hidden rounded-full bg-surface">
+  <span class="relative block {fluid ? 'w-full aspect-square' : 'size-[166px] shrink-0'} overflow-hidden rounded-full bg-surface">
     {#if src && !failed}
       <img
         {src}
@@ -54,7 +56,7 @@
 {#if onopen}
   <button
     type="button"
-    class="group flex w-[166px] shrink-0 cursor-pointer flex-col items-center rounded-lg text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+    class="group flex {fluid ? 'w-full' : 'w-[166px] shrink-0'} cursor-pointer flex-col items-center rounded-lg text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
     aria-label={artist.name}
     onclick={() => onopen(artist)}
   >
@@ -69,7 +71,7 @@
     {/if}
   </button>
 {:else}
-  <div class="flex w-[166px] shrink-0 flex-col items-center text-center">
+  <div class="flex {fluid ? 'w-full' : 'w-[166px] shrink-0'} flex-col items-center text-center">
     {@render avatar(false)}
     <p class="mt-2.5 w-full truncate font-display text-[15px] font-bold leading-snug text-fg">
       {artist.name}

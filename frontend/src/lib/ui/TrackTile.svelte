@@ -5,10 +5,12 @@
 
   let {
     track,
+    fluid = false,
     onplay = (_t: Track) => {},
     onopenArtist,
   }: {
     track: Track;
+    fluid?: boolean;
     onplay?: (t: Track) => void;
     onopenArtist?: (t: Track) => void;
   } = $props();
@@ -25,7 +27,7 @@
 </script>
 
 <button
-  class="flex h-[50px] w-[170px] shrink-0 items-center gap-2.5 rounded-lg pl-1.5 pr-2 text-left transition-colors hover:bg-hover focus-visible:bg-hover"
+  class="flex h-[50px] {fluid ? 'w-full' : 'w-[170px] shrink-0'} items-center gap-2.5 rounded-lg pl-1.5 pr-2 text-left transition-colors hover:bg-hover focus-visible:bg-hover"
   title="{track.title} — {track.artist}"
   onclick={() => onplay(track)}
   oncontextmenu={menu}

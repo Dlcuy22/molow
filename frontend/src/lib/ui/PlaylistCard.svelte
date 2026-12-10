@@ -11,10 +11,12 @@
 
   let {
     list,
+    fluid = false,
     onopen = (_id: string) => {},
     onplay = (_list: Playlist) => {},
   }: {
     list: Playlist;
+    fluid?: boolean;
     onopen?: (id: string) => void;
     onplay?: (list: Playlist) => void;
   } = $props();
@@ -39,13 +41,13 @@
 </script>
 
 <button
-  class="group w-[166px] cursor-pointer rounded-lg text-left focus-visible:ring-2 focus-visible:ring-focus"
+  class="group {fluid ? 'w-full' : 'w-[166px]'} cursor-pointer rounded-lg text-left focus-visible:ring-2 focus-visible:ring-focus"
   onclick={() => onopen(list.id)}
   oncontextmenu={menu}
 >
-  <span class="relative block size-[166px] overflow-hidden rounded-lg bg-surface">
+  <span class="relative block {fluid ? 'w-full aspect-square' : 'size-[166px]'} overflow-hidden rounded-lg bg-surface">
     {#if coverId}
-      <Cover id={coverId} size={166} radius={0} class="block transition-opacity group-hover:opacity-90" />
+      <Cover id={coverId} size={fluid ? 240 : 166} fill={fluid} radius={0} class="block transition-opacity group-hover:opacity-90" />
     {:else}
       <span class="grid h-full w-full place-items-center text-muted transition-opacity group-hover:opacity-90">
         <MusicNotes size="36" />

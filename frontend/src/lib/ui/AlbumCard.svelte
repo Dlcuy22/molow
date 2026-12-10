@@ -11,11 +11,13 @@
   let {
     album,
     variant = "home",
+    fluid = false,
     onopen = (_a: Album) => {},
     onplay = (_a: Album) => {},
   }: {
     album: Album;
     variant?: "home" | "library" | "artist";
+    fluid?: boolean;
     onopen?: (a: Album) => void;
     onplay?: (a: Album) => void;
   } = $props();
@@ -53,10 +55,10 @@
   }
 </script>
 
-<div class="group w-[166px] shrink-0">
+<div class="group {fluid ? 'w-full' : 'w-[166px] shrink-0'}">
   <button
-    class="relative block w-[166px] cursor-pointer overflow-hidden rounded-lg"
-    style="height:{home ? 175 : 166}px"
+    class="relative block {fluid ? 'w-full aspect-square' : 'w-[166px]'} cursor-pointer overflow-hidden rounded-lg"
+    style={fluid ? undefined : `height:${home ? 175 : 166}px`}
     aria-label="{album.name} by {album.artist}"
     onclick={() => onopen(album)}
     oncontextmenu={menu}
@@ -65,8 +67,9 @@
       id={album.coverId}
       src={album.imageUrl ?? ""}
       alt=""
-      size={166}
-      radius={8}
+      size={fluid ? 240 : 166}
+      fill={fluid}
+      radius={fluid ? 0 : 8}
       class="transition-opacity group-hover:opacity-90"
     />
     <CardPlayButton onplay={() => onplay(album)} />

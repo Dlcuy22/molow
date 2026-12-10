@@ -1,10 +1,18 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { get } from "svelte/store";
+  import CaretDown from "phosphor-svelte/lib/CaretDown";
   import Heart from "phosphor-svelte/lib/Heart";
   import MusicNotesPlus from "phosphor-svelte/lib/MusicNotesPlus";
   import Plus from "phosphor-svelte/lib/Plus";
   import type { YTMAddTarget } from "../../../bindings/github.com/dlcuy22/molow/backend/models";
-  import { closeImportSongModal, importSongModal, importYTMSong, ytmAddTargets } from "../library";
+  import {
+    closeImportSongModal,
+    importSongModal,
+    importYTMSong,
+    libraryPlaylists,
+    ytmAddTargets,
+  } from "../library";
   import { dialogOut, scrimOut } from "../motion";
 
   const modal = $derived($importSongModal);
@@ -14,24 +22,48 @@
   let busy = $state(false);
   let error = $state("");
   let newName = $state("");
+  let newPrivacy = $state("private");
   let duplicatePrompt = $state<{ playlistId: string; name: string } | null>(null);
   let likeBtn = $state<HTMLButtonElement | null>(null);
+
+  const VISIBILITY_OPTIONS = [
+    { value: "private", label: "Private" },
+    { value: "unlisted", label: "Unlisted" },
+    { value: "public", label: "Public" },
+  ] as const;
 
   onMount(() => {
     likeBtn?.focus();
     const cur = $importSongModal;
     if (!cur) return;
+    // Seed immediately from cached library playlists while remote status loads.
+    const cached = get(libraryPlaylists)
+      .filter((p) => p.libraryId === cur.libraryId && p.owned !== false && p.remoteId && p.remoteId !== "LM" && p.remoteId !== "VLLM")
+      .map((p) => ({
+        playlistId: p.id,
+        remoteId: p.remoteId ?? "",
+        title: p.name,
+        subtitle: p.trackCount === 1 ? "1 track" : p.trackCount > 1 ? `${p.trackCount} tracks` : "",
+        hasVideo: false,
+      }));
+    if (cached.length > 0) {
+      targets = cached;
+      loading = false;
+    }
     void loadTargets(cur.libraryId, cur.hit.videoId);
   });
 
   async function loadTargets(libId: string, videoId: string) {
-    loading = true;
+    if (targets.length === 0) {
+      loading = true;
+    }
     error = "";
     try {
       targets = await ytmAddTargets(libId, videoId);
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
-      targets = [];
+      if (targets.length === 0) {
+        error = err instanceof Error ? err.message : String(err);
+      }
     } finally {
       loading = false;
     }
@@ -97,7 +129,10 @@
     busy = true;
     error = "";
     try {
-      await importYTMSong(modal.libraryId, modal.hit, { newPlaylist: title });
+      await importYTMSong(modal.libraryId, modal.hit, {
+        newPlaylist: title,
+        privacy: newPrivacy,
+      });
       closeImportSongModal();
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
@@ -223,6 +258,25 @@
               disabled={busy}
               class="h-8 min-w-0 flex-1 rounded-[6px] border border-line bg-bg px-2.5 text-[12px] text-fg placeholder:text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
             />
+            <span class="relative shrink-0">
+              <select
+                bind:value={newPrivacy}
+                disabled={busy}
+                aria-label="Playlist visibility"
+                class="h-8 appearance-none rounded-[6px] border border-line bg-bg pl-2.5 pr-7 text-[12px] text-fg transition-colors hover:border-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-40"
+              >
+                {#each VISIBILITY_OPTIONS as option (option.value)}
+                  <option value={option.value} class="bg-surface text-fg">
+                    {option.label}
+                  </option>
+                {/each}
+              </select>
+              <CaretDown
+                size="12"
+                class="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-muted"
+                aria-hidden="true"
+              />
+            </span>
             <button
               type="submit"
               class="inline-flex h-8 shrink-0 items-center gap-1 rounded-[6px] bg-fg px-3 text-[12px] font-medium text-bg-dark transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-40"

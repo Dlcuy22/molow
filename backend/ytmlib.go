@@ -124,16 +124,18 @@ type ytmSource struct {
 	id     string
 	syncer *ytmSyncer
 
-	hydrateMu sync.Mutex
-	inFlight  map[string]chan struct{}
+	hydrateMu  sync.Mutex
+	inFlight   map[string]chan struct{}
+	refreshing map[string]bool
 }
 
 func newYTMSource(svc *PlayerService, store *sqlite.Store, id string) *ytmSource {
 	src := &ytmSource{
-		svc:      svc,
-		store:    store,
-		id:       id,
-		inFlight: make(map[string]chan struct{}),
+		svc:        svc,
+		store:      store,
+		id:         id,
+		inFlight:   make(map[string]chan struct{}),
+		refreshing: make(map[string]bool),
 	}
 	if svc != nil {
 		src.syncer = newYTMSyncer(src.syncCtx(nil), ytmSyncerConfig{
@@ -615,14 +617,29 @@ func (y *ytmSource) SetLiked(ctx context.Context, ref string, liked bool) error 
 	return nil
 }
 
+func parseYTMPlaylistPrivacy(privacy string) ytm.PlaylistPrivacy {
+	switch strings.ToLower(strings.TrimSpace(privacy)) {
+	case "unlisted":
+		return ytm.PlaylistUnlisted
+	case "public":
+		return ytm.PlaylistPublic
+	default:
+		return ytm.PlaylistPrivate
+	}
+}
+
 func (y *ytmSource) CreatePlaylist(ctx context.Context, name string) (library.Playlist, error) {
+	return y.CreatePlaylistWithPrivacy(ctx, name, "")
+}
+
+func (y *ytmSource) CreatePlaylistWithPrivacy(ctx context.Context, name, privacy string) (library.Playlist, error) {
 	ops, err := y.signedInOps()
 	if err != nil {
 		return library.Playlist{}, err
 	}
 	remoteID, err := ops.createPlaylist(y.syncCtx(ctx), ytm.CreatePlaylistOptions{
 		Title:   name,
-		Privacy: ytm.PlaylistPrivate,
+		Privacy: parseYTMPlaylistPrivacy(privacy),
 	})
 	if err != nil {
 		if errors.Is(err, ytm.ErrSessionExpired) {
@@ -663,27 +680,89 @@ func (y *ytmSource) AddToPlaylist(ctx context.Context, playlistID string, refs [
 	if len(videoIDs) == 0 {
 		return nil
 	}
-	if err := ops.addSongsToPlaylist(y.syncCtx(ctx), pl.RemoteID, videoIDs, ytm.DedupeDrop); err != nil {
+	mode := ytm.DedupeAsk
+	if len(videoIDs) > 1 {
+		mode = ytm.DedupeDrop
+	}
+	if err := ops.addSongsToPlaylist(y.syncCtx(ctx), pl.RemoteID, videoIDs, mode); err != nil {
+		if errors.Is(err, ytm.ErrDuplicates) {
+			return fmt.Errorf("ytm: already in %q", pl.Name)
+		}
 		if errors.Is(err, ytm.ErrSessionExpired) {
 			y.markExpired()
 		}
 		return err
 	}
 
+	scopedRefs := make([]string, 0, len(refs))
+	var enrich []YTMResult
 	for _, ref := range refs {
 		vid := ytmID(ref)
-		if tr, ok, err := y.store.TrackByRef(ref); err == nil && ok {
-			_, _ = y.store.UpsertRemoteTrack(y.id, library.KindYTM, sqlite.TrackRow{
+		if vid == "" {
+			continue
+		}
+		scopedRef := library.ScopedRemoteRef(library.KindYTM, y.id, vid)
+		scopedRefs = append(scopedRefs, scopedRef)
+
+		var row sqlite.TrackRow
+		var thumbURL string
+		if tr, ok, err := y.store.TrackByRef(scopedRef); err == nil && ok {
+			row = sqlite.TrackRow{
 				NativeID:   vid,
 				Title:      tr.Title,
 				Artist:     tr.Artist,
 				Album:      tr.Album,
 				DurationMs: tr.DurationMs,
 				CoverID:    tr.CoverID,
+			}
+		} else if tr, ok, err := y.store.TrackByRef(ref); err == nil && ok {
+			row = sqlite.TrackRow{
+				NativeID:   vid,
+				Title:      tr.Title,
+				Artist:     tr.Artist,
+				Album:      tr.Album,
+				DurationMs: tr.DurationMs,
+				CoverID:    tr.CoverID,
+			}
+		} else if y.svc != nil {
+			if cached, ok := y.svc.ytm.lookup(ref); ok {
+				thumbURL = cached.ThumbnailURL
+				row = sqlite.TrackRow{
+					NativeID:     vid,
+					Title:        firstNonEmpty(cached.Title, vid),
+					Artist:       cached.Artist,
+					Album:        cached.Album,
+					DurationMs:   cached.DurationMs,
+					CoverID:      cached.CoverID,
+					ThumbnailURL: cached.ThumbnailURL,
+					ArtistID:     cached.ArtistID,
+					MediaKind:    cached.MediaKind,
+				}
+			}
+		}
+		if row.NativeID == "" {
+			row = sqlite.TrackRow{NativeID: vid, Title: vid}
+		}
+		_, _ = y.store.UpsertRemoteTrack(y.id, library.KindYTM, row)
+		if row.Title == vid || row.CoverID == "" || row.Artist == "" || row.Album == "" {
+			enrich = append(enrich, YTMResult{
+				VideoID:   vid,
+				Title:     row.Title,
+				Artist:    row.Artist,
+				Album:     row.Album,
+				Thumbnail: firstNonEmpty(thumbURL, row.ThumbnailURL),
+				ArtistID:  row.ArtistID,
+				mediaKind: row.MediaKind,
 			})
 		}
 	}
-	return y.store.AddToPlaylist(playlistID, refs)
+	if err := y.store.AddToPlaylist(playlistID, scopedRefs); err != nil {
+		return err
+	}
+	if len(enrich) > 0 && y.svc != nil {
+		y.svc.enrichYTMSongsAsync(y.id, playlistID, enrich)
+	}
+	return nil
 }
 
 func (y *ytmSource) RemoveFromPlaylist(ctx context.Context, playlistID string, refs []string) error {
@@ -1328,14 +1407,61 @@ func (y *ytmSource) ensurePlaylistHydrated(ctx context.Context, playlistID strin
 	if _, err := y.signedInOps(); err != nil {
 		return nil
 	}
+	cachedCount, countErr := y.store.PlaylistTrackCount(playlistID)
+	hasCached := (countErr == nil && cachedCount > 0) || (err == nil && at != 0)
+	if hasCached {
+		y.refreshPlaylistAsync(pl)
+		return nil
+	}
+	return y.hydratePlaylistNow(y.syncCtx(ctx), pl)
+}
+
+func (y *ytmSource) hydratePlaylistNow(ctx context.Context, pl library.Playlist) error {
 	if pl.RemoteID == ytmLikedPlaylistRemoteID {
 		ops, err := y.signedInOps()
 		if err != nil {
 			return err
 		}
-		return y.syncLikedSongs(y.syncCtx(ctx), ops)
+		return y.syncLikedSongs(ctx, ops)
 	}
-	return y.hydratePlaylist(y.syncCtx(ctx), pl)
+	return y.hydratePlaylist(ctx, pl)
+}
+
+// refreshPlaylistAsync revalidates a cached playlist off the caller path so
+// opening or playing it serves SQLite immediately without waiting on YTM.
+func (y *ytmSource) refreshPlaylistAsync(pl library.Playlist) {
+	if y.syncCtx(nil).Err() != nil {
+		return
+	}
+	y.hydrateMu.Lock()
+	if y.inFlight[pl.ID] != nil || y.refreshing[pl.ID] {
+		y.hydrateMu.Unlock()
+		return
+	}
+	y.refreshing[pl.ID] = true
+	y.hydrateMu.Unlock()
+
+	if y.svc != nil {
+		y.svc.wg.Add(1)
+	}
+	go func() {
+		if y.svc != nil {
+			defer y.svc.wg.Done()
+		}
+		defer func() {
+			y.hydrateMu.Lock()
+			delete(y.refreshing, pl.ID)
+			y.hydrateMu.Unlock()
+		}()
+
+		ctx := y.syncCtx(nil)
+		if ctx.Err() != nil {
+			return
+		}
+		if err := y.hydratePlaylistNow(ctx, pl); err == nil && y.svc != nil {
+			y.svc.emit(eventLibrary, LibraryProgress{LibraryID: y.id, State: "ready"})
+		}
+	}()
 }
 
 func (y *ytmSource) hydratePlaylist(ctx context.Context, pl library.Playlist) error {
@@ -1415,6 +1541,7 @@ type YTMSongTarget struct {
 	Liked          bool   `json:"liked,omitempty"`
 	PlaylistID     string `json:"playlistId,omitempty"`
 	NewPlaylist    string `json:"newPlaylist,omitempty"`
+	Privacy        string `json:"privacy,omitempty"`
 	AllowDuplicate bool   `json:"allowDuplicate,omitempty"`
 }
 
@@ -1652,11 +1779,11 @@ func (s *PlayerService) ImportYTMSong(libraryID string, hit YTMResult, to YTMSon
 		State:     "running",
 	})
 
-	cacheTrack := func() {
-		single := []YTMResult{hit}
-		s.enrichYTMResults(s.ctx, single)
-		hit = single[0]
-		_, _ = ytmSrc.upsertYTMTrack(hit, s.storeYTMCover(hit.Thumbnail))
+	cacheTrack := func(playlistID string) {
+		_, _ = ytmSrc.upsertYTMTrack(hit, "")
+		if hit.Album == "" || hit.Artist == "" || hit.ArtistID == "" || hit.Thumbnail == "" || hit.Thumbnail != "" {
+			s.enrichYTMSongsAsync(libraryID, playlistID, []YTMResult{hit})
+		}
 	}
 
 	switch {
@@ -1673,14 +1800,18 @@ func (s *PlayerService) ImportYTMSong(libraryID string, hit YTMResult, to YTMSon
 			emitSongErr(err)
 			return YTMImport{}, err
 		}
-		cacheTrack()
+		var lmID string
+		if lm, ok, err := s.libStore.PlaylistByRemoteID(libraryID, ytmLikedPlaylistRemoteID); err == nil && ok {
+			lmID = lm.ID
+		}
+		cacheTrack(lmID)
 		if err := s.libStore.SetLiked(ref, true); err != nil {
 			emitSongErr(err)
 			return YTMImport{}, err
 		}
-		if lm, ok, err := s.libStore.PlaylistByRemoteID(libraryID, ytmLikedPlaylistRemoteID); err == nil && ok {
-			_ = s.libStore.PrependToPlaylist(lm.ID, []string{ref})
-			s.refreshPlaylistCover(lm.ID)
+		if lmID != "" {
+			_ = s.libStore.PrependToPlaylist(lmID, []string{ref})
+			s.refreshPlaylistCover(lmID)
 		}
 		s.refreshLibraryCover(libraryID)
 		s.emit(eventLibrary, LibraryProgress{LibraryID: libraryID, Done: 1, Total: 1, State: "ready"})
@@ -1696,7 +1827,7 @@ func (s *PlayerService) ImportYTMSong(libraryID string, hit YTMResult, to YTMSon
 		}
 		remoteID, err := ops.createPlaylist(ytmSrc.syncCtx(s.ctx), ytm.CreatePlaylistOptions{
 			Title:    title,
-			Privacy:  ytm.PlaylistPrivate,
+			Privacy:  parseYTMPlaylistPrivacy(to.Privacy),
 			VideoIDs: []string{vid},
 		})
 		if err != nil {
@@ -1711,7 +1842,7 @@ func (s *PlayerService) ImportYTMSong(libraryID string, hit YTMResult, to YTMSon
 			emitSongErr(err)
 			return YTMImport{}, err
 		}
-		cacheTrack()
+		cacheTrack(pl.ID)
 		_ = s.libStore.AddToPlaylist(pl.ID, []string{ref})
 		s.refreshPlaylistCover(pl.ID)
 		s.refreshLibraryCover(libraryID)
@@ -1761,7 +1892,7 @@ func (s *PlayerService) ImportYTMSong(libraryID string, hit YTMResult, to YTMSon
 			emitSongErr(err)
 			return YTMImport{}, err
 		}
-		cacheTrack()
+		cacheTrack(pl.ID)
 		_ = s.libStore.AddToPlaylist(pl.ID, []string{ref})
 		s.refreshPlaylistCover(pl.ID)
 		s.refreshLibraryCover(libraryID)
@@ -1774,4 +1905,45 @@ func (s *PlayerService) ImportYTMSong(libraryID string, hit YTMResult, to YTMSon
 		emitSongErr(err)
 		return YTMImport{}, err
 	}
+}
+
+// enrichYTMSongsAsync fills missing metadata and artwork after an add/import
+// returns so the UI reflects the playlist entry immediately.
+func (s *PlayerService) enrichYTMSongsAsync(libraryID, playlistID string, rows []YTMResult) {
+	if s == nil || s.ctx == nil || s.ctx.Err() != nil || len(rows) == 0 {
+		return
+	}
+	srcAny, ok := s.librarySource(libraryID)
+	if !ok {
+		return
+	}
+	ytmSrc, ok := srcAny.(*ytmSource)
+	if !ok {
+		return
+	}
+	copied := append([]YTMResult(nil), rows...)
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		ctx := ytmSrc.syncCtx(s.ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		s.enrichYTMResults(ctx, copied)
+		covers := s.storeYTMCovers(copied)
+		if ctx.Err() != nil {
+			return
+		}
+		for i, r := range copied {
+			if r.VideoID == "" {
+				continue
+			}
+			_, _ = ytmSrc.upsertYTMTrack(r, covers[i])
+		}
+		if playlistID != "" {
+			s.refreshPlaylistCover(playlistID)
+		}
+		s.refreshLibraryCover(libraryID)
+		s.emit(eventLibrary, LibraryProgress{LibraryID: libraryID, Done: len(copied), Total: len(copied), State: "ready"})
+	}()
 }

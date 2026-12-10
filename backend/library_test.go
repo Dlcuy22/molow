@@ -341,11 +341,11 @@ func TestCreatePlaylistTrimsAndRejectsBlank(t *testing.T) {
 	writeTestFiles(t, filepath.Join(root, "01"+ext))
 	svc, _ := newTestLibraries(t, root)
 
-	if _, err := svc.CreatePlaylist(defaultLibraryID, "   "); err == nil {
+	if _, err := svc.CreatePlaylist(defaultLibraryID, "   ", ""); err == nil {
 		t.Fatal("CreatePlaylist with blank name = nil, want error")
 	}
 
-	pl, err := svc.CreatePlaylist(defaultLibraryID, "  Late Night  ")
+	pl, err := svc.CreatePlaylist(defaultLibraryID, "  Late Night  ", "")
 	if err != nil {
 		t.Fatalf("CreatePlaylist = %v", err)
 	}

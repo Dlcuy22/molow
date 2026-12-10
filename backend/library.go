@@ -1425,8 +1425,12 @@ func (s *PlayerService) Playlists(libraryID string) ([]library.Playlist, error) 
 	return reader.Playlists(s.ctx)
 }
 
+type playlistPrivacyWriter interface {
+	CreatePlaylistWithPrivacy(ctx context.Context, name, privacy string) (library.Playlist, error)
+}
+
 // CreatePlaylist creates a playlist in a library, rejecting blank input.
-func (s *PlayerService) CreatePlaylist(libraryID, name string) (library.Playlist, error) {
+func (s *PlayerService) CreatePlaylist(libraryID, name, privacy string) (library.Playlist, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return library.Playlist{}, fmt.Errorf("playlist: a name is required")
@@ -1434,6 +1438,9 @@ func (s *PlayerService) CreatePlaylist(libraryID, name string) (library.Playlist
 	writer, err := librarySourceAs[library.PlaylistWriter](s, libraryID, "cannot edit playlists")
 	if err != nil {
 		return library.Playlist{}, err
+	}
+	if pw, ok := writer.(playlistPrivacyWriter); ok {
+		return pw.CreatePlaylistWithPrivacy(s.ctx, name, privacy)
 	}
 	return writer.CreatePlaylist(s.ctx, name)
 }
@@ -1443,6 +1450,18 @@ func (s *PlayerService) AddToPlaylist(libraryID, playlistID string, refs []strin
 	writer, err := librarySourceAs[library.PlaylistWriter](s, libraryID, "cannot edit playlists")
 	if err != nil {
 		return err
+	}
+	if len(refs) == 1 && s.libStore != nil && !isYTMRef(refs[0]) {
+		if has, err := s.libStore.PlaylistHasTrack(playlistID, refs[0]); err == nil && has {
+			if lists, err := s.libStore.Playlists(libraryID); err == nil {
+				for _, pl := range lists {
+					if pl.ID == playlistID && pl.Name != "" {
+						return fmt.Errorf("library: already in %q", pl.Name)
+					}
+				}
+			}
+			return fmt.Errorf("library: already in that playlist")
+		}
 	}
 	if err := writer.AddToPlaylist(s.ctx, playlistID, refs); err != nil {
 		return err

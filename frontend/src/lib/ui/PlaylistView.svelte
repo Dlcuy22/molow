@@ -153,6 +153,7 @@
       label: track.title || "this track",
       libraryId: track.libraryId,
       track,
+      playlist: !isAlbum && !isArtist ? playlist : undefined,
     });
   }
 </script>

@@ -526,4 +526,64 @@ describe("queue and up next context menus", () => {
     items[0].run?.();
     expect(cleared).toBe(true);
   });
+
+  it("includes Add to playlist on queueTrack and upNextTrack when playlists or creator exist", () => {
+    const added: Array<[string, string[]]> = [];
+    const created: string[][] = [];
+    const sharedDeps = deps({
+      playlists: [playlist({ id: "p1", name: "Focus" })],
+      addToPlaylist: (pid, refs) => added.push([pid, refs]),
+      createPlaylistWithTracks: (refs) => created.push(refs),
+    });
+
+    const qItems = menuItemsFor(
+      { kind: "queueTrack", id: "ytm:q1", label: "Queued", libraryId: "", queueIndex: 0 },
+      sharedDeps,
+    );
+    expect(labels(qItems)).toEqual(["Like", "Add to playlist", "Remove"]);
+    const qAdd = qItems.find((i) => i.label === "Add to playlist");
+    qAdd?.submenu?.items[0]?.run?.();
+    qAdd?.submenu?.action?.run?.();
+
+    const uItems = menuItemsFor(
+      { kind: "upNextTrack", id: "ytm:u1", label: "Up Next", libraryId: "", queueIndex: 0 },
+      sharedDeps,
+    );
+    expect(labels(uItems)).toEqual(["Add to next", "Add to Queue", "Add to playlist", "Remove"]);
+    const uAdd = uItems.find((i) => i.label === "Add to playlist");
+    uAdd?.submenu?.items[0]?.run?.();
+    uAdd?.submenu?.action?.run?.();
+
+    expect(added).toEqual([
+      ["p1", ["ytm:q1"]],
+      ["p1", ["ytm:u1"]],
+    ]);
+    expect(created).toEqual([["ytm:q1"], ["ytm:u1"]]);
+  });
+
+  it("includes Remove from playlist only for tracks inside an editable playlist", () => {
+    const removed: Array<[string, string[]]> = [];
+    const t = track();
+    const baseTarget = { kind: "track" as const, id: t.ref, label: t.title, libraryId: t.libraryId, track: t };
+    const own = playlist({ id: "plOwn", owned: true });
+    const ownItems = menuItemsFor(
+      { ...baseTarget, playlist: own },
+      deps({ removeFromPlaylist: (list, refs) => removed.push([list.id, refs]) }),
+    );
+    expect(labels(ownItems)).toContain("Remove from playlist");
+    ownItems.find((i) => i.label === "Remove from playlist")?.run?.();
+    expect(removed).toEqual([["plOwn", [t.ref]]]);
+
+    const foreignItems = menuItemsFor(
+      { ...baseTarget, playlist: playlist({ id: "plForeign", owned: false }) },
+      deps({ removeFromPlaylist: () => {} }),
+    );
+    expect(labels(foreignItems)).not.toContain("Remove from playlist");
+
+    const likedItems = menuItemsFor(
+      { ...baseTarget, playlist: playlist({ id: "plLM", remoteId: "LM", owned: false }) },
+      deps({ removeFromPlaylist: () => {} }),
+    );
+    expect(labels(likedItems)).not.toContain("Remove from playlist");
+  });
 });

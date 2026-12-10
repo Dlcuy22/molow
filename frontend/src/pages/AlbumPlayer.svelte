@@ -79,6 +79,7 @@ import { resolveLyricsProviderOrder } from "../lib/library";
     onsettings = () => {},
     onentered = () => {},
     onexited = () => {},
+    oncreatePlaylist,
   }: {
     snap: Snapshot;
     lyrics?: Lyrics | null;
@@ -100,6 +101,7 @@ import { resolveLyricsProviderOrder } from "../lib/library";
     onsettings?: () => void;
     onentered?: () => void;
     onexited?: () => void;
+    oncreatePlaylist?: (refs: string[]) => void;
   } = $props();
 
   const queue = $derived(snap.queue ?? []);
@@ -1743,6 +1745,7 @@ import { resolveLyricsProviderOrder } from "../lib/library";
     onmove={(from, to) => commands.moveQueue(from, to)}
     ontoggleAutoMix={(disabled) => commands.setAutoMixDisabled(disabled)}
     onopenArtist={openQueueArtist}
+    {oncreatePlaylist}
   />
 
   <div

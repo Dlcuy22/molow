@@ -6,6 +6,7 @@
   import { hasActiveModal } from "./lib/motion";
   import SpeakerHigh from "phosphor-svelte/lib/SpeakerHigh";
   import SpeakerSlash from "phosphor-svelte/lib/SpeakerSlash";
+  import LinkIcon from "phosphor-svelte/lib/LinkIcon";
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
   import {
     connect,
@@ -46,6 +47,7 @@
     queueNext,
     queueLast,
     addToPlaylist,
+    removeFromPlaylist,
     createPlaylistAndAdd,
     renamePlaylist,
     deletePlaylist,
@@ -89,6 +91,7 @@
   import YtmAuthDialog from "./lib/ui/YtmAuthDialog.svelte";
   import SignOutDialog from "./lib/ui/SignOutDialog.svelte";
   import ImportSongDialog from "./lib/ui/ImportSongDialog.svelte";
+  import QueuePlaylistDialog from "./lib/ui/QueuePlaylistDialog.svelte";
   import RenameDialog from "./lib/ui/RenameDialog.svelte";
   import ConfirmDialog from "./lib/ui/ConfirmDialog.svelte";
   import ErrorModal, { isBotCheckError } from "./lib/ui/ErrorModal.svelte";
@@ -541,7 +544,10 @@
   }
 
   let renaming = $state<Playlist | null>(null);
-  let creatingPlaylist = $state<{ refs: string[]; open?: boolean } | null>(null);
+  let creatingPlaylist = $state<{ refs: string[]; open?: boolean; allowAppend?: boolean } | null>(null);
+  const editablePlaylists = $derived(
+    $libraryPlaylists.filter((p) => p.owned !== false && p.remoteId !== "LM" && p.remoteId !== "VLLM"),
+  );
   let confirming = $state<{ title: string; body: string; confirmLabel?: string; run: () => void } | null>(null);
   let libraryDialog = $state<
     | { mode: "create"; initialKind: "local" | "ytm" | "navidrome" }
@@ -713,6 +719,7 @@
     last: (refs) => void queueLast(refs),
     like: (track, liked) => handleLikeTrack(track, liked),
     addToPlaylist: (id, refs) => void addToPlaylist(id, refs),
+    removeFromPlaylist: (list, refs) => void removeFromPlaylist(list, refs),
     createPlaylistWithTracks:
       $libraryId !== ""
         ? (refs) => {
@@ -744,6 +751,21 @@
         confirmLabel: unsave ? "Remove" : "Delete",
         run: () => void deletePlaylist(list.id),
       };
+    },
+    copyLink: (url) => {
+      void navigator.clipboard
+        ?.writeText(url)
+        .then(() =>
+          showToast({ key: "copy-link", kind: "message", label: "Copied link", icon: LinkIcon }),
+        )
+        .catch(() =>
+          showToast({
+            key: "copy-link",
+            kind: "message",
+            label: "Could not copy link",
+            icon: WarningCircle,
+          }),
+        );
     },
     openLibrary: (id) => {
       tab = "library";
@@ -792,7 +814,12 @@
     const inside = (sel: string) => target?.closest(sel) != null;
     // Each toggle and its panel are one unit: a click inside either one is not
     // an outside click, and the toggle's own handler closes it.
-    if (searchOpen && !inside('[data-search]')) {
+    if (
+      searchOpen &&
+      !inside('[data-search]') &&
+      !inside('[data-context-menu]') &&
+      !inside('[data-context-submenu]')
+    ) {
       searchOpen = false;
     }
     if (addOpen && !inside('[data-add]')) {
@@ -1366,6 +1393,7 @@
     onseek={(ms) => commands.seek(ms)}
     onlike={toggleLike}
     onopenArtist={openYtmArtistFromTrack}
+    oncreatePlaylist={$libraryId !== "" ? (refs) => { creatingPlaylist = { refs, allowAppend: true }; } : undefined}
     oneffects={() => void commands.openEffectWindow()}
     onsettings={() => {
       settingsInitialTab = "general";
@@ -1457,18 +1485,52 @@
   />
 {/if}
 
-{#if creatingPlaylist}
+{#if creatingPlaylist?.allowAppend}
+  <QueuePlaylistDialog
+    playlists={editablePlaylists}
+    trackCount={creatingPlaylist.refs.length}
+    privacyOptions={activeLibraryInfo?.kind === "ytm"
+      ? [
+          { value: "private", label: "Private" },
+          { value: "unlisted", label: "Unlisted" },
+          { value: "public", label: "Public" },
+        ]
+      : []}
+    onappend={(playlistId) => {
+      const req = creatingPlaylist;
+      creatingPlaylist = null;
+      if (req) {
+        void addToPlaylist(playlistId, req.refs);
+      }
+    }}
+    oncreate={(name, privacy) => {
+      const req = creatingPlaylist;
+      creatingPlaylist = null;
+      if (req) {
+        void createPlaylistAndAdd(name, req.refs, privacy);
+      }
+    }}
+    oncancel={() => (creatingPlaylist = null)}
+  />
+{:else if creatingPlaylist}
   <RenameDialog
     title="New playlist"
     label="Playlist name"
     value=""
     confirmLabel="Create"
-    onsubmit={(name) => {
+    privacyOptions={activeLibraryInfo?.kind === "ytm"
+      ? [
+          { value: "private", label: "Private" },
+          { value: "unlisted", label: "Unlisted" },
+          { value: "public", label: "Public" },
+        ]
+      : []}
+    onsubmit={(name, privacy) => {
       const req = creatingPlaylist;
       const targetLib = $libraryId;
       creatingPlaylist = null;
       if (req) {
-        void createPlaylistAndAdd(name, req.refs).then((created) => {
+        void createPlaylistAndAdd(name, req.refs, privacy).then((created) => {
           if (req.open && created && created.id !== "" && $libraryId === targetLib) {
             closeYtmArtist();
             searchOpen = false;

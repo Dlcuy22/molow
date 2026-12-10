@@ -1,6 +1,7 @@
 <script lang="ts">
   import FilmStrip from "phosphor-svelte/lib/FilmStrip";
   import CardPlayButton from "./CardPlayButton.svelte";
+  import { openContextMenu } from "./context-menu.svelte";
   import { artUrl, resizeRemoteArtUrl } from "../artwork";
   import { formatTime } from "../format";
   import type { YtmVideo } from "../types";
@@ -35,6 +36,18 @@
     void src;
     failed = false;
   });
+
+  function openMenu(e: MouseEvent) {
+    const track = video.track;
+    if (!track) return;
+    openContextMenu(e, {
+      kind: "track",
+      id: track.ref,
+      label: track.title || video.title || "this track",
+      libraryId: track.libraryId,
+      track,
+    });
+  }
 </script>
 
 <div class="group w-[240px] shrink-0">
@@ -43,6 +56,7 @@
     class="relative block aspect-video w-[240px] cursor-pointer overflow-hidden rounded-lg bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
     aria-label="Play {video.title}"
     onclick={() => onplay(video)}
+    oncontextmenu={openMenu}
   >
     {#if src && !failed}
       <img
@@ -69,6 +83,7 @@
       type="button"
       class="block max-w-full cursor-pointer truncate text-left font-display text-[15px] font-bold leading-tight text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
       onclick={() => onplay(video)}
+      oncontextmenu={openMenu}
     >
       {video.title}
     </button>

@@ -650,5 +650,6 @@ export interface YTMSongTarget {
     "liked"?: boolean;
     "playlistId"?: string;
     "newPlaylist"?: string;
+    "privacy"?: string;
     "allowDuplicate"?: boolean;
 }

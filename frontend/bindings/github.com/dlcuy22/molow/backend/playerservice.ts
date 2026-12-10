@@ -183,8 +183,8 @@ export function CreateLibrary(name: string, description: string): $CancellablePr
 /**
  * CreatePlaylist creates a playlist in a library, rejecting blank input.
  */
-export function CreatePlaylist(libraryID: string, name: string): $CancellablePromise<library$0.Playlist> {
-    return $Call.ByID(1975157543, libraryID, name);
+export function CreatePlaylist(libraryID: string, name: string, privacy: string): $CancellablePromise<library$0.Playlist> {
+    return $Call.ByID(1975157543, libraryID, name, privacy);
 }
 
 /**

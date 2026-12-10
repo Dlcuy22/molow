@@ -63,6 +63,7 @@ func newYTMTestService(t *testing.T) (*PlayerService, *sqlite.Store) {
 	}
 	svc.libMu.Unlock()
 	t.Cleanup(svc.stopYTMSyncers)
+	t.Cleanup(svc.wg.Wait)
 	return svc, store
 }
 
@@ -823,5 +824,174 @@ func TestYTMSyncLikedMusicOrderLikesReconcileAndOrphanAlbumPrune(t *testing.T) {
 	albumsAfter, _, err := store.Albums(libID, 20, 0)
 	if err != nil || len(albumsAfter) != 0 {
 		t.Fatalf("albums after capek :( deleted + APT. unliked = (%+v, %v), want 0", albumsAfter, err)
+	}
+}
+
+func TestYTMPlaylistFeedServesCachedWhileRevalidating(t *testing.T) {
+	svc, store := newYTMTestService(t)
+	creds := &Credentials{CookieHeader: "SAPISID=s; SID=id", ChannelID: "UCswr", Name: "Cache First"}
+
+	started := make(chan struct{}, 4)
+	release := make(chan struct{})
+	remoteVersion := 1
+
+	svc.ytmOpsOverride = func(ops *ytmAccountOps) {
+		ops.loadLikedPlaylist = func(context.Context) ([]YTMResult, bool, error) {
+			return nil, true, nil
+		}
+		ops.getLikedSongs = func(context.Context) ([]ytm.Song, *ytm.BuiltInContinuation, error) {
+			return nil, nil, nil
+		}
+		ops.getLibraryPlaylists = func(context.Context) ([]ytm.Playlist, *ytm.BuiltInContinuation, error) {
+			return []ytm.Playlist{{ID: "PLtuyu", Name: "tuyu lofi", OwnerID: "UCswr"}}, nil, nil
+		}
+		ops.loadPlaylist = func(ctx context.Context, id string) ([]YTMResult, string, error) {
+			if id != "PLtuyu" {
+				return nil, "", nil
+			}
+			if remoteVersion == 1 {
+				return []YTMResult{
+					{VideoID: "vidOld", Title: "Old Track", Artist: "TUYU", Album: "Album", Kind: "Song", Playable: true},
+				}, "tuyu lofi", nil
+			}
+			started <- struct{}{}
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, "", ctx.Err()
+			}
+			return []YTMResult{
+				{VideoID: "vidOld", Title: "Old Track", Artist: "TUYU", Album: "Album", Kind: "Song", Playable: true},
+				{VideoID: "vidNew", Title: "New Track", Artist: "TUYU", Album: "Album", Kind: "Song", Playable: true},
+			}, "tuyu lofi", nil
+		}
+	}
+
+	libID, err := svc.ensureYTMLibrary(creds)
+	if err != nil {
+		t.Fatalf("ensureYTMLibrary: %v", err)
+	}
+	src := svc.libs[libID].(*ytmSource)
+	pls, err := src.syncStage1(context.Background())
+	if err != nil || len(pls) != 1 {
+		t.Fatalf("syncStage1 = (%+v, %v), want 1 playlist", pls, err)
+	}
+	pl := pls[0]
+
+	// Initial open hydrates synchronously because the playlist is uncached.
+	page, err := src.Feed(context.Background(), "playlist:"+pl.ID, "", 50)
+	if err != nil || len(page.Shelves) != 1 || len(page.Shelves[0].Items) != 1 || page.Shelves[0].Items[0].NativeID != "vidOld" {
+		t.Fatalf("initial Feed = (%+v, %v), want [vidOld]", page, err)
+	}
+
+	// Age SyncTime past ytmOpenStaleAge and block remote fetches; Feed must
+	// still return the cached row immediately and refresh in the background.
+	staleAt := time.Now().Add(-ytmOpenStaleAge - time.Minute).Unix()
+	if err := store.SetSyncTime(libID, "playlist:"+pl.RemoteID, staleAt); err != nil {
+		t.Fatalf("SetSyncTime: %v", err)
+	}
+	remoteVersion = 2
+
+	done := make(chan library.Page, 1)
+	go func() {
+		p, feedErr := src.Feed(context.Background(), "playlist:"+pl.ID, "", 50)
+		if feedErr != nil {
+			t.Errorf("stale cached Feed: %v", feedErr)
+		}
+		done <- p
+	}()
+
+	select {
+	case page = <-done:
+	case <-time.After(time.Second):
+		close(release)
+		t.Fatal("cached Feed blocked on remote hydration")
+	}
+	if len(page.Shelves) != 1 || len(page.Shelves[0].Items) != 1 || page.Shelves[0].Items[0].NativeID != "vidOld" {
+		close(release)
+		t.Fatalf("cached Feed items = %+v, want [vidOld]", page)
+	}
+
+	// Second Feed call while refresh is in flight also returns immediately
+	// without spawning a duplicate remote fetch.
+	page2, err := src.Feed(context.Background(), "playlist:"+pl.ID, "", 50)
+	if err != nil || len(page2.Shelves) != 1 || len(page2.Shelves[0].Items) != 1 {
+		close(release)
+		t.Fatalf("second cached Feed = (%+v, %v)", page2, err)
+	}
+
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		close(release)
+		t.Fatal("expected background revalidation to start")
+	}
+	close(release)
+	svc.wg.Wait()
+
+	select {
+	case <-started:
+		t.Fatal("duplicate background revalidation started while already refreshing")
+	default:
+	}
+
+	page3, err := src.Feed(context.Background(), "playlist:"+pl.ID, "", 50)
+	if err != nil || len(page3.Shelves) != 1 || len(page3.Shelves[0].Items) != 2 || page3.Shelves[0].Items[1].NativeID != "vidNew" {
+		t.Fatalf("revalidated Feed = (%+v, %v), want [vidOld, vidNew]", page3, err)
+	}
+}
+
+func TestYTMAddToPlaylistSyncsUnscopedRefAndReportsDuplicates(t *testing.T) {
+	svc, store := newYTMTestService(t)
+	creds := &Credentials{CookieHeader: "SAPISID=s; SID=id", ChannelID: "UCadd", Name: "Adder"}
+
+	var gotPrivacies []ytm.PlaylistPrivacy
+	var dupMode ytm.DedupeMode
+	returnDup := false
+
+	svc.ytmOpsOverride = func(ops *ytmAccountOps) {
+		ops.createPlaylist = func(_ context.Context, opts ytm.CreatePlaylistOptions) (string, error) {
+			gotPrivacies = append(gotPrivacies, opts.Privacy)
+			return "PLpub", nil
+		}
+		ops.addSongsToPlaylist = func(_ context.Context, _ string, _ []string, mode ytm.DedupeMode) error {
+			dupMode = mode
+			if returnDup {
+				return ytm.ErrDuplicates
+			}
+			return nil
+		}
+	}
+
+	libID, err := svc.ensureYTMLibrary(creds)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pl, err := svc.CreatePlaylist(libID, "Shared Mix", "public")
+	if err != nil {
+		t.Fatalf("CreatePlaylist: %v", err)
+	}
+	if len(gotPrivacies) != 1 || gotPrivacies[0] != ytm.PlaylistPublic {
+		t.Fatalf("privacy = %v, want [PUBLIC]", gotPrivacies)
+	}
+
+	// Put track metadata only in the runtime ytmIndex (e.g. Up Next / artist view)
+	// and pass an unscoped ref into AddToPlaylist.
+	svc.ytm.put(ytmTrack{ID: "vidE2b", Title: "Unscoped Song", Artist: "Singer", Album: "Single"})
+	if err := svc.AddToPlaylist(libID, pl.ID, []string{"ytm:vidE2b"}); err != nil {
+		t.Fatalf("AddToPlaylist unscoped: %v", err)
+	}
+	if dupMode != ytm.DedupeAsk {
+		t.Fatalf("dedupe mode = %v, want DedupeAsk", dupMode)
+	}
+	tracks, err := store.PlaylistTracks(pl.ID, 10, 0)
+	if err != nil || len(tracks) != 1 || tracks[0].Title != "Unscoped Song" {
+		t.Fatalf("PlaylistTracks = (%+v, %v), want [Unscoped Song]", tracks, err)
+	}
+
+	returnDup = true
+	if err := svc.AddToPlaylist(libID, pl.ID, []string{"ytm:vidE2b"}); err == nil || !strings.Contains(err.Error(), "already in") {
+		t.Fatalf("duplicate AddToPlaylist = %v, want already in error", err)
 	}
 }

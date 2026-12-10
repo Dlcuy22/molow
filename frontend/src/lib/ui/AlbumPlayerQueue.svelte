@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
+  import ListPlusIcon from "phosphor-svelte/lib/ListPlusIcon";
   import Play from "phosphor-svelte/lib/Play";
   import type { QueueRow } from "../../../bindings/github.com/dlcuy22/molow/backend/models";
   import Cover from "./Cover.svelte";
@@ -45,6 +46,7 @@
     onmove = (_from: number, _to: number) => {},
     ontoggleAutoMix = (_disabled: boolean) => {},
     onopenArtist,
+    oncreatePlaylist,
   }: {
     open?: boolean;
     rows?: QueueRow[];
@@ -63,6 +65,7 @@
     onmove?: (from: number, to: number) => void;
     ontoggleAutoMix?: (disabled: boolean) => void;
     onopenArtist?: (path: string, artist: string) => void;
+    oncreatePlaylist?: (refs: string[]) => void;
   } = $props();
 
   const EXIT_FALLBACK_MS = 200;
@@ -468,6 +471,7 @@
       id: row.path,
       label,
       libraryId: "",
+      variant: "translucent",
       queueIndex,
       liked: kind === "queueTrack" && row.active ? liked : undefined,
     });
@@ -490,6 +494,7 @@
       id: "queue",
       label: "Queue",
       libraryId: "",
+      variant: "translucent",
     });
   }
 </script>
@@ -524,9 +529,23 @@
       }
     }}
   >
-    <h2 class="shrink-0 px-2 pb-3 font-display text-[17px] font-bold tracking-tight text-fg">
-      Queue
-    </h2>
+    <div class="flex shrink-0 items-center gap-1.5 px-2 pb-3">
+      <h2 class="font-display text-[17px] font-bold tracking-tight text-fg">
+        Queue
+      </h2>
+      {#if oncreatePlaylist && displayRows.length > 0}
+        <button
+          type="button"
+          class="grid size-7 place-items-center rounded-md text-fg/65 transition-colors hover:bg-fg/10 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          aria-label="Create playlist from queue"
+          title="Create playlist from queue"
+          onclick={() =>
+            oncreatePlaylist([...new Set(displayRows.map((r) => r.path).filter((p) => p !== ""))])}
+        >
+          <ListPlusIcon size={17} weight="bold" aria-hidden="true" />
+        </button>
+      {/if}
+    </div>
 
     <div class="relative min-h-0 flex-1">
       <div

@@ -3,6 +3,7 @@
   import { fly } from "svelte/transition";
   import { cubicInOut } from "svelte/easing";
   import Cover from "./Cover.svelte";
+  import { openContextMenu } from "./context-menu.svelte";
   import { searchLibrary, searchPage } from "../library";
   import { formatTime } from "../format";
   import type { Track } from "../types";
@@ -106,6 +107,14 @@
             onplay(row);
             onclose();
           }}
+          oncontextmenu={(e) =>
+            openContextMenu(e, {
+              kind: "track",
+              id: row.ref,
+              label: row.title || "this track",
+              libraryId: row.libraryId,
+              track: row,
+            })}
         >
           <Cover id={row.coverId} size={32} radius={4} class="shrink-0" />
           <span class="flex min-w-0 flex-1 flex-col gap-0.5">

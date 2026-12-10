@@ -782,6 +782,7 @@ export async function importYTMSong(
     liked: target.liked ?? false,
     playlistId: target.playlistId ?? "",
     newPlaylist: target.newPlaylist ?? "",
+    privacy: target.privacy ?? "",
     allowDuplicate: target.allowDuplicate ?? false,
   });
   if (res.duplicate) {
@@ -795,7 +796,20 @@ export async function importYTMSong(
     icon: CheckCircle,
   });
   invalidateLibraryCache(libId);
-  await Promise.all([refreshLibraries(), loadHome(), loadLibrary(currentLibraryTab, { force: true })]);
+  const open = get(activePlaylist);
+  const refreshes: Promise<unknown>[] = [
+    refreshLibraries(),
+    loadHome(),
+    loadLibrary(currentLibraryTab, { force: true }),
+  ];
+  if (
+    open &&
+    ((res.playlistId && open.id === res.playlistId) ||
+      (target.liked && (open.remoteId === "LM" || open.remoteId === "VLLM")))
+  ) {
+    refreshes.push(openPlaylist(open));
+  }
+  await Promise.all(refreshes);
   return res;
 }
 
@@ -1006,27 +1020,86 @@ export async function addToPlaylist(playlistID: string, refs: string[]): Promise
   if (id === "" || refs.length === 0) {
     return;
   }
+  const playlistName = get(libraryPlaylists).find((p) => p.id === playlistID)?.name;
   try {
     await PlayerService.AddToPlaylist(id, playlistID, refs);
+    showToast({
+      key: "playlist-add",
+      kind: "message",
+      label: playlistName ? `Added to ${playlistName}` : "Added to playlist",
+      icon: CheckCircle,
+    });
     invalidateLibraryCache(id);
-    await loadLibrary(currentLibraryTab, { force: true, silent: true });
     const open = get(activePlaylist);
     if (open && open.id === playlistID) {
       await openPlaylist(open);
     }
-  } catch {
-    // Leave the playlist unchanged on a failed write.
+    void loadLibrary(currentLibraryTab, { force: true, silent: true });
+  } catch (err) {
+    showToast({
+      key: "playlist-add",
+      kind: "message",
+      label: libraryErrorText(err, "Could not add to that playlist"),
+      icon: WarningCircle,
+    });
   }
 }
 
-export async function createPlaylistAndAdd(name: string, refs: string[]): Promise<Playlist | null> {
+export async function removeFromPlaylist(playlist: Playlist, refs: string[]): Promise<void> {
+  const id = playlist.libraryId || get(libraryId);
+  if (id === "" || playlist.id === "" || refs.length === 0) {
+    return;
+  }
+  const removeSet = new Set(refs);
+  const prevTracks = get(activePlaylistTracks);
+  const prevActive = get(activePlaylist);
+  const prevPlaylists = get(libraryPlaylists);
+
+  let removedCount = 0;
+  if (prevActive?.id === playlist.id) {
+    const nextTracks = prevTracks.filter((t) => !removeSet.has(t.ref));
+    removedCount = prevTracks.length - nextTracks.length;
+    activePlaylistTracks.set(nextTracks);
+    activePlaylist.update((cur) =>
+      cur && cur.id === playlist.id ? { ...cur, trackCount: nextTracks.length } : cur,
+    );
+  }
+  const delta = removedCount > 0 ? removedCount : refs.length;
+  libraryPlaylists.update((lists) =>
+    lists.map((p) =>
+      p.id === playlist.id ? { ...p, trackCount: Math.max(0, p.trackCount - delta) } : p,
+    ),
+  );
+
+  try {
+    await PlayerService.RemoveFromPlaylist(id, playlist.id, refs);
+    invalidateLibraryCache(id);
+    void Promise.all([loadHome(), loadLibrary(currentLibraryTab, { force: true, silent: true })]);
+  } catch (err) {
+    activePlaylistTracks.set(prevTracks);
+    activePlaylist.set(prevActive);
+    libraryPlaylists.set(prevPlaylists);
+    showToast({
+      key: "playlist-remove",
+      kind: "message",
+      label: libraryErrorText(err, "Could not remove from that playlist"),
+      icon: WarningCircle,
+    });
+  }
+}
+
+export async function createPlaylistAndAdd(
+  name: string,
+  refs: string[],
+  privacy = "",
+): Promise<Playlist | null> {
   const id = get(libraryId);
   const trimmed = name.trim();
   if (id === "" || trimmed === "") {
     return null;
   }
   try {
-    const created = toPlaylist(await PlayerService.CreatePlaylist(id, trimmed));
+    const created = toPlaylist(await PlayerService.CreatePlaylist(id, trimmed, privacy));
     if (refs.length > 0 && created.id !== "") {
       await PlayerService.AddToPlaylist(id, created.id, refs);
     }

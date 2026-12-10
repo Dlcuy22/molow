@@ -3,6 +3,7 @@ package backend
 import (
 	"fmt"
 	"sync"
+	"time"
 	"unicode/utf16"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -128,7 +129,13 @@ func initTray(app *application.App, service *PlayerService, icon []byte) {
 
 	systray.SetMenu(menu)
 	systray.OnClick(func() {
+		go sweepStaleTrayIcons()
 		showOrCreateMainWindow(app, service)
+	})
+	// Replacing the default right-click handler: it must still open the menu.
+	systray.OnRightClick(func() {
+		go sweepStaleTrayIcons()
+		systray.OpenMenu()
 	})
 
 	service.tray.mu.Lock()
@@ -142,6 +149,10 @@ func initTray(app *application.App, service *PlayerService, icon []byte) {
 	service.tray.lastHasQueue = false
 	service.tray.lastTooltip = appName
 	service.tray.mu.Unlock()
+
+	// Icons of instances that were killed earlier are still in the tray.
+	// Wait for the shell to place ours, then clear them.
+	time.AfterFunc(time.Second, sweepStaleTrayIcons)
 }
 
 func (s *PlayerService) syncTray(snap Snapshot) {

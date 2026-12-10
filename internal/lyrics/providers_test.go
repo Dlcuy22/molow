@@ -3,6 +3,7 @@ package lyrics
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -465,5 +466,94 @@ func TestFetchOrderWithExtrasNativeAndSetProviderTag(t *testing.T) {
 	retagged := SetProviderTag("[re:molow/ytmusic]\n[00:01.00]line\n", "native")
 	if strings.Contains(retagged, "[re:molow/ytmusic]") || !strings.HasPrefix(retagged, "[re:molow/native]\n") {
 		t.Fatalf("SetProviderTag = %q, want replaced native header", retagged)
+	}
+}
+
+func TestFetchOrderWithExtrasCancelledBeforeStart(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	raw, source, tried, err := FetchOrderWithExtras(
+		ctx,
+		testClient(t),
+		TrackMeta{Title: "Song", Artist: "Artist"},
+		[]string{"native"},
+		nil,
+		nil,
+		slog.Default(),
+	)
+	if !errors.Is(err, context.Canceled) || raw != "" || source != "" {
+		t.Fatalf("cancelled chain = (%q, %q, %v), want cancellation with no winner", raw, source, err)
+	}
+	if len(tried) != 0 {
+		t.Fatalf("tried = %+v, want no attempts for a cancelled chain", tried)
+	}
+}
+
+func TestFetchOrderWithExtrasCancelledAfterLineHit(t *testing.T) {
+	var cancel context.CancelFunc
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	extras := map[string]ExtraFetcher{
+		"lrclib": func(context.Context, TrackMeta) (string, error) {
+			cancel()
+
+			return "[00:01.00]line hit\n", nil
+		},
+		"betterlyrics": func(context.Context, TrackMeta) (string, error) {
+			t.Error("chain kept asking after cancellation")
+
+			return "", ErrNoLyrics
+		},
+	}
+
+	raw, source, tried, err := FetchOrderWithExtras(
+		ctx,
+		testClient(t),
+		TrackMeta{Title: "Song", Artist: "Artist"},
+		[]string{"lrclib", "betterlyrics"},
+		nil,
+		extras,
+		slog.Default(),
+	)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if raw != "" || source != "" {
+		t.Fatalf("raw/source = (%q, %q), want empty after cancellation", raw, source)
+	}
+	if len(tried) != 1 || tried[0].Provider != "lrclib" {
+		t.Fatalf("tried = %+v, want the completed lrclib attempt recorded", tried)
+	}
+}
+
+func TestFetchOrderWithExtrasCancelledAfterWordHit(t *testing.T) {
+	var cancel context.CancelFunc
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	extras := map[string]ExtraFetcher{
+		"unison": func(context.Context, TrackMeta) (string, error) {
+			cancel()
+
+			return "[00:01.00]hello\n<hello:1.0:1.5>\n", nil
+		},
+	}
+
+	raw, source, _, err := FetchOrderWithExtras(
+		ctx,
+		testClient(t),
+		TrackMeta{Title: "Song", Artist: "Artist"},
+		[]string{"unison"},
+		nil,
+		extras,
+		slog.Default(),
+	)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if raw != "" || source != "" {
+		t.Fatalf("raw/source = (%q, %q), want empty after cancellation", raw, source)
 	}
 }

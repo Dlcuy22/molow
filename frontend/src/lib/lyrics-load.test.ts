@@ -19,6 +19,7 @@ vi.mock("../../bindings/github.com/dlcuy22/molow/backend", () => ({
 
 import {
   DEFAULT_LYRIC_PROVIDERS,
+  clearLyricsProbeCache,
   loadLyrics,
   lyricsProviderOrder,
   peekLyricsProbe,
@@ -167,6 +168,27 @@ describe("switch lyrics helpers", () => {
     await probeLyricsProvider("ytm:cache", "kugou");
     expect(probeCall).toHaveBeenCalledTimes(2);
     expect(peekLyricsProbe("ytm:cache", "kugou")).toBeUndefined();
+  });
+
+  it("drops cached hits when the probe cache is cleared after a settings change", async () => {
+    const hit = {
+      provider: "lyricsplus",
+      available: true,
+      syncType: "line",
+      raw: "[00:01.00]hi",
+      doc: { lines: [{ timeMs: 1000, text: "hi", translation: "" }], synced: true, source: "" },
+    };
+    probeCall.mockResolvedValue(hit);
+    await probeLyricsProvider("ytm:romcache", "lyricsplus");
+    expect(peekLyricsProbe("ytm:romcache", "lyricsplus")?.available).toBe(true);
+
+    clearLyricsProbeCache();
+    expect(peekLyricsProbe("ytm:romcache", "lyricsplus")).toBeUndefined();
+
+    probeCall.mockReset();
+    probeCall.mockResolvedValue(hit);
+    await probeLyricsProvider("ytm:romcache", "lyricsplus");
+    expect(probeCall).toHaveBeenCalledTimes(1);
   });
 
   it("returns mapped synced document when selecting a provider", async () => {

@@ -661,7 +661,7 @@ import { resolveLyricsProviderOrder } from "../lib/library";
 
   function scheduleClock(t: number, idx: number) {
     stopClock();
-    if (!open || !lyricsVisible || snap.state !== "playing" || activeSeekTargetMs !== null) {
+    if (!open || !lyricsPaneActive || snap.state !== "playing" || activeSeekTargetMs !== null) {
       return;
     }
     let wake = nextClockWakeMs(lines, idx, t);
@@ -1771,7 +1771,12 @@ import { resolveLyricsProviderOrder } from "../lib/library";
       onpreview={(doc) => {
         previewLyrics = doc;
       }}
-      onselected={(doc) => {
+      onselected={(doc, path) => {
+        // A track switch while the select call was in flight fences the
+        // commit: the sheet belongs to the track it was picked for.
+        if (path !== snap.path) {
+          return;
+        }
         previewLyrics = null;
         onlyricschange(doc);
       }}

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dlcuy22/molow/internal/library"
@@ -52,10 +53,19 @@ type lyricsState struct {
 	mu sync.Mutex
 
 	// jobPath and jobStop track the one running prefetch; a track change
-	// cancels it through jobStop.
+	// cancels it through jobStop. jobID distinguishes a finished or
+	// cancelled job from a newer one for the same path, so a stale job
+	// cannot clear the newer job's bookkeeping.
 	jobPath string
 	jobStop context.CancelFunc
 	jobDone chan struct{}
+	jobID   uint64
+	jobSeq  atomic.Uint64
+
+	// epoch fences work started before ClearLyricsCache against writing
+	// results back afterwards. It stays outside mu so a job can read
+	// the current value without joining the bookkeeping lock.
+	epoch atomic.Uint64
 
 	// donePath is the path of the last completed prefetch, and done its
 	// result when the chain found one. It is nil for a chained miss, and the
@@ -86,6 +96,7 @@ type cachedProviderProbe struct {
 	available bool
 	syncType  string
 	raw       string
+	expiresAt time.Time
 }
 
 // syncLyrics starts the prefetch for a track that just changed, unless one is
@@ -148,47 +159,59 @@ func (s *PlayerService) syncLyrics(snap Snapshot) {
 	} else if isRemote {
 		ref = nativeRef
 	}
-	cancel, done := startLyricsFetch(s, snap.Path, ref, meta)
+	cancel, done, id := startLyricsFetch(s, snap.Path, ref, meta)
 	s.lyrics.jobPath = snap.Path
 	s.lyrics.jobStop = cancel
 	s.lyrics.jobDone = done
+	s.lyrics.jobID = id
 	log.Debug("lyrics: chain started", "path", snap.Path, "ref", ref,
 		"title", meta.Title, "artist", meta.Artist)
 }
 
 // startLyricsFetch launches one chain run and returns the cancel and done
-// channel together, so a caller cannot set up only half of them. The run does
-// no engine work.
-func startLyricsFetch(s *PlayerService, path, ref string, meta lyrics.TrackMeta) (context.CancelFunc, chan struct{}) {
+// channel together with the job's identity, so a caller cannot set up only
+// half of them. The run does no engine work.
+func startLyricsFetch(s *PlayerService, path, ref string, meta lyrics.TrackMeta) (context.CancelFunc, chan struct{}, uint64) {
 	parent := s.ctx
 	if parent == nil {
 		parent = context.Background()
 	}
 	ctx, cancel := context.WithCancel(parent)
 	done := make(chan struct{})
+
+	id := s.lyrics.jobSeq.Add(1)
+	epoch := s.lyrics.epoch.Load()
+
 	go func() {
 		defer close(done)
 		log := s.logger()
-		doc := s.fetchAndSaveLyrics(ctx, path, ref, meta)
+		doc := s.fetchAndSaveLyrics(ctx, path, ref, meta, epoch)
 
+		stale := ctx.Err() != nil
 		s.lyrics.mu.Lock()
-		if s.lyrics.jobPath == path {
+		if s.lyrics.epoch.Load() != epoch {
+			stale = true
+		}
+		if s.lyrics.jobID == id {
 			s.lyrics.jobPath = ""
 			s.lyrics.jobStop = nil
 			s.lyrics.jobDone = nil
+			s.lyrics.jobID = 0
 		}
-		if doc != nil && ctx.Err() == nil {
-			s.lyrics.donePath = path
-			s.lyrics.done = doc
-		} else if ctx.Err() == nil {
-			// A cancelled chain is not a catalogue miss. The track change
-			// killed it mid-flight, so the session keeps no negative entry
-			// and the next play runs the chain again.
-			s.lyrics.missingMark(path)
+		if !stale {
+			if doc != nil {
+				s.lyrics.donePath = path
+				s.lyrics.done = doc
+			} else {
+				// A cancelled chain is not a catalogue miss. The track
+				// change killed it mid-flight, so the session keeps no
+				// negative entry and the next play runs the chain again.
+				s.lyrics.missingMark(path)
+			}
 		}
 		s.lyrics.mu.Unlock()
 
-		if doc != nil {
+		if doc != nil && !stale {
 			log.Debug("lyrics: sheet concluded", "path", path, "source", doc.Source)
 			s.emit(eventLyrics, path)
 		} else {
@@ -196,10 +219,19 @@ func startLyricsFetch(s *PlayerService, path, ref string, meta lyrics.TrackMeta)
 		}
 	}()
 
-	return cancel, done
+	return cancel, done, id
 }
 
-func (s *PlayerService) fetchAndSaveLyrics(ctx context.Context, path, ref string, meta lyrics.TrackMeta) *lyrics.Document {
+// lyricsEpochStale reports whether work fenced by epoch may no longer write
+// back: the context was cancelled, or the cache was cleared since.
+func (s *PlayerService) lyricsEpochStale(ctx context.Context, epoch uint64) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	return s.lyrics.epoch.Load() != epoch
+}
+
+func (s *PlayerService) fetchAndSaveLyrics(ctx context.Context, path, ref string, meta lyrics.TrackMeta, epoch uint64) *lyrics.Document {
 	log := s.logger()
 	enabled := s.lyricProvidersEnabled()
 	order := s.LyricsProviderOrder()
@@ -217,7 +249,10 @@ func (s *PlayerService) fetchAndSaveLyrics(ctx context.Context, path, ref string
 		},
 	}
 	raw, source, tried, err := lyrics.FetchOrderWithExtras(ctx, lyricsHTTP, meta, order, enabled, extras, log)
-	s.recordChainProbes(path, tried)
+	if s.lyricsEpochStale(ctx, epoch) {
+		return nil
+	}
+	s.recordChainProbesAt(path, tried, epoch, true)
 
 	var doc *lyrics.Document
 	if err == nil {
@@ -227,6 +262,9 @@ func (s *PlayerService) fetchAndSaveLyrics(ctx context.Context, path, ref string
 			doc = nativeDoc
 			log.Debug("lyrics: native tier", "path", path, "lines", len(doc.Lines), "synced", doc.Synced)
 		} else {
+			if s.lyricsEpochStale(ctx, epoch) {
+				return nil
+			}
 			// The sheet is written in the same shape as every other sidecar,
 			// so a restart and the user's editor both read one format. If the
 			// save fails, only the session cache is lost.
@@ -243,12 +281,18 @@ func (s *PlayerService) fetchAndSaveLyrics(ctx context.Context, path, ref string
 	} else {
 		log.Debug("lyrics: chain missed", "path", path, "error", err)
 	}
-	if doc == nil && !nativeTried && !lyricProviderDisabled("native", enabled) && ctx.Err() == nil {
+	if doc == nil && !nativeTried && !lyricProviderDisabled("native", enabled) && !s.lyricsEpochStale(ctx, epoch) {
 		// External providers exhausted ChainBudget before reaching native; give
-		// the track's own source one fallback attempt.
-		if tier, ok := s.remoteSheetTier(ctx, path); ok && tier != nil && len(tier.Lines) > 0 {
+		// the track's own source one fallback attempt, bounded so a stalled
+		// source cannot hold the queue worker past the probe budget.
+		fctx, fcancel := context.WithTimeout(ctx, lyricsProbeBudget)
+		defer fcancel()
+		if tier, ok := s.remoteSheetTier(fctx, path); ok && tier != nil && len(tier.Lines) > 0 {
+			if s.lyricsEpochStale(ctx, epoch) {
+				return nil
+			}
 			doc = tier
-			s.recordChainProbes(path, []lyrics.ProviderResult{{Provider: "native", Raw: lyrics.Serialize(tier)}})
+			s.recordChainProbesAt(path, []lyrics.ProviderResult{{Provider: "native", Raw: lyrics.Serialize(tier), Err: nil}}, epoch, true)
 			log.Debug("lyrics: catalogue tier", "path", path, "lines", len(tier.Lines), "synced", tier.Synced)
 		}
 	}
@@ -331,6 +375,7 @@ func (s *PlayerService) runQueuePreprocess() {
 		alreadyDone := s.lyrics.preDone[path] == target.prefKey
 		_, missed := s.lyrics.missing[path]
 		activeJob := s.lyrics.jobPath == path
+		epoch := s.lyrics.epoch.Load()
 		s.lyrics.mu.Unlock()
 
 		if alreadyDone || missed || activeJob {
@@ -341,9 +386,9 @@ func (s *PlayerService) runQueuePreprocess() {
 		fetched := false
 		if doc == nil {
 			ref, meta := s.trackLyricsMeta(target.row)
-			doc = s.fetchAndSaveLyrics(ctx, path, ref, meta)
+			doc = s.fetchAndSaveLyrics(ctx, path, ref, meta, epoch)
 			if doc == nil {
-				if ctx.Err() == nil {
+				if !s.lyricsEpochStale(ctx, epoch) {
 					s.lyrics.mu.Lock()
 					s.lyrics.missingMark(path)
 					s.lyrics.mu.Unlock()
@@ -357,7 +402,7 @@ func (s *PlayerService) runQueuePreprocess() {
 			log.Debug("lyrics: queue pre-translation skipped", "path", path, "error", err)
 		}
 
-		if ctx.Err() == nil {
+		if !s.lyricsEpochStale(ctx, epoch) {
 			s.lyrics.mu.Lock()
 			if s.lyrics.preDone == nil {
 				s.lyrics.preDone = map[string]string{}
@@ -415,13 +460,16 @@ func (s *PlayerService) trackLyricsMeta(row QueueRow) (ref string, meta lyrics.T
 }
 
 func (s *PlayerService) remoteSheetTier(ctx context.Context, path string) (*lyrics.Document, bool) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, false
+	}
 	if s.sources != nil {
 		if doc, err := s.sources.FetchLyrics(ctx, path); err == nil && doc != nil {
 			return doc, true
 		}
 	}
 	if s.sources == nil && isYTMRef(path) {
-		return s.ytmSheetTier(path)
+		return s.ytmSheetTierCtx(ctx, path)
 	}
 
 	return nil, false
@@ -550,6 +598,13 @@ func (s *PlayerService) ClearLyricsCache() (LyricsCacheClear, error) {
 	removed := LyricsCacheClear{}
 	var failures []error
 
+	// Cancel and fence in-flight work first, so a chain or queue prefetch
+	// that finishes during the wipe cannot write a sheet back.
+	s.clearProbeMeta()
+	s.lyrics.mu.Lock()
+	s.lyrics.bumpEpochLocked()
+	s.lyrics.mu.Unlock()
+
 	if dir := s.lyricsDir(); dir != "" {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
@@ -602,8 +657,7 @@ func (s *PlayerService) ClearLyricsCache() (LyricsCacheClear, error) {
 	s.lyrics.missing = nil
 	s.lyrics.donePath = ""
 	s.lyrics.done = nil
-	s.lyrics.probeCache = nil
-	s.lyrics.probeOrder = nil
+	s.lyrics.clearProbeCacheLocked()
 	s.lyrics.mu.Unlock()
 
 	return removed, errors.Join(failures...)
@@ -677,13 +731,9 @@ func lyricProviderDisabled(provider string, enabled map[string]bool) bool {
 }
 
 func (s *PlayerService) resetLyricsProviders() {
+	s.clearProbeMeta()
 	s.lyrics.mu.Lock()
-	if s.lyrics.jobStop != nil {
-		s.lyrics.jobStop()
-	}
-	s.lyrics.jobPath = ""
-	s.lyrics.jobStop = nil
-	s.lyrics.jobDone = nil
+	s.lyrics.bumpEpochLocked()
 	s.lyrics.donePath = ""
 	s.lyrics.done = nil
 	s.lyrics.missing = nil
@@ -772,6 +822,13 @@ func (s *PlayerService) SetLyricsProviderOrder(order []string) ([]string, error)
 	next.Playback.Lyrics.Providers = maps.Clone(s.appSettings.Playback.Lyrics.Providers)
 	s.appSettingsMu.Unlock()
 
+	// A new order makes the per-provider probe cache stale, but the sheet
+	// already on screen stays: only the probe results are dropped.
+	s.clearProbeMeta()
+	s.lyrics.mu.Lock()
+	s.lyrics.clearProbeCacheLocked()
+	s.lyrics.mu.Unlock()
+
 	s.emit(eventSettings, next)
 	if err := saveAppSettings(s.logger(), next); err != nil {
 		return slices.Clone(normalized), err
@@ -794,6 +851,11 @@ const lyricsProbeBudget = 8 * time.Second
 // lyricsProbeMetaTTL is how long the resolved track metadata is reused, so the
 // concurrent probes of one modal open resolve it once.
 const lyricsProbeMetaTTL = 30 * time.Second
+
+// lyricsProbeMissTTL is how long a clean provider miss stays cached, so a
+// transient catalogue hiccup does not hold a provider unavailable for the
+// whole session.
+const lyricsProbeMissTTL = 30 * time.Second
 
 // lyricsProbeMeta memoizes the metadata lookup behind the Switch lyrics probes.
 // mu stays held while the lookup runs, so concurrent probes wait for the first
@@ -842,6 +904,8 @@ func (s *PlayerService) probeLyricsProvider(path, provider string) (LyricsProvid
 		return s.candidateFromProbe(path, provider, hit), true, nil
 	}
 
+	epoch := s.lyrics.epoch.Load()
+
 	_, meta, ok := s.probeMetaFor(path)
 	if !ok {
 		return out, false, nil
@@ -861,6 +925,10 @@ func (s *PlayerService) probeLyricsProvider(path, provider string) (LyricsProvid
 	if provider == "native" {
 		if tier, ok := s.remoteSheetTier(ctx, path); ok && tier != nil && len(tier.Lines) > 0 {
 			raw = lyrics.Serialize(tier)
+		} else if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(ctx.Err(), context.Canceled) {
+			err = ctx.Err()
+		} else {
+			err = lyrics.ErrNoLyrics
 		}
 	} else {
 		raw, err = lyrics.FetchProvider(ctx, lyricsHTTP, provider, meta)
@@ -869,8 +937,11 @@ func (s *PlayerService) probeLyricsProvider(path, provider string) (LyricsProvid
 		return out, false, err
 	}
 
-	entry, doc := probeEntryFromRaw(provider, raw)
-	s.setProbeCache(path, provider, entry)
+	entry, cacheable := probeEntryForResult(provider, lyrics.ProviderResult{Provider: provider, Raw: raw, Err: err})
+	if cacheable {
+		s.setProbeCacheEpoch(path, provider, entry, epoch, true)
+	}
+	_, doc := probeEntryFromRaw(provider, raw)
 	if entry.available && doc != nil {
 		out.Available = true
 		out.SyncType = entry.syncType
@@ -924,7 +995,28 @@ func probeEntryFromRaw(provider, raw string) (cachedProviderProbe, *lyrics.Docum
 	}, doc
 }
 
+// probeEntryForResult classifies one chain attempt for the probe cache. A
+// clean miss is cached behind a short TTL; a transient failure is dropped so
+// the next probe retries instead of serving a poisoned unavailable.
+func probeEntryForResult(provider string, r lyrics.ProviderResult) (cachedProviderProbe, bool) {
+	if entry, doc := probeEntryFromRaw(provider, r.Raw); doc != nil {
+		return entry, true
+	}
+	if r.Raw != "" || !isCleanProviderMiss(r.Err) {
+		return cachedProviderProbe{}, false
+	}
+	entry := cachedProviderProbe{expiresAt: time.Now().Add(lyricsProbeMissTTL)}
+
+	return entry, true
+}
+
 func (s *PlayerService) recordChainProbes(path string, tried []lyrics.ProviderResult) {
+	s.recordChainProbesAt(path, tried, 0, false)
+}
+
+// recordChainProbesAt stores the chain results unless the cache was cleared
+// since epoch was captured.
+func (s *PlayerService) recordChainProbesAt(path string, tried []lyrics.ProviderResult, epoch uint64, check bool) {
 	if path == "" || len(tried) == 0 {
 		return
 	}
@@ -934,8 +1026,9 @@ func (s *PlayerService) recordChainProbes(path string, tried []lyrics.ProviderRe
 		if provider == "" {
 			continue
 		}
-		entry, _ := probeEntryFromRaw(provider, r.Raw)
-		entries[provider] = entry
+		if entry, ok := probeEntryForResult(provider, r); ok {
+			entries[provider] = entry
+		}
 	}
 	if len(entries) == 0 {
 		return
@@ -943,32 +1036,63 @@ func (s *PlayerService) recordChainProbes(path string, tried []lyrics.ProviderRe
 
 	s.lyrics.mu.Lock()
 	defer s.lyrics.mu.Unlock()
+	if check && s.lyrics.epoch.Load() != epoch {
+		return
+	}
 	bucket := s.ensureProbeBucketLocked(path)
 	for provider, entry := range entries {
 		bucket[provider] = entry
 	}
 }
 
+// isCleanProviderMiss reports whether err is a provider's clean "no lyrics"
+// answer rather than a transient network, HTTP, or server failure.
+func isCleanProviderMiss(err error) bool {
+	return err != nil && errors.Is(err, lyrics.ErrNoLyrics)
+}
+
 func (s *PlayerService) getProbeCache(path, provider string) (cachedProviderProbe, bool) {
 	s.lyrics.mu.Lock()
 	defer s.lyrics.mu.Unlock()
 
+	return s.probeCacheLocked(path, provider)
+}
+
+func (s *PlayerService) probeCacheLocked(path, provider string) (cachedProviderProbe, bool) {
 	bucket := s.lyrics.probeCache[path]
 	if bucket == nil {
 		return cachedProviderProbe{}, false
 	}
 	entry, ok := bucket[provider]
+	if !ok {
+		return cachedProviderProbe{}, false
+	}
+	if !entry.expiresAt.IsZero() && time.Now().After(entry.expiresAt) {
+		delete(bucket, provider)
 
-	return entry, ok
+		return cachedProviderProbe{}, false
+	}
+
+	return entry, true
 }
 
 func (s *PlayerService) setProbeCache(path, provider string, entry cachedProviderProbe) {
+	s.setProbeCacheEpoch(path, provider, entry, 0, false)
+}
+
+// setProbeCacheEpoch stores a probe result unless the cache was cleared
+// since epoch was captured. A zero check skips the fence so a caller with
+// no work in flight can store freely.
+func (s *PlayerService) setProbeCacheEpoch(path, provider string, entry cachedProviderProbe, epoch uint64, check bool) {
 	if path == "" || provider == "" {
 		return
 	}
 	s.lyrics.mu.Lock()
 	defer s.lyrics.mu.Unlock()
 
+	if check && s.lyrics.epoch.Load() != epoch {
+		return
+	}
 	bucket := s.ensureProbeBucketLocked(path)
 	bucket[provider] = entry
 }
@@ -992,21 +1116,65 @@ func (s *PlayerService) ensureProbeBucketLocked(path string) map[string]cachedPr
 	return bucket
 }
 
+// probeMetaResolved reports whether meta carries enough of the track to
+// search with. A fallback record with no title or no length is not cached,
+// because the real tags can still turn up within the TTL.
+func probeMetaResolved(meta lyrics.TrackMeta) bool {
+	return meta.Title != "" && meta.DurationSec > 0
+}
+
 // probeMetaFor resolves the search metadata for path once per burst of probes.
 func (s *PlayerService) probeMetaFor(path string) (string, lyrics.TrackMeta, bool) {
 	c := &s.lyrics.probeMeta
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if c.path == path && time.Since(c.at) < lyricsProbeMetaTTL {
+	if c.path == path && time.Since(c.at) < lyricsProbeMetaTTL && probeMetaResolved(c.meta) {
 		return c.ref, c.meta, true
 	}
 	ref, meta, ok := s.lyricsMetaForPath(path)
-	if ok {
+	if ok && probeMetaResolved(meta) {
 		c.path, c.ref, c.meta, c.at = path, ref, meta, time.Now()
 	}
 
 	return ref, meta, ok
+}
+
+// clearProbeMetaLocked resets the probe metadata memo. Caller holds c.mu.
+func (c *lyricsProbeMeta) clearLocked() {
+	c.path, c.ref = "", ""
+	c.meta = lyrics.TrackMeta{}
+	c.at = time.Time{}
+}
+
+// clearProbeMeta drops the probe metadata memo.
+func (s *PlayerService) clearProbeMeta() {
+	c := &s.lyrics.probeMeta
+	c.mu.Lock()
+	c.clearLocked()
+	c.mu.Unlock()
+}
+
+// clearProbeCacheLocked drops the probe cache and its order list. Caller
+// holds lyrics.mu.
+func (l *lyricsState) clearProbeCacheLocked() {
+	l.probeCache = nil
+	l.probeOrder = nil
+}
+
+// bumpEpochLocked advances the cache epoch and cancels the running job.
+// Caller holds mu.
+func (l *lyricsState) bumpEpochLocked() {
+	if l.jobStop != nil {
+		l.jobStop()
+	}
+	l.jobPath = ""
+	l.jobStop = nil
+	l.jobDone = nil
+	l.jobID = 0
+	l.epoch.Add(1)
+	l.preQueue = nil
+	l.clearProbeCacheLocked()
 }
 
 const (
@@ -1034,6 +1202,20 @@ func (s *PlayerService) SelectLyricsProvider(path, provider, raw string) (*lyric
 	} else {
 		tagged = lyrics.TagPinned(lyrics.TagProvider(raw, provider))
 	}
+	// Cancel any chain still running for this path first, so it cannot
+	// overwrite the pinned selection with its own winner.
+	s.lyrics.mu.Lock()
+	if s.lyrics.jobPath == path {
+		if s.lyrics.jobStop != nil {
+			s.lyrics.jobStop()
+		}
+		s.lyrics.jobPath = ""
+		s.lyrics.jobStop = nil
+		s.lyrics.jobDone = nil
+		s.lyrics.jobID = 0
+	}
+	s.lyrics.mu.Unlock()
+
 	doc, err := saveLyricsSheet(target, tagged, provider)
 	if err != nil {
 		return nil, err

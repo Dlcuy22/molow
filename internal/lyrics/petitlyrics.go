@@ -237,7 +237,7 @@ func petitParseResponse(body []byte, titles []string, artist string, durationSec
 		}
 	}
 
-	return "", fmt.Errorf("no lyrics")
+	return "", ErrNoLyrics
 }
 
 // petitToleranceSec bounds duration mismatch if a response is checked without an artist.
@@ -289,5 +289,5 @@ func fetchPetitLyrics(ctx context.Context, h *http.Client, meta TrackMeta) (stri
 		}
 	}
 
-	return "", fmt.Errorf("no lyrics")
+	return "", ErrNoLyrics
 }

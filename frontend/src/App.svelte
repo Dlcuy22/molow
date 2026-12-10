@@ -54,6 +54,7 @@
     cachedAccents,
     loadAccents,
     loadLyrics,
+    clearLyricsProbeCache,
     mapLyricsDocument,
     translateLyrics,
     addLibrary,
@@ -327,6 +328,9 @@
       return;
     }
     lastRomanizationKey = key;
+    // Cached probes carry romanized/spaced text from the old settings, so
+    // Switch lyrics must re-probe instead of serving the stale sheet.
+    clearLyricsProbeCache();
     if (lyricPath === "") {
       return;
     }
@@ -1346,6 +1350,12 @@
     bind:videoFullscreen={playerVideoFullscreen}
     bind:videoAvailable={playerVideoActive}
     onlyricschange={(doc) => {
+      // A manual Switch lyrics pick wins over any in-flight initial load or
+      // translation for the same track, so fence both before committing.
+      clearTimeout(lyricsProbeTimer);
+      lyricsSeq++;
+      translateSeq++;
+      translateLoading = false;
       setLyrics(snap.path, doc);
       lyricsSettledPath = snap.path;
       translatedKey = "";

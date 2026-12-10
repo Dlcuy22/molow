@@ -75,6 +75,10 @@ const (
 	PresetCustom = "custom"
 )
 
+// ErrNoLyrics is a provider's clean miss: the catalogue answered and has no
+// sheet for the track. Any other provider error is a failure, not a miss.
+var ErrNoLyrics = errors.New("no lyrics")
+
 // ChainProviders is the order the chain runs in, and a lower index wins a tie.
 // Word-synced hits end the run, so betterlyrics and lyricsplus lead ahead of
 // petitlyrics because petitlyrics suffers from offset drift and loose matches.
@@ -244,7 +248,10 @@ func FetchOrderWithExtras(ctx context.Context, h *http.Client, meta TrackMeta, o
 			continue
 		}
 		if ctx.Err() != nil {
-			break
+			// A cancelled run reports the cancellation, not a partial
+			// winner, so no caller can persist a sheet the user has
+			// already moved past.
+			return "", "", tried, ctx.Err()
 		}
 		var (
 			raw string
@@ -257,6 +264,15 @@ func FetchOrderWithExtras(ctx context.Context, h *http.Client, meta TrackMeta, o
 		}
 		if ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			tried = append(tried, ProviderResult{Provider: name, Raw: raw, Err: err})
+		}
+		if ctx.Err() != nil {
+			// The provider answered as the run was cancelled. The attempt
+			// counts as tried, but the run reports the cancellation so
+			// the caller never persists its winner.
+			if len(tried) == 0 || tried[len(tried)-1].Provider != name {
+				tried = append(tried, ProviderResult{Provider: name, Raw: raw, Err: err})
+			}
+			return "", "", tried, ctx.Err()
 		}
 		if err != nil || raw == "" {
 			log.Debug("lyrics: provider missing", "provider", name, "error", err)
@@ -292,7 +308,7 @@ func fetchOne(cxt context.Context, h *http.Client, name string, meta TrackMeta) 
 		"lyricsplus":   fetchLyricsPlus,
 		"kugou":        fetchKuGou,
 		"lrclib":       fetchLrcLib,
-		"native":       func(context.Context, *http.Client, TrackMeta) (string, error) { return "", fmt.Errorf("no lyrics") },
+		"native":       func(context.Context, *http.Client, TrackMeta) (string, error) { return "", ErrNoLyrics },
 	}[name]
 	if f == nil {
 		return "", fmt.Errorf("lyrics: unknown provider %q", name)
@@ -304,6 +320,19 @@ func fetchOne(cxt context.Context, h *http.Client, name string, meta TrackMeta) 
 // getJSON performs a provider's GET. A non-200 counts as that provider's miss,
 // not as an error the chain reports. The body is capped, because no lyric
 // endpoint returns more text than this.
+// statusError turns a provider response into a result: 200 carries the
+// body, 404 is a clean miss, and anything else is a transient failure.
+func statusError(code int) error {
+	switch code {
+	case http.StatusOK:
+		return nil
+	case http.StatusNotFound:
+		return ErrNoLyrics
+	default:
+		return fmt.Errorf("status %d", code)
+	}
+}
+
 func getJSON(ctx context.Context, h *http.Client, endpoint string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -316,8 +345,8 @@ func getJSON(ctx context.Context, h *http.Client, endpoint string, out any) erro
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("status %d", resp.StatusCode)
+	if err := statusError(resp.StatusCode); err != nil {
+		return err
 	}
 
 	return json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(out)
@@ -334,8 +363,8 @@ func getText(ctx context.Context, h *http.Client, endpoint string) (string, erro
 		return "", err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("status %d", resp.StatusCode)
+	if err := statusError(resp.StatusCode); err != nil {
+		return "", err
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
@@ -422,7 +451,7 @@ type unisonResponse struct {
 
 func fetchUnison(ctx context.Context, h *http.Client, meta TrackMeta) (string, error) {
 	if providersEnd.unison == "" {
-		return "", fmt.Errorf("no lyrics")
+		return "", ErrNoLyrics
 	}
 	attempts := make([]url.Values, 0, 3)
 	if meta.VideoID != "" {
@@ -455,9 +484,13 @@ func fetchUnison(ctx context.Context, h *http.Client, meta TrackMeta) (string, e
 		attempts = append(attempts, q)
 	}
 
+	var firstErr error
 	for _, q := range attempts {
 		var body unisonResponse
 		if err := getJSON(ctx, h, providersEnd.unison+"?"+q.Encode(), &body); err != nil {
+			if !errors.Is(err, ErrNoLyrics) && firstErr == nil {
+				firstErr = err
+			}
 			continue
 		}
 		raw := strings.TrimSpace(body.Data.Lyrics)
@@ -505,14 +538,18 @@ func fetchUnison(ctx context.Context, h *http.Client, meta TrackMeta) (string, e
 		}
 		return header.String() + raw, nil
 	}
+	if firstErr != nil {
+		return "", firstErr
+	}
 
-	return "", fmt.Errorf("no lyrics")
+	return "", ErrNoLyrics
 }
 
 func fetchBetterLyrics(cxt context.Context, h *http.Client, meta TrackMeta) (string, error) {
 	var body struct {
 		TTML string `json:"ttml"`
 	}
+	var firstErr error
 	for _, pair := range pairs(meta, 2) {
 		q := url.Values{}
 		q.Set("s", pair[1])
@@ -524,14 +561,20 @@ func fetchBetterLyrics(cxt context.Context, h *http.Client, meta TrackMeta) (str
 			q.Set("d", strconv.Itoa(meta.DurationSec))
 		}
 		if err := getJSON(cxt, h, providersEnd.betterLyrics+"?"+q.Encode(), &body); err != nil {
+			if !errors.Is(err, ErrNoLyrics) && firstErr == nil {
+				firstErr = err
+			}
 			continue
 		}
 		if doc := ParseTTML(body.TTML); doc != nil {
 			return Serialize(doc), nil
 		}
 	}
+	if firstErr != nil {
+		return "", firstErr
+	}
 
-	return "", fmt.Errorf("no lyrics")
+	return "", ErrNoLyrics
 }
 
 var (
@@ -718,7 +761,7 @@ func lyricsPlusToLRC(resp *lyricsPlusResult) (string, error) {
 func fetchBinimum(ctx context.Context, h *http.Client, meta TrackMeta) (string, error) {
 	aliases := titleAliases(meta)
 	if len(aliases) == 0 {
-		return "", fmt.Errorf("no lyrics")
+		return "", ErrNoLyrics
 	}
 	q := url.Values{}
 	q.Set("track", aliases[0])
@@ -753,7 +796,7 @@ func fetchBinimum(ctx context.Context, h *http.Client, meta TrackMeta) (string, 
 		}
 	}
 
-	return "", fmt.Errorf("no lyrics")
+	return "", ErrNoLyrics
 }
 
 // fetchKuGou searches by keyword: a song search by title and artist, a lyric
@@ -811,7 +854,7 @@ func fetchKuGou(ctx context.Context, h *http.Client, meta TrackMeta) (string, er
 		}
 	}
 
-	return "", fmt.Errorf("no lyrics")
+	return "", ErrNoLyrics
 }
 
 // kugouToleranceSec is how far a search result may differ in length from the
@@ -984,7 +1027,7 @@ func fetchLrcLib(ctx context.Context, h *http.Client, meta TrackMeta) (string, e
 		}
 	}
 
-	return "", fmt.Errorf("no lyrics")
+	return "", ErrNoLyrics
 }
 
 // lrclibToleranceSec keeps a search result within ±5 s of the sound's length;

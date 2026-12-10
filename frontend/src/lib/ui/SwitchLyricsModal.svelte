@@ -45,7 +45,7 @@
     promoteOnSelect = false,
     onclose,
     onpreview = (_doc: Lyrics | null) => {},
-    onselected = (_doc: Lyrics) => {},
+    onselected = (_doc: Lyrics, _path: string) => {},
   }: {
     trackPath?: string;
     activeProvider?: string;
@@ -57,7 +57,7 @@
     promoteOnSelect?: boolean;
     onclose: () => void;
     onpreview?: (doc: Lyrics | null) => void;
-    onselected?: (doc: Lyrics) => void;
+    onselected?: (doc: Lyrics, path: string) => void;
   } = $props();
 
   const loadingRow = (provider: string): ProviderRow => ({
@@ -132,6 +132,9 @@
   let applyError = $state<string | null>(null);
   let closeBtn = $state<HTMLButtonElement | null>(null);
   let probeSeq = 0;
+  // Bumped on every close path so an in-flight apply resolves as cancelled
+  // instead of committing after the modal is gone.
+  let closedSeq = 0;
 
   let dragSession: (VerticalDragSession & { initialOrder: string[] }) | null = null;
 
@@ -230,6 +233,8 @@
 
   onDestroy(() => {
     probeSeq++;
+    closedSeq++;
+    applyingProvider = null;
     stopPreview();
     stopDrag(false);
   });
@@ -340,12 +345,20 @@
     void setLyricsProviderOrder(rows.map((row) => row.provider));
   }
 
+  // True only while this apply still targets the track on screen: any track
+  // switch, probe restart, or close invalidates it before it can commit.
+  function applyIsCurrent(targetPath: string, seq: number, closed: number): boolean {
+    return trackPath === targetPath && seq === probeSeq && closed === closedSeq;
+  }
+
   async function applyProvider(row: ProviderRow) {
     if (row.state !== "ready" || !row.available || !row.raw || !trackPath || applyingProvider !== null) {
       return;
     }
-    const prevCurrent = rows.find((item) => isCurrentProvider(item.provider));
+    const targetPath = trackPath;
     const seq = probeSeq;
+    const closed = closedSeq;
+    const prevCurrent = rows.find((item) => isCurrentProvider(item.provider));
     stopPreview();
     stopDrag(false);
     applyingProvider = row.provider;
@@ -354,8 +367,12 @@
       // Read the outgoing sidecar before SelectLyricsProvider overwrites it on disk
       // so the previous provider remains immediately re-selectable while open.
       try {
-        const prevProbe = await probeLyricsProvider(trackPath, prevCurrent.provider);
-        if (seq === probeSeq && prevProbe.available && prevProbe.raw) {
+        const prevProbe = await probeLyricsProvider(targetPath, prevCurrent.provider);
+        if (
+          applyIsCurrent(targetPath, seq, closed) &&
+          prevProbe.available &&
+          prevProbe.raw
+        ) {
           setRow(prevCurrent.provider, {
             raw: prevProbe.raw,
             doc: prevProbe.doc,
@@ -366,8 +383,14 @@
         // Non-fatal: the outgoing sheet was already optional once replaced.
       }
     }
+    if (!applyIsCurrent(targetPath, seq, closed)) {
+      return;
+    }
     try {
-      const nextDoc = await selectLyricsProvider(trackPath, row.provider, row.raw);
+      const nextDoc = await selectLyricsProvider(targetPath, row.provider, row.raw);
+      if (!applyIsCurrent(targetPath, seq, closed)) {
+        return;
+      }
       if (nextDoc) {
         if (promoteOnSelect) {
           const idx = rows.findIndex((item) => item.provider === row.provider);
@@ -375,13 +398,30 @@
             moveRow(idx, 0);
           }
         }
-        onselected(nextDoc);
+        onselected(nextDoc, targetPath);
       }
     } catch {
-      applyError = "Could not switch lyrics";
+      if (applyIsCurrent(targetPath, seq, closed)) {
+        applyError = "Could not switch lyrics";
+      }
     } finally {
-      applyingProvider = null;
+      // Only the apply that still owns the fence may clear the spinner; a
+      // track switch may already have started a fresh apply.
+      if (closed === closedSeq && seq === probeSeq) {
+        applyingProvider = null;
+      }
     }
+  }
+
+  // Every close path bumps both sequences, so a late apply/probe resolution
+  // finds a moved fence and drops its result instead of committing.
+  function closeModal() {
+    probeSeq++;
+    closedSeq++;
+    applyingProvider = null;
+    stopPreview();
+    stopDrag(false);
+    onclose();
   }
 
   function handleWindowKey(e: KeyboardEvent) {
@@ -390,9 +430,7 @@
     }
     e.preventDefault();
     e.stopPropagation();
-    stopPreview();
-    stopDrag(false);
-    onclose();
+    closeModal();
   }
 
   function onWindowPointerUp() {
@@ -420,7 +458,7 @@
   role="presentation"
   onclick={(e) => {
     if (!previewing && !dragging && e.target === e.currentTarget) {
-      onclose();
+      closeModal();
     }
   }}
 >
@@ -440,7 +478,7 @@
         type="button"
         class="grid size-7 place-items-center rounded-full text-fg/70 transition-colors hover:bg-fg/10 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         aria-label="Close switch lyrics"
-        onclick={onclose}
+        onclick={closeModal}
       >
         <X size={16} weight="bold" aria-hidden="true" />
       </button>

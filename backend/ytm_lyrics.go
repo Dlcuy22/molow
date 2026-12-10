@@ -75,12 +75,20 @@ func (p *ytmProvider) lyricsFor(ctx context.Context, ref string) (*ytm.Lyrics, b
 // ytmSheetTier is the fallback tier when no source router is installed (such as
 // minimal unit test fixtures).
 func (s *PlayerService) ytmSheetTier(path string) (*lyrics.Document, bool) {
+	return s.ytmSheetTierCtx(s.ctx, path)
+}
+
+// ytmSheetTierCtx is ytmSheetTier under the caller's context, so a deadline
+// the caller set actually bounds the catalogue lookup.
+func (s *PlayerService) ytmSheetTierCtx(ctx context.Context, path string) (*lyrics.Document, bool) {
 	if !isYTMRef(path) || s.ytmProv == nil {
 		return nil, false
 	}
-	ctx := s.ctx
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return nil, false
 	}
 	sheet, ok := s.ytmProv.lyricsFor(ctx, path)
 	if !ok || sheet == nil {

@@ -1,17 +1,29 @@
 package backend
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/dlcuy22/molo/meta"
+	"github.com/dlcuy22/molo/provider"
 	ytm "github.com/dlcuy22/ytm-go"
 
+	"github.com/dlcuy22/molow/internal/library"
+	"github.com/dlcuy22/molow/internal/library/sqlite"
 	"github.com/dlcuy22/molow/internal/lyrics"
 )
 
@@ -476,7 +488,7 @@ func TestLyricsProbeCacheReusesChainResultsAndClearsCache(t *testing.T) {
 
 	path := "ytm:chain-cache-1"
 	svc.recordChainProbes(path, []lyrics.ProviderResult{
-		{Provider: "unison", Raw: ""},
+		{Provider: "unison", Raw: "", Err: lyrics.ErrNoLyrics},
 		{Provider: "lrclib", Raw: "[00:01.00]line hit\n"},
 		{Provider: "betterlyrics", Raw: "[00:02.00]word\n<word:2.0:2.5>\n"},
 	})
@@ -574,7 +586,7 @@ func TestNativeProviderProbePinAndToggle(t *testing.T) {
 		t.Fatalf("SetAppSettings noNative: %v", err)
 	}
 	_ = os.Remove(sidecarPath)
-	if doc := svc.fetchAndSaveLyrics(context.Background(), "ytm:nat1", "nat1", lyrics.TrackMeta{Title: "Nat"}); doc != nil {
+	if doc := svc.fetchAndSaveLyrics(context.Background(), "ytm:nat1", "nat1", lyrics.TrackMeta{Title: "Nat"}, 0); doc != nil {
 		t.Fatalf("expected nil when native and externals disabled/missing, got %+v", doc)
 	}
 }
@@ -603,4 +615,403 @@ func TestNativeUnsyncedExcludedFromProbeModal(t *testing.T) {
 	if cand.Available {
 		t.Fatalf("unsynced native candidate = %+v, want Available=false", cand)
 	}
+}
+
+func TestRecordChainProbesSkipsTransientFailures(t *testing.T) {
+	isolateConfig(t)
+
+	svc := newPlayerService()
+	svc.player = newFakePlayer()
+
+	path := "ytm:poison-1"
+	svc.recordChainProbes(path, []lyrics.ProviderResult{
+		{Provider: "unison", Err: fmt.Errorf("status %d", http.StatusServiceUnavailable)},
+		{Provider: "betterlyrics", Err: errors.New("dial tcp: connection refused")},
+		{Provider: "lrclib", Err: lyrics.ErrNoLyrics},
+		{Provider: "kugou", Raw: "[00:01.00]line hit\n"},
+	})
+
+	for _, provider := range []string{"unison", "betterlyrics"} {
+		if _, ok := svc.getProbeCache(path, provider); ok {
+			t.Fatalf("transient failure for %s poisoned the probe cache", provider)
+		}
+	}
+
+	clean, ok := svc.getProbeCache(path, "lrclib")
+	if !ok || clean.available || clean.expiresAt.IsZero() || !clean.expiresAt.After(time.Now()) {
+		t.Fatalf("clean miss = (%+v, %v), want a TTL-bounded unavailable entry", clean, ok)
+	}
+	if hit, ok := svc.getProbeCache(path, "kugou"); !ok || !hit.available {
+		t.Fatalf("kugou hit = (%+v, %v), want an available entry", hit, ok)
+	}
+}
+
+func TestProbeLyricsProviderTransientErrorNotCached(t *testing.T) {
+	isolateConfig(t)
+
+	svc := newPlayerService()
+	svc.player = newFakePlayer()
+	svc.ytm.put(ytmTrack{ID: "vid-poison", Title: "Poison Song", Artist: "Artist", DurationMs: 180000})
+
+	var hits int
+	origHTTP := lyricsHTTP
+	t.Cleanup(func() { lyricsHTTP = origHTTP })
+	lyricsHTTP = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			hits++
+			w := &http.Response{
+				StatusCode: http.StatusServiceUnavailable,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(bytes.NewBufferString("{}")),
+			}
+
+			return w, nil
+		}),
+	}
+
+	path := "ytm:vid-poison"
+	out, cached, err := svc.probeLyricsProvider(path, "unison")
+	if err != nil {
+		t.Fatalf("probe transient: %v", err)
+	}
+	if cached || out.Available {
+		t.Fatalf("transient probe = (%+v, cached=%v), want an uncached miss", out, cached)
+	}
+	if _, ok := svc.getProbeCache(path, "unison"); ok {
+		t.Fatal("transient probe error poisoned the probe cache")
+	}
+	// A second probe reaches the provider again instead of serving the poison.
+	out, cached, err = svc.probeLyricsProvider(path, "unison")
+	if err != nil || cached || out.Available {
+		t.Fatalf("second transient probe = (%+v, cached=%v, err=%v)", out, cached, err)
+	}
+	if hits < 2 {
+		t.Fatalf("provider hits = %d, want the retry to reach the provider again", hits)
+	}
+}
+
+// stallAdapter serves a native sheet only after its context expires, so the
+// fallback deadline is the only thing that ends the call.
+type stallAdapter struct {
+	gotCh chan context.Context
+	call  *atomic.Int32
+}
+
+type stallLyricAdapter struct {
+	stallAdapter
+}
+
+func (stallLyricAdapter) Kind() library.Kind { return library.KindNavidrome }
+
+func (a stallLyricAdapter) Open(context.Context, sqlite.LibraryRow) (library.Source, error) {
+	return nil, nil
+}
+
+func (a stallLyricAdapter) Provider() provider.AudioProvider { return nil }
+
+func (stallLyricAdapter) CloseLibrary(string) {}
+
+func (a stallLyricAdapter) Close() {}
+
+func (a stallLyricAdapter) FetchLyrics(ctx context.Context, ref string) (*lyrics.Document, error) {
+	if a.gotCh != nil {
+		a.call.Add(1)
+		select {
+		case a.gotCh <- ctx:
+		default:
+		}
+	}
+	<-ctx.Done()
+
+	return nil, ctx.Err()
+}
+
+func TestFetchAndSaveLyricsNativeFallbackDeadline(t *testing.T) {
+	isolateConfig(t)
+
+	svc := newPlayerService()
+	svc.player = newFakePlayer()
+	for name := range svc.appSettings.Playback.Lyrics.Providers {
+		svc.appSettings.Playback.Lyrics.Providers[name] = name == "native"
+	}
+
+	origHTTP := lyricsHTTP
+	t.Cleanup(func() { lyricsHTTP = origHTTP })
+	lyricsHTTP = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			<-r.Context().Done()
+
+			return nil, r.Context().Err()
+		}),
+	}
+
+	stall := &stallLyricAdapter{stallAdapter: stallAdapter{gotCh: make(chan context.Context, 2), call: new(atomic.Int32)}}
+	router := newAudioRouter()
+	router.Register(stall)
+	svc.sources = router
+
+	start := time.Now()
+	doc := svc.fetchAndSaveLyrics(context.Background(), "navidrome:lib1:track1", "track1", lyrics.TrackMeta{Title: "Stall"}, 0)
+	elapsed := time.Since(start)
+	if doc != nil {
+		t.Fatalf("doc = %+v, want nil from a stalled native source", doc)
+	}
+	var gotCtxs []context.Context
+drain:
+	for {
+		select {
+		case c := <-stall.gotCh:
+			gotCtxs = append(gotCtxs, c)
+		default:
+			break drain
+		}
+	}
+	if len(gotCtxs) == 0 {
+		t.Fatal("native fallback never ran")
+	}
+	hasBounded := false
+	for _, c := range gotCtxs {
+		if _, ok := c.Deadline(); ok {
+			hasBounded = true
+		}
+	}
+	if !hasBounded {
+		t.Fatal("native fallback ran without a deadline")
+	}
+	if elapsed < lyricsProbeBudget/2 || elapsed >= lyricsProbeBudget+2*time.Second {
+		t.Fatalf("fallback returned after %v, want the deadline to end it near %v", elapsed, lyricsProbeBudget)
+	}
+}
+
+func TestProbeMetaSkipsIncompleteMetadata(t *testing.T) {
+	isolateConfig(t)
+
+	svc := newPlayerService()
+	fp := newFakePlayer()
+	fp.meta = meta.Meta{Tags: meta.Tags{Title: "Song", Artist: "Artist"}}
+	fp.path = "ytm:meta-1"
+	svc.player = fp
+
+	path := "ytm:meta-1"
+	if _, got, ok := svc.probeMetaFor(path); !ok || got.Title == "" {
+		t.Fatalf("first meta = (%+v, %v), want the tagged title", got, ok)
+	}
+
+	svc.lyrics.probeMeta.mu.Lock()
+	cachedPath := svc.lyrics.probeMeta.path
+	cachedMeta := svc.lyrics.probeMeta.meta
+	svc.lyrics.probeMeta.mu.Unlock()
+	if cachedPath == path && probeMetaResolved(cachedMeta) {
+		t.Fatalf("incomplete metadata was cached: %+v", cachedMeta)
+	}
+
+	// Once the duration resolves, the memo may keep it.
+	fp.duration = 180 * time.Second
+	if _, got, ok := svc.probeMetaFor(path); !ok || got.DurationSec == 0 {
+		t.Fatalf("resolved meta = (%+v, %v), want a duration", got, ok)
+	}
+	svc.lyrics.probeMeta.mu.Lock()
+	cachedMeta = svc.lyrics.probeMeta.meta
+	svc.lyrics.probeMeta.mu.Unlock()
+	if !probeMetaResolved(cachedMeta) {
+		t.Fatalf("resolved metadata was not cached: %+v", cachedMeta)
+	}
+
+	svc.clearProbeMeta()
+	svc.lyrics.probeMeta.mu.Lock()
+	cleared := svc.lyrics.probeMeta.path == "" && svc.lyrics.probeMeta.meta.Title == ""
+	svc.lyrics.probeMeta.mu.Unlock()
+	if !cleared {
+		t.Fatal("clearProbeMeta left the memo behind")
+	}
+}
+
+func TestClearLyricsCacheCancelsAndFencesInFlightWork(t *testing.T) {
+	isolateConfig(t)
+
+	svc := newPlayerService()
+	svc.player = newFakePlayer()
+
+	cancelled := make(chan struct{}, 1)
+	var once sync.Once
+	cancelFn := context.CancelFunc(func() { once.Do(func() { close(cancelled) }) })
+	done := make(chan struct{})
+
+	svc.lyrics.mu.Lock()
+	svc.lyrics.jobPath = "ytm:clear-1"
+	svc.lyrics.jobStop = cancelFn
+	svc.lyrics.jobDone = done
+	svc.lyrics.jobID = 7
+	svc.lyrics.preQueue = []queuePreprocessTarget{{row: QueueRow{Path: "ytm:clear-2"}}}
+	svc.lyrics.preDone = map[string]string{"ytm:clear-2": "en\x00auto"}
+	svc.lyrics.missing = map[string]struct{}{"ytm:clear-1": {}}
+	svc.lyrics.donePath = "ytm:clear-1"
+	svc.lyrics.probeCache = map[string]map[string]cachedProviderProbe{
+		"ytm:clear-1": {"kugou": {available: true, raw: "[00:01.00]line hit\n"}},
+	}
+	svc.lyrics.probeOrder = []string{"ytm:clear-1"}
+	svc.lyrics.probeMeta.path = "ytm:clear-1"
+	svc.lyrics.probeMeta.meta = lyrics.TrackMeta{Title: "Song", DurationSec: 180}
+	svc.lyrics.epoch.Store(3)
+	svc.lyrics.mu.Unlock()
+
+	if _, err := svc.ClearLyricsCache(); err != nil {
+		t.Fatalf("ClearLyricsCache: %v", err)
+	}
+
+	select {
+	case <-cancelled:
+	default:
+		t.Fatal("ClearLyricsCache did not cancel the in-flight job")
+	}
+
+	svc.lyrics.mu.Lock()
+	epoch := svc.lyrics.epoch.Load()
+	jobPath, preQueue, preDone, missing, donePath := svc.lyrics.jobPath, svc.lyrics.preQueue, svc.lyrics.preDone, svc.lyrics.missing, svc.lyrics.donePath
+	svc.lyrics.mu.Unlock()
+	if epoch != 4 {
+		t.Fatalf("epoch = %d, want the clear to advance it to 4", epoch)
+	}
+	if jobPath != "" || len(preQueue) != 0 || len(preDone) != 0 || len(missing) != 0 || donePath != "" {
+		t.Fatalf("clear left job=%q preQueue=%d preDone=%d missing=%d donePath=%q", jobPath, len(preQueue), len(preDone), len(missing), donePath)
+	}
+	if _, ok := svc.getProbeCache("ytm:clear-1", "kugou"); ok {
+		t.Fatal("ClearLyricsCache left cached probes behind")
+	}
+	svc.lyrics.probeMeta.mu.Lock()
+	metaCleared := svc.lyrics.probeMeta.path == ""
+	svc.lyrics.probeMeta.mu.Unlock()
+	if !metaCleared {
+		t.Fatal("ClearLyricsCache left probe metadata behind")
+	}
+
+	// Work fenced by the old epoch cannot write its probes back.
+	svc.recordChainProbesAt("ytm:clear-1", []lyrics.ProviderResult{
+		{Provider: "lrclib", Raw: "[00:01.00]late hit\n"},
+	}, 3, true)
+	if _, ok := svc.getProbeCache("ytm:clear-1", "lrclib"); ok {
+		t.Fatal("stale-epoch probes resurrected after the clear")
+	}
+	svc.setProbeCacheEpoch("ytm:clear-1", "lrclib", cachedProviderProbe{available: true, raw: "[00:01.00]late\n"}, 3, true)
+	if _, ok := svc.getProbeCache("ytm:clear-1", "lrclib"); ok {
+		t.Fatal("stale-epoch probe resurrected after the clear")
+	}
+	if svc.lyricsEpochStale(context.Background(), 3) {
+		// expected: the pre-clear epoch is stale
+	} else {
+		t.Fatal("pre-clear epoch not stale after the clear")
+	}
+}
+
+func TestSelectLyricsProviderCancelsActiveChain(t *testing.T) {
+	root := isolateConfig(t)
+
+	svc := newPlayerService()
+	svc.player = newFakePlayer()
+
+	path := "ytm:pin-1"
+	cancelled := make(chan struct{}, 1)
+	var once sync.Once
+	cancelFn := context.CancelFunc(func() { once.Do(func() { close(cancelled) }) })
+	done := make(chan struct{})
+
+	svc.lyrics.mu.Lock()
+	svc.lyrics.jobPath = path
+	svc.lyrics.jobStop = cancelFn
+	svc.lyrics.jobDone = done
+	svc.lyrics.jobID = 9
+	svc.lyrics.donePath = path
+	svc.lyrics.missing = map[string]struct{}{path: {}}
+	svc.lyrics.mu.Unlock()
+
+	doc, err := svc.SelectLyricsProvider(path, "petitlyrics", "[00:02.00]pinned line\n")
+	if err != nil {
+		t.Fatalf("SelectLyricsProvider: %v", err)
+	}
+	if doc == nil || doc.Provider != "petitlyrics" || !doc.Pinned {
+		t.Fatalf("pinned doc = %+v, want pinned petitlyrics", doc)
+	}
+
+	select {
+	case <-cancelled:
+	default:
+		t.Fatal("SelectLyricsProvider did not cancel the active chain")
+	}
+
+	svc.lyrics.mu.Lock()
+	jobPath, jobID, donePath, doneDoc := svc.lyrics.jobPath, svc.lyrics.jobID, svc.lyrics.donePath, svc.lyrics.done
+	_, stillMissing := svc.lyrics.missing[path]
+	svc.lyrics.mu.Unlock()
+	if jobPath != "" || jobID != 0 {
+		t.Fatalf("job bookkeeping = (%q, %d), want invalidated", jobPath, jobID)
+	}
+	if donePath != path || doneDoc == nil || doneDoc.Provider != "petitlyrics" {
+		t.Fatalf("done = (%q, %+v), want the pinned sheet", donePath, doneDoc)
+	}
+	if stillMissing {
+		t.Fatal("pinned path still marked missing")
+	}
+
+	// The pinned sheet is on disk.
+	if _, err := os.Stat(filepath.Join(root, "molow", "lyrics", "pin-1.lrc")); err != nil {
+		t.Fatalf("pinned sidecar missing: %v", err)
+	}
+}
+
+func TestStartLyricsFetchStaleJobKeepsNewerBookkeeping(t *testing.T) {
+	isolateConfig(t)
+
+	svc := newPlayerService()
+	svc.player = newFakePlayer()
+	for name := range svc.appSettings.Playback.Lyrics.Providers {
+		svc.appSettings.Playback.Lyrics.Providers[name] = name == "unison"
+	}
+	origHTTP := lyricsHTTP
+	t.Cleanup(func() { lyricsHTTP = origHTTP })
+	lyricsHTTP = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			<-r.Context().Done()
+
+			return nil, r.Context().Err()
+		}),
+	}
+
+	path := "ytm:stale-1"
+	meta := lyrics.TrackMeta{Title: "Song", Artist: "Artist", VideoID: "stale-1"}
+	svc.lyrics.mu.Lock()
+	cancel1, done1, id1 := startLyricsFetch(svc, path, "stale-1", meta)
+	svc.lyrics.jobPath = path
+	svc.lyrics.jobStop = cancel1
+	svc.lyrics.jobDone = done1
+	svc.lyrics.jobID = id1
+	svc.lyrics.mu.Unlock()
+
+	cancel1()
+	svc.lyrics.mu.Lock()
+	cancel2, done2, id2 := startLyricsFetch(svc, path, "stale-1", meta)
+	if id1 == id2 {
+		svc.lyrics.mu.Unlock()
+		t.Fatalf("job ids collide: %d", id1)
+	}
+	svc.lyrics.jobPath = path
+	svc.lyrics.jobStop = cancel2
+	svc.lyrics.jobDone = done2
+	svc.lyrics.jobID = id2
+	svc.lyrics.mu.Unlock()
+
+	<-done1
+
+	svc.lyrics.mu.Lock()
+	jobPath, jobID, jobDone := svc.lyrics.jobPath, svc.lyrics.jobID, svc.lyrics.jobDone
+	_, missing := svc.lyrics.missing[path]
+	svc.lyrics.mu.Unlock()
+	if jobPath != path || jobID != id2 || jobDone != done2 {
+		t.Fatalf("stale job cleared newer bookkeeping: (%q, %d, %v), want id %d", jobPath, jobID, jobDone == done2, id2)
+	}
+	if missing {
+		t.Fatal("cancelled stale job marked the path missing")
+	}
+
+	cancel2()
+	<-done2
 }

@@ -605,6 +605,26 @@ func callsWithPublicSurface(authedClient, publicClient *ytm.Client, log *slog.Lo
 	return base
 }
 
+// searchCalls returns the call surface for a palette search: the anonymous
+// setting swaps in the public client, anything else keeps the default
+// signed-in resolution. Test overrides still win either way.
+func (p *ytmProvider) searchCalls(anon bool) ytmCalls {
+	if !anon {
+		return p.calls()
+	}
+	p.apiMu.RLock()
+	client := p.client
+	over := p.overridesLocked()
+	log := p.log
+	p.apiMu.RUnlock()
+
+	var base ytmCalls
+	if client != nil {
+		base = callsFromClient(client, log)
+	}
+	return overlayCalls(base, over)
+}
+
 // calls reads the default network surface under the lock, preferring the active
 // or primary YTM library session when managed by ytmManager, while allowing any
 // non-nil test override field to win.

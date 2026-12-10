@@ -66,6 +66,9 @@ type LyricsSettings struct {
 type StreamSettings struct {
 	TrackCacheMaxMB  int    `json:"trackCacheMaxMb"`
 	DownloadSizeUnit string `json:"downloadSizeUnit"`
+	// SearchYTMAnonymously keeps Ctrl+F YouTube Music searches off the
+	// signed-in account. Off searches with the active YTM session instead.
+	SearchYTMAnonymously bool `json:"searchYTMAnonymously"`
 }
 
 // GeneralSettings is the General tab.
@@ -117,8 +120,9 @@ func defaultAppSettings() AppSettings {
 			Lyrics:                   defaultLyricsSettings(),
 		},
 		Stream: StreamSettings{
-			TrackCacheMaxMB:  defaultTrackCacheMaxMB,
-			DownloadSizeUnit: defaultDownloadSizeUnit,
+			TrackCacheMaxMB:      defaultTrackCacheMaxMB,
+			DownloadSizeUnit:     defaultDownloadSizeUnit,
+			SearchYTMAnonymously: true,
 		},
 		General: GeneralSettings{
 			BgGenerator:       "image",
@@ -268,6 +272,9 @@ func normalizeAppSettings(s AppSettings, present *settingsFieldPresence) AppSett
 	}
 	s.Stream.TrackCacheMaxMB = clampTrackCacheMaxMB(s.Stream.TrackCacheMaxMB)
 	s.Stream.DownloadSizeUnit = oneOf(strings.ToLower(strings.TrimSpace(s.Stream.DownloadSizeUnit)), def.Stream.DownloadSizeUnit, "kb", "mb", "gb")
+	if present != nil && !present.stream["searchYTMAnonymously"] {
+		s.Stream.SearchYTMAnonymously = def.Stream.SearchYTMAnonymously
+	}
 
 	s.General.BgGenerator = oneOf(s.General.BgGenerator, def.General.BgGenerator, "gradient", "image")
 	if present != nil && !present.general["bgShader"] {

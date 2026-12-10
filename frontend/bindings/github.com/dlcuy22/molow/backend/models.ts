@@ -519,6 +519,12 @@ export interface SpectrumConfig {
 export interface StreamSettings {
     "trackCacheMaxMb": number;
     "downloadSizeUnit": string;
+
+    /**
+     * SearchYTMAnonymously keeps Ctrl+F YouTube Music searches off the
+     * signed-in account. Off searches with the active YTM session instead.
+     */
+    "searchYTMAnonymously": boolean;
 }
 
 /**

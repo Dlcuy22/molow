@@ -435,6 +435,14 @@
     });
   }
 
+  const searchYTMAnonymously = $derived($appSettings.stream?.searchYTMAnonymously ?? true);
+  function setSearchYTMAnonymously(enabled: boolean) {
+    commands.setAppSettings({
+      ...$appSettings,
+      stream: { ...$appSettings.stream, searchYTMAnonymously: enabled },
+    });
+  }
+
   async function clearTrackCache() {
     try {
       const { files, bytes } = await PlayerService.ClearTrackCache();
@@ -1266,6 +1274,19 @@
                         { value: "gb", label: "GB" },
                       ]}
                       onchange={setDownloadSizeUnit}
+                    />
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow
+                  label="Search YouTube Music anonymously"
+                  description="Run Ctrl+F YouTube Music searches without your signed-in account. Turn off to search with your account."
+                >
+                  {#snippet control()}
+                    <Switch
+                      checked={searchYTMAnonymously}
+                      label="Search YouTube Music anonymously"
+                      onchange={setSearchYTMAnonymously}
                     />
                   {/snippet}
                 </SettingRow>

@@ -932,3 +932,43 @@ func TestDownloadSizeUnitSettingNormalizesAndPersists(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchYTMAnonymouslyDefaultsAndPersists(t *testing.T) {
+	isolateConfig(t)
+
+	if got := defaultAppSettings().Stream.SearchYTMAnonymously; !got {
+		t.Fatal("default searchYTMAnonymously = false, want true")
+	}
+
+	p, err := settingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(`{"version":1,"stream":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Absent key keeps the shipped default true, not the zero value false.
+	if got := loadAppSettings(quietLog, "loaded").Stream.SearchYTMAnonymously; !got {
+		t.Fatal("old schema searchYTMAnonymously = false, want true")
+	}
+
+	svc := newPlayerService()
+	svc.player = newFakePlayer()
+	for _, want := range []bool{false, true} {
+		next := defaultAppSettings()
+		next.Stream.SearchYTMAnonymously = want
+		saved, err := svc.SetAppSettings(next)
+		if err != nil {
+			t.Fatalf("SetAppSettings(%v): %v", want, err)
+		}
+		if saved.Stream.SearchYTMAnonymously != want {
+			t.Fatalf("saved searchYTMAnonymously = %v, want %v", saved.Stream.SearchYTMAnonymously, want)
+		}
+		if got := loadAppSettings(quietLog, "loaded").Stream.SearchYTMAnonymously; got != want {
+			t.Fatalf("reloaded searchYTMAnonymously = %v, want %v", got, want)
+		}
+	}
+}

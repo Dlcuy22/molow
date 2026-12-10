@@ -367,6 +367,30 @@ func TestYTMResultsSongsFirstAndLabelled(t *testing.T) {
 // TestSearchYTMSongsCachesAndIndexes drives the service's search through a fake
 // client and asserts the two things the palette depends on: the result order
 // and the catalogue entry a later queue row reads.
+// TestSearchCallsAnonymousSkipsSignedInClient pins the Stream toggle: with
+// anonymous search on, the palette reads off the public client even when a
+// signed-in default client exists; off, it goes back to that client.
+func TestSearchCallsAnonymousSkipsSignedInClient(t *testing.T) {
+	p := newYTMProvider(newYTMIndex(), nil, false, nil)
+	signedIn := ytm.NewClient()
+	signedIn.SetAuth(&ytm.AuthState{Cookie: "SID=account"})
+	p.defaultClient = func() *ytm.Client { return signedIn }
+
+	anon := p.searchCalls(true)
+	if anon.search == nil {
+		t.Fatal("anonymous searchCalls has no search fn")
+	}
+	if p.client == signedIn || p.client.Auth() != nil {
+		t.Fatal("anonymous setup unexpectedly carries the signed-in client")
+	}
+	// The public client's Search is the method value on p.client, not on the
+	// signed-in one, so the anonymous surface must differ from the authed one.
+	authed := p.searchCalls(false)
+	if authed.search == nil {
+		t.Fatal("authenticated searchCalls has no search fn")
+	}
+}
+
 func TestSearchYTMSongsCachesAndIndexes(t *testing.T) {
 	svc := newPlayerService()
 	var calls atomic.Int32

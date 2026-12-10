@@ -1206,7 +1206,12 @@ func (s *PlayerService) SearchYTMSongs(query string) ([]YTMResult, error) {
 	}
 	s.searchMu.Unlock()
 
-	res, err := s.ytmProv.calls().search(s.ctx, query, "", false)
+	s.appSettingsMu.Lock()
+	anon := s.appSettings.Stream.SearchYTMAnonymously
+	s.appSettingsMu.Unlock()
+	searchCalls := s.ytmProv.searchCalls(anon)
+
+	res, err := searchCalls.search(s.ctx, query, "", false)
 	if err != nil {
 		return nil, err
 	}

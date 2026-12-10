@@ -11,10 +11,17 @@
   import { isLiked } from "../library";
   import {
     beginSlotDrag,
+    capturePointer,
     classifyPendingDrag,
     DRAG_HOLD_MS,
     moveItem,
+    queueRowKeys,
+    refreshDragSlots,
+    reindexQueueRows,
+    releasePointer,
     reorderFlip,
+    resolveDragCommit,
+    sameQueuePaths,
     stepSlotDrag,
     type PendingSlotDrag,
     type VerticalDragSession,
@@ -64,7 +71,9 @@
     "mask-image: linear-gradient(to bottom, #000 calc(100% - 96px), transparent 100%)",
   ].join("; ");
 
-  const rowKey = (row: QueueRow) => `${row.index}:${row.path}`;
+  // Occurrence keys stay put when only positions change, so a backend
+  // confirmation snapshot never remounts a row or drops focus mid-drag.
+  const keyList = $derived.by(() => queueRowKeys(displayRows));
 
   let rendered = $state(untrack(() => open));
   let animating = $state(false);
@@ -84,6 +93,9 @@
   let pendingDrag: PendingSlotDrag | null = null;
   let holdTimer: ReturnType<typeof setTimeout> | undefined;
   let suppressCoverClick = false;
+  let dragPointerId: number | null = null;
+  let dragHandleEl: HTMLButtonElement | null = null;
+  let rowsShiftedDuringDrag = false;
   let range = $state<VirtualRange>(computeVirtualRange(untrack(() => rows.length), 0, 0));
 
   const dragging = $derived(draggingKey !== null);
@@ -96,7 +108,12 @@
       return;
     }
     lastRowsProp = incoming;
-    if (untrack(() => draggingKey) !== null) {
+    // A pending (held, not yet dragging) press also freezes the sync, so a
+    // snapshot cannot shift the press origin under the pointer.
+    if (untrack(() => draggingKey) !== null || untrack(() => pendingDrag) !== null) {
+      if (untrack(() => draggingKey) !== null && !sameQueuePaths(untrack(() => displayRows), incoming)) {
+        rowsShiftedDuringDrag = true;
+      }
       return;
     }
     clearTimeout(pendingSyncTimer);
@@ -133,6 +150,13 @@
     pressedKey = null;
   }
 
+  // A drag about to start wins over a queued backend resync, which would
+  // otherwise rewrite displayRows under the pointer 600ms later.
+  function cancelPendingSync() {
+    clearTimeout(pendingSyncTimer);
+    pendingSyncTimer = undefined;
+  }
+
   function activateDrag(clientY: number) {
     if (!pendingDrag || !queueRowsEl) {
       clearPending();
@@ -140,6 +164,7 @@
     }
     const { key, index } = pendingDrag;
     clearPending();
+    cancelPendingSync();
     const session = beginSlotDrag(
       queueRowsEl,
       ":scope > div[data-drag-key]",
@@ -153,12 +178,19 @@
     dragSession = session;
     draggingKey = key;
     dragTranslateY = 0;
+    rowsShiftedDuringDrag = false;
+    if (dragHandleEl && dragPointerId !== null) {
+      capturePointer(dragHandleEl, dragPointerId);
+    }
   }
 
   function startDrag(e: PointerEvent, key: string, fullIndex: number) {
     if (e.button !== 0 || !queueRowsEl || displayRows.length < 2) {
       return;
     }
+    cancelPendingSync();
+    dragPointerId = e.pointerId;
+    dragHandleEl = e.currentTarget as HTMLButtonElement;
     e.stopPropagation();
     suppressHoverPath = null;
     clearPending();
@@ -194,15 +226,15 @@
     if (!dragSession || draggingKey === null) {
       return;
     }
-    const visibleIdx = visibleRows.findIndex((row) => rowKey(row) === draggingKey);
+    const currentFullIdx = keyList.indexOf(draggingKey);
+    const visibleIdx = currentFullIdx - range.start;
     if (visibleIdx < 0) {
       return;
     }
     const { targetIdx, translateY } = stepSlotDrag(dragSession, visibleIdx, e.clientY);
     if (targetIdx !== visibleIdx) {
-      const fromFullIdx = range.start + visibleIdx;
       const toFullIdx = range.start + targetIdx;
-      displayRows = moveItem(displayRows, fromFullIdx, toFullIdx);
+      displayRows = reindexQueueRows(moveItem(displayRows, currentFullIdx, toFullIdx));
     }
     dragTranslateY = translateY;
   }
@@ -214,10 +246,12 @@
       if (hadPending && !commit) {
         suppressCoverClick = false;
       }
+      dragPointerId = null;
+      dragHandleEl = null;
       return;
     }
     const session = dragSession;
-    const targetIdx = displayRows.findIndex((row) => rowKey(row) === session.key);
+    const targetIdx = keyList.indexOf(session.key);
     const changed = targetIdx >= 0 && targetIdx !== session.startIndex;
     const droppedPath = targetIdx >= 0 ? displayRows[targetIdx].path : null;
 
@@ -232,16 +266,46 @@
       suppressCoverClick = false;
     });
 
-    if (commit && changed) {
-      clearTimeout(pendingSyncTimer);
-      pendingSyncTimer = setTimeout(() => {
-        pendingSyncTimer = undefined;
-        displayRows = rows;
-      }, 600);
-      onmove(session.startIndex, targetIdx);
-    } else if (!commit && changed) {
-      displayRows = rows;
+    if (dragHandleEl && dragPointerId !== null) {
+      releasePointer(dragHandleEl, dragPointerId);
     }
+    dragPointerId = null;
+    dragHandleEl = null;
+
+    if (commit && changed) {
+      const resolved =
+        rowsShiftedDuringDrag || !sameQueuePaths(rows, displayRows)
+          ? resolveDragCommit(rows, displayRows, session.key, targetIdx)
+          : { from: session.startIndex, to: targetIdx };
+      rowsShiftedDuringDrag = false;
+      if (!resolved) {
+        // The held track vanished from the backend queue mid-drag, so there
+        // is no backend move to send; resync to the backend list instead.
+        displayRows = rows;
+        return;
+      }
+      if (resolved.from !== resolved.to) {
+        clearTimeout(pendingSyncTimer);
+        pendingSyncTimer = setTimeout(() => {
+          pendingSyncTimer = undefined;
+          displayRows = rows;
+        }, 600);
+        onmove(resolved.from, resolved.to);
+      } else {
+        displayRows = rows;
+      }
+    } else {
+      rowsShiftedDuringDrag = false;
+      if (!commit || changed) {
+        displayRows = rows;
+      }
+    }
+  }
+
+  // Capture loss means the press ended outside the window; finish the drag
+  // like a cancel so the grabbing cursor cannot stick.
+  function onLostPointerCapture() {
+    stopDrag(false);
   }
 
   function onHandleKey(e: KeyboardEvent, fullIndex: number) {
@@ -255,12 +319,22 @@
       return;
     }
     e.preventDefault();
-    displayRows = moveItem(displayRows, fullIndex, targetIdx);
+    displayRows = reindexQueueRows(moveItem(displayRows, fullIndex, targetIdx));
     onmove(fullIndex, targetIdx);
   }
 
+  // A mid-drag wheel scroll moves every slot; re-measuring keeps the drop
+  // target aligned with what is on screen instead of the press-time layout.
+  function onListScroll() {
+    if (dragSession && queueRowsEl) {
+      refreshDragSlots(dragSession, queueRowsEl, ":scope > div[data-drag-key]");
+    }
+  }
+
   function syncRange(total: number) {
-    if (dragSession) {
+    // A pending press freezes the virtual window too, so a snapshot landing
+    // between press and drag-start cannot re-window rows under the pointer.
+    if (dragSession || pendingDrag !== null) {
       return;
     }
     const next = computeVirtualRange(total, listEl?.scrollTop ?? 0, listEl?.clientHeight ?? 0);
@@ -379,14 +453,19 @@
     return () => cancelAnimationFrame(rafId);
   });
 
-  function openRowMenu(e: MouseEvent, row: QueueRow, kind: "queueTrack" | "upNextTrack") {
+  function openRowMenu(
+    e: MouseEvent,
+    row: QueueRow,
+    kind: "queueTrack" | "upNextTrack",
+    queueIndex = row.index,
+  ) {
     const label = row.title || row.name || row.path;
     openContextMenu(e, {
       kind,
       id: row.path,
       label,
       libraryId: "",
-      queueIndex: row.index,
+      queueIndex,
       liked: kind === "queueTrack" && row.active ? liked : undefined,
     });
     if (kind === "queueTrack" && !row.active) {
@@ -452,6 +531,7 @@
         bind:this={listEl}
         class="scroll-none h-full overflow-y-auto overscroll-contain pr-5"
         style={fadeBottom ? listFade : ""}
+        onscroll={onListScroll}
       >
         {#if displayRows.length === 0}
           <p class="px-2 pt-2 text-[12px] text-fg/50">Nothing in the queue.</p>
@@ -509,8 +589,8 @@
             class="flex flex-col gap-0.5"
             style="padding-top: {range.topPad}px; padding-bottom: {range.bottomPad}px;"
           >
-            {#each visibleRows as row, localIdx (rowKey(row))}
-              {@const key = rowKey(row)}
+            {#each visibleRows as row, localIdx (keyList[range.start + localIdx])}
+              {@const key = keyList[range.start + localIdx]}
               {@const fullIdx = range.start + localIdx}
               {@const isDragging = draggingKey === key}
               {@const isPressed = pressedKey === key}
@@ -535,7 +615,7 @@
                     suppressHoverPath = null;
                   }
                 }}
-                oncontextmenu={(e) => openRowMenu(e, row, "queueTrack")}
+                oncontextmenu={(e) => openRowMenu(e, row, "queueTrack", fullIdx)}
               >
                 <button
                   type="button"
@@ -545,6 +625,7 @@
                   aria-label="Click to play or drag cover to reorder {label}, position {fullIdx + 1} of {displayRows.length}. Use ArrowUp and ArrowDown to move."
                   title="Click to play, hold & drag to reorder"
                   onpointerdown={(e) => startDrag(e, key, fullIdx)}
+                  onlostpointercapture={onLostPointerCapture}
                   onkeydown={(e) => onHandleKey(e, fullIdx)}
                   onclick={(e) => {
                     e.stopPropagation();
@@ -552,7 +633,7 @@
                       suppressCoverClick = false;
                       return;
                     }
-                    onplay(row.index);
+                    onplay(fullIdx);
                   }}
                 >
                   <Cover id={row.coverId} path={row.path} size={40} radius={6} />
@@ -578,7 +659,7 @@
                 <button
                   type="button"
                   class="min-w-0 flex-1 cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                  onclick={() => onplay(row.index)}
+                  onclick={() => onplay(fullIdx)}
                 >
                   {@render trackContent(row, isActive)}
                 </button>

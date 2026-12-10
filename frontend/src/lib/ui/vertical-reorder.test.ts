@@ -1,10 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
+  capturePointer,
   classifyPendingDrag,
   moveItem,
+  queueRowKeys,
+  refreshDragSlots,
+  reindexQueueRows,
+  releasePointer,
   reorderFlip,
+  resolveDragCommit,
+  sameQueuePaths,
   stepSlotDrag,
   type PendingSlotDrag,
+  type SlotMetric,
   type VerticalDragSession,
 } from "./vertical-reorder";
 
@@ -103,5 +111,93 @@ describe("vertical-reorder helpers", () => {
     expect(
       reorderFlip(fakeNode(false), { from: { top: 100 } as DOMRect, to: { top: 100.2 } as DOMRect }).duration,
     ).toBe(0);
+  });
+
+  it("assigns occurrence keys per path so duplicate paths stay distinct", () => {
+    expect(queueRowKeys([{ path: "a" }, { path: "b" }, { path: "a" }, { path: "a" }])).toEqual([
+      "a#0",
+      "b#0",
+      "a#1",
+      "a#2",
+    ]);
+  });
+
+  it("reindexes optimistic rows to their displayed positions", () => {
+    const moved = reindexQueueRows([
+      { path: "b", index: 1 },
+      { path: "a", index: 0 },
+      { path: "c", index: 2 },
+    ]);
+    expect(moved.map((r) => r.index)).toEqual([0, 1, 2]);
+  });
+
+  it("compares queue shape by path order only", () => {
+    expect(sameQueuePaths([{ path: "a" }, { path: "b" }], [{ path: "a" }, { path: "b" }])).toBe(true);
+    expect(sameQueuePaths([{ path: "a" }, { path: "b" }], [{ path: "b" }, { path: "a" }])).toBe(false);
+    expect(sameQueuePaths([{ path: "a" }], [{ path: "a" }, { path: "b" }])).toBe(false);
+  });
+
+  it("resolves a drop against a backend list shifted by an insert before the held track", () => {
+    const backend = [{ path: "x" }, { path: "a" }, { path: "b" }, { path: "c" }];
+    const display = [{ path: "b" }, { path: "c" }, { path: "a" }];
+    // Held "a" was at backend index 1; dropping after "c" means the end.
+    expect(resolveDragCommit(backend, display, "a#0", 2)).toEqual({ from: 1, to: 3 });
+  });
+
+  it("anchors a drop before its successor when the backend gained a track after the held range", () => {
+    const backend = [{ path: "a" }, { path: "b" }, { path: "c" }, { path: "y" }];
+    const display = [{ path: "b" }, { path: "a" }, { path: "c" }];
+    // Held "a" dropped before "c": backend move is 0 -> 1 (before c at 2).
+    expect(resolveDragCommit(backend, display, "a#0", 1)).toEqual({ from: 0, to: 1 });
+  });
+
+  it("returns null when the held track disappeared from the backend list", () => {
+    const backend = [{ path: "b" }, { path: "c" }];
+    const display = [{ path: "b" }, { path: "a" }, { path: "c" }];
+    expect(resolveDragCommit(backend, display, "a#0", 1)).toBeNull();
+  });
+
+  it("keeps the optimistic target when the backend list matches the display order", () => {
+    const rows = [{ path: "a" }, { path: "b" }, { path: "c" }];
+    expect(resolveDragCommit(rows, rows, "a#0", 2)).toEqual({ from: 0, to: 2 });
+  });
+
+  it("refreshes slot geometry from the container after a scroll", () => {
+    const slots: SlotMetric[] = [{ key: "a", top: 100, height: 50, center: 125 }];
+    const session: VerticalDragSession = {
+      key: "a",
+      startY: 120,
+      grabOffsetY: 20,
+      height: 50,
+      movedPx: 0,
+      startIndex: 0,
+      slots,
+    };
+    const container = {
+      querySelectorAll: () => [
+        {
+          dataset: { dragKey: "a" },
+          getBoundingClientRect: () => ({ top: 40, height: 50 }),
+        },
+      ],
+    } as unknown as Element;
+
+    expect(refreshDragSlots(session, container, ":scope > div")).toBe(true);
+    expect(session.slots[0].top).toBe(40);
+    expect(session.slots[0].center).toBe(65);
+  });
+
+  it("guards pointer capture helpers for headless elements", () => {
+    expect(capturePointer(null, 1)).toBe(false);
+    expect(capturePointer({}, 1)).toBe(false);
+    expect(capturePointer({ setPointerCapture: () => { throw new Error("nope"); } }, 1)).toBe(false);
+    const held: number[] = [];
+    expect(capturePointer({ setPointerCapture: (id: number) => held.push(id) }, 7)).toBe(true);
+    expect(held).toEqual([7]);
+    expect(() => releasePointer(null, 1)).not.toThrow();
+    expect(() => releasePointer({}, 1)).not.toThrow();
+    expect(() =>
+      releasePointer({ releasePointerCapture: () => { throw new Error("gone"); } }, 1),
+    ).not.toThrow();
   });
 });

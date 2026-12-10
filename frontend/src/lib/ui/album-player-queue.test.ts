@@ -13,6 +13,12 @@ import {
   readableAccent,
   rowScrollTopForCenter,
 } from "./album-player-queue";
+import {
+  queueRowKeys,
+  reindexQueueRows,
+  resolveDragCommit,
+  sameQueuePaths,
+} from "./vertical-reorder";
 
 function row(over: Partial<QueueRow>): QueueRow {
   return {
@@ -207,7 +213,7 @@ describe("AlbumPlayerQueue", () => {
     expect(albumQueue.body).toContain(
       'aria-label="Click to play or drag cover to reorder Track One, position 1 of 2',
     );
-    expect(albumQueue.body).toContain('data-drag-key="0:/m/1.flac"');
+    expect(albumQueue.body).toContain('data-drag-key="/m/1.flac#0"');
 
     const dockQueue = render(QueueWindow, {
       props: { rows },
@@ -215,7 +221,7 @@ describe("AlbumPlayerQueue", () => {
     expect(dockQueue.body).toContain(
       'aria-label="Click to play or drag cover to reorder Track Two, position 2 of 2',
     );
-    expect(dockQueue.body).toContain('data-drag-key="1:/m/2.flac"');
+    expect(dockQueue.body).toContain('data-drag-key="/m/2.flac#0"');
     expect(dockQueue.body).not.toContain("DotsSixVertical");
   });
 
@@ -310,6 +316,48 @@ describe("rowScrollTopForCenter", () => {
     expect(rowScrollTopForCenter(20, 50, 400)).toBe(20 * QUEUE_ROW_STEP - 200 + QUEUE_ROW_HEIGHT / 2);
     const totalHeight = 50 * QUEUE_ROW_STEP - 2;
     expect(rowScrollTopForCenter(49, 50, 400)).toBe(totalHeight - 400);
+  });
+});
+
+describe("queue display helpers", () => {
+  it("gives duplicate paths distinct occurrence keys so rows never remount on reorder", () => {
+    const rows = [
+      row({ index: 0, path: "/m/a.flac" }),
+      row({ index: 1, path: "/m/b.flac" }),
+      row({ index: 2, path: "/m/a.flac" }),
+    ];
+    expect(queueRowKeys(rows)).toEqual(["/m/a.flac#0", "/m/b.flac#0", "/m/a.flac#1"]);
+
+    const reordered = [rows[2], rows[0], rows[1]];
+    expect(queueRowKeys(reordered)).toEqual(["/m/a.flac#0", "/m/a.flac#1", "/m/b.flac#0"]);
+  });
+
+  it("reindexes optimistic rows so play and menu calls address the displayed position", () => {
+    const rows = [
+      row({ index: 0, path: "/m/a.flac" }),
+      row({ index: 1, path: "/m/b.flac" }),
+      row({ index: 2, path: "/m/c.flac" }),
+    ];
+    const display = reindexQueueRows([rows[1], rows[2], rows[0]]);
+    expect(display.map((r) => [r.path, r.index])).toEqual([
+      ["/m/b.flac", 0],
+      ["/m/c.flac", 1],
+      ["/m/a.flac", 2],
+    ]);
+    expect(sameQueuePaths(rows, display)).toBe(false);
+  });
+
+  it("resolves the backend move for a held row when the queue shifted mid-drag", () => {
+    const backend = [
+      row({ index: 0, path: "/m/x.flac" }),
+      row({ index: 1, path: "/m/a.flac" }),
+      row({ index: 2, path: "/m/b.flac" }),
+    ];
+    const display = [backend[1], backend[2], backend[0]];
+    // Held row already precedes its display successor in the backend list,
+    // so dropping at the top needs no backend move.
+    expect(resolveDragCommit(backend, display, "/m/a.flac#0", 0)).toEqual({ from: 1, to: 1 });
+    expect(resolveDragCommit(backend, display, "/m/a.flac#0", 2)).toEqual({ from: 1, to: 2 });
   });
 });
 

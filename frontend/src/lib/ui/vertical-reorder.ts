@@ -50,6 +50,106 @@ export function prefersReducedMotion(): boolean {
   );
 }
 
+/** Stable per-occurrence key: the nth row with a given path gets `${path}#${n}`. */
+export function queueRowKeys(rows: readonly { path: string }[]): string[] {
+  const counts = new Map<string, number>();
+  return rows.map((row) => {
+    const n = counts.get(row.path) ?? 0;
+    counts.set(row.path, n + 1);
+    return `${row.path}#${n}`;
+  });
+}
+
+/** Rewrites each row's positional `index` to its array position, reusing rows already correct. */
+export function reindexQueueRows<T extends { index: number }>(rows: readonly T[]): T[] {
+  return rows.map((row, i) => (row.index === i ? row : { ...row, index: i }));
+}
+
+/** True when both lists hold the same paths in the same order. */
+export function sameQueuePaths(
+  a: readonly { path: string }[],
+  b: readonly { path: string }[],
+): boolean {
+  return a.length === b.length && a.every((row, i) => row.path === b[i].path);
+}
+
+/**
+ * resolveDragCommit maps a held row's optimistic drop onto a backend list that
+ * may have shifted while dragging. Returns null when the held track is gone
+ * from the backend list, so the caller can cancel and resync instead.
+ */
+export function resolveDragCommit<T extends { path: string }>(
+  backendRows: readonly T[],
+  displayRows: readonly T[],
+  heldKey: string,
+  targetIdx: number,
+): { from: number; to: number } | null {
+  const backendKeys = queueRowKeys(backendRows);
+  const from = backendKeys.indexOf(heldKey);
+  if (from < 0) {
+    return null;
+  }
+  if (sameQueuePaths(backendRows, displayRows)) {
+    return { from, to: targetIdx };
+  }
+  const displayKeys = queueRowKeys(displayRows);
+  const successorKey = displayKeys[targetIdx + 1];
+  let to = backendRows.length - 1;
+  if (successorKey !== undefined) {
+    const succIdx = backendKeys.indexOf(successorKey);
+    if (succIdx >= 0) {
+      to = from < succIdx ? succIdx - 1 : succIdx;
+    }
+  }
+  return { from, to: Math.max(0, Math.min(backendRows.length - 1, to)) };
+}
+
+/** Re-measures slot geometry after scroll so a mid-drag wheel scroll never aims at stale tops. */
+export function refreshDragSlots(
+  session: VerticalDragSession,
+  container: Element,
+  selector: string,
+  keyAttr = "dragKey",
+): boolean {
+  const slots = measureSlots(container, selector, keyAttr);
+  if (slots.length === 0) {
+    return false;
+  }
+  session.slots = slots;
+  return true;
+}
+
+/** capturePointer requests pointer capture where the platform allows it (headless/SSR safe). */
+export function capturePointer(
+  el: { setPointerCapture?: (pointerId: number) => void } | null | undefined,
+  pointerId: number,
+): boolean {
+  if (!el || typeof el.setPointerCapture !== "function") {
+    return false;
+  }
+  try {
+    el.setPointerCapture(pointerId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** releasePointer drops pointer capture where held (headless/SSR safe). */
+export function releasePointer(
+  el: { releasePointerCapture?: (pointerId: number) => void } | null | undefined,
+  pointerId: number,
+): void {
+  if (!el || typeof el.releasePointerCapture !== "function") {
+    return;
+  }
+  try {
+    el.releasePointerCapture(pointerId);
+  } catch {
+    // Capture was never held or the pointer already ended.
+  }
+}
+
 /** Moves the element at `fromIdx` to `toIdx`, returning a new array. */
 export function moveItem<T>(items: readonly T[], fromIdx: number, toIdx: number): T[] {
   if (

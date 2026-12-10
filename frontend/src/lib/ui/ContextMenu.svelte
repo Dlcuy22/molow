@@ -30,6 +30,17 @@
   } = $props();
 
   const translucent = $derived(target.variant === "translucent");
+  const menuSurfaceClass = $derived(
+    translucent
+      ? "rounded-[6px] bg-surface/55 font-display backdrop-blur-md"
+      : "rounded-[6px] border border-line bg-surface shadow-menu",
+  );
+  const dividerClass = $derived(translucent ? "bg-fg/12" : "bg-line");
+  const submenuSurfaceSearchClass = $derived(
+    translucent
+      ? "rounded-[4px] border-fg/12 bg-fg/[0.06] focus-within:border-fg/25"
+      : "rounded-[4px] border-line bg-bg focus-within:border-muted",
+  );
   const hasIcons = $derived(items.some((row) => row.kind === "item" && row.icon !== undefined));
   const iconSlotWidth = $derived(
     typeof iconSize === "number" || /^\d+(\.\d+)?$/.test(iconSize) ? `${iconSize}px` : iconSize,
@@ -309,16 +320,15 @@
       void focusSubmenuStart();
       return;
     }
+    const run = row.run;
     closeContextMenu(true);
-    row.run?.();
+    run?.();
   }
 </script>
 
 <div
   bind:this={el}
-  class="fixed z-50 min-w-48 rounded-[6px] py-1 {translucent
-    ? 'bg-surface/55 font-display backdrop-blur-md'
-    : 'border border-line bg-surface shadow-menu'}"
+  class="fixed z-50 min-w-48 py-1 {menuSurfaceClass}"
   class:invisible={!placed}
   class:motion-popover={placed}
   style="left:{left}px; top:{top}px"
@@ -330,7 +340,7 @@
 >
   {#each items as row, i (row.kind + (row.label ?? "") + i)}
     {#if row.kind === "separator"}
-      <div class="my-1 h-px {translucent ? 'bg-fg/12' : 'bg-line'}" role="separator"></div>
+      <div class="my-1 h-px {dividerClass}" role="separator"></div>
     {:else}
       <button
         type="button"
@@ -375,11 +385,16 @@
         {/if}
         <span class="min-w-0 flex-1 truncate">{row.label}</span>
         {#if row.submenu}
-          <CaretRightIcon size={12} weight="fill" class="shrink-0 text-muted" aria-hidden="true" />
+          <CaretRightIcon
+            size={12}
+            weight="fill"
+            class="shrink-0 {translucent ? 'text-fg/70' : 'text-muted'}"
+            aria-hidden="true"
+          />
         {:else if row.checked}
           <Check size="13" class="shrink-0 text-fg" aria-hidden="true" />
         {:else if row.hint}
-          <span class="shrink-0 text-[11px] text-muted">{row.hint}</span>
+          <span class="shrink-0 text-[11px] {translucent ? 'text-fg/70' : 'text-muted'}">{row.hint}</span>
         {/if}
       </button>
     {/if}
@@ -389,9 +404,7 @@
 {#if activeSubmenu !== null}
   <div
     bind:this={submenuEl}
-    class="fixed z-50 w-56 rounded-[6px] p-1 {translucent
-      ? 'bg-surface/55 font-display backdrop-blur-md'
-      : 'border border-line bg-surface shadow-menu'}"
+    class="fixed z-50 w-56 p-1 {menuSurfaceClass}"
     class:invisible={!submenuPlaced}
     class:motion-popover={submenuPlaced}
     style="left:{submenuLeft}px; top:{submenuTop}px"
@@ -408,13 +421,19 @@
     onkeydown={activateSubmenu}
   >
     {#if activeSubmenu.searchPlaceholder}
-      <div class="mb-1 flex h-8 items-center gap-2 rounded-[4px] border border-line bg-bg px-2.5 focus-within:border-muted">
-        <MagnifyingGlassIcon size={14} class="shrink-0 text-muted" aria-hidden="true" />
+      <div class="mb-1 flex h-8 items-center gap-2 border px-2.5 {submenuSurfaceSearchClass}">
+        <MagnifyingGlassIcon
+          size={14}
+          class="shrink-0 {translucent ? 'text-fg/70' : 'text-muted'}"
+          aria-hidden="true"
+        />
         <input
           bind:this={submenuSearchEl}
           bind:value={submenuQuery}
           type="text"
-          class="min-w-0 flex-1 bg-transparent text-xs text-fg placeholder:text-muted focus:outline-none"
+          class="min-w-0 flex-1 bg-transparent text-xs text-fg {translucent
+            ? 'placeholder:text-fg/55'
+            : 'placeholder:text-muted'} focus:outline-none"
           placeholder={activeSubmenu.searchPlaceholder}
           aria-label={activeSubmenu.searchPlaceholder}
           autocomplete="off"
@@ -427,51 +446,64 @@
       {@const action = activeSubmenu.action}
       <button
         type="button"
-        class="flex h-[30px] w-full items-center gap-2.5 rounded-[4px] px-2 text-left text-xs text-fg transition-colors hover:bg-hover focus:bg-hover"
+        class="flex h-[30px] w-full items-center gap-2.5 rounded-[4px] px-2 text-left text-xs text-fg transition-colors {translucent
+          ? 'hover:bg-fg/10 focus:bg-fg/10'
+          : 'hover:bg-hover focus:bg-hover'}"
         role="menuitem"
         aria-disabled={action.disabled ? "true" : undefined}
         onclick={() => {
           if (action.disabled) return;
+          const run = action.run;
           closeContextMenu(true);
-          action.run?.();
+          run?.();
         }}
       >
         {#if action.icon}
           {@const ActionIcon = action.icon}
-          <span class="grid shrink-0 place-items-center text-muted" style="width:{iconSlotWidth}" aria-hidden="true">
+          <span
+            class="grid shrink-0 place-items-center {translucent ? 'text-fg/75' : 'text-muted'}"
+            style="width:{iconSlotWidth}"
+            aria-hidden="true"
+          >
             <ActionIcon size={action.size ?? iconSize} weight={action.weight ?? iconWeight} />
           </span>
         {/if}
         <span class="min-w-0 flex-1 truncate">{action.label}</span>
       </button>
-      <div class="my-1 h-px bg-line" role="separator"></div>
+      <div class="my-1 h-px {dividerClass}" role="separator"></div>
     {/if}
 
     <div class="scroll-thin max-h-[240px] overflow-y-auto">
       {#if filteredSubmenuItems.length === 0}
-        <p class="px-2 py-2 text-xs text-muted">
+        <p class="px-2 py-2 text-xs {translucent ? 'text-fg/65' : 'text-muted'}">
           {submenuQuery.trim() ? (activeSubmenu.emptyLabel ?? "No matches") : "No playlists yet"}
         </p>
       {:else}
         {#each filteredSubmenuItems as sub, j (sub.label ?? j)}
           <button
             type="button"
-            class="flex h-[30px] w-full items-center gap-2.5 rounded-[4px] px-2 text-left text-xs transition-colors focus:bg-hover"
+            class="flex h-[30px] w-full items-center gap-2.5 rounded-[4px] px-2 text-left text-xs transition-colors {translucent
+              ? 'focus:bg-fg/10'
+              : 'focus:bg-hover'} {!sub.disabled
+              ? translucent
+                ? 'hover:bg-fg/10'
+                : 'hover:bg-hover'
+              : ''}"
             class:text-danger={sub.danger}
             class:text-fg={!sub.danger}
-            class:hover:bg-hover={!sub.disabled}
             class:text-disabled={sub.disabled}
             role="menuitem"
             aria-disabled={sub.disabled ? "true" : undefined}
             onclick={() => {
               if (sub.disabled) return;
+              const run = sub.run;
               closeContextMenu(true);
-              sub.run?.();
+              run?.();
             }}
           >
             <span class="min-w-0 flex-1 truncate">{sub.label}</span>
             {#if sub.hint}
-              <span class="shrink-0 text-[11px] text-muted">{sub.hint}</span>
+              <span class="shrink-0 text-[11px] {translucent ? 'text-fg/65' : 'text-muted'}">{sub.hint}</span>
             {/if}
           </button>
         {/each}

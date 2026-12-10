@@ -308,10 +308,10 @@
 
     <div class="relative grid size-7 place-items-center" data-queue>
       {#if queueOpen}
-        <span class="absolute inset-0 rounded-lg bg-[#d9d9d9] opacity-30" aria-hidden="true"></span>
+        <span class="pointer-events-none absolute inset-0 rounded-lg bg-[#d9d9d9] opacity-30" aria-hidden="true"></span>
       {/if}
       <button
-        class="dock-btn dock-chip grid size-7 place-items-center rounded-md text-muted transition-colors hover:text-fg"
+        class="dock-btn dock-chip relative grid size-7 place-items-center rounded-md text-muted transition-colors hover:text-fg"
         class:text-fg={queueOpen}
         class:text-muted={!queueOpen}
         aria-label="Queue"

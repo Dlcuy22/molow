@@ -94,7 +94,6 @@
   let holdTimer: ReturnType<typeof setTimeout> | undefined;
   let suppressCoverClick = false;
   let dragPointerId: number | null = null;
-  let dragHandleEl: HTMLButtonElement | null = null;
   let rowsShiftedDuringDrag = false;
   let range = $state<VirtualRange>(computeVirtualRange(untrack(() => rows.length), 0, 0));
 
@@ -179,8 +178,11 @@
     draggingKey = key;
     dragTranslateY = 0;
     rowsShiftedDuringDrag = false;
-    if (dragHandleEl && dragPointerId !== null) {
-      capturePointer(dragHandleEl, dragPointerId);
+    // Capture on the stationary list container: capturing on the row button
+    // drops capture in Chromium whenever Svelte's {#each} insertBefore moves
+    // the row downward.
+    if (dragPointerId !== null) {
+      capturePointer(queueRowsEl, dragPointerId);
     }
   }
 
@@ -190,7 +192,6 @@
     }
     cancelPendingSync();
     dragPointerId = e.pointerId;
-    dragHandleEl = e.currentTarget as HTMLButtonElement;
     e.stopPropagation();
     suppressHoverPath = null;
     clearPending();
@@ -226,6 +227,10 @@
     if (!dragSession || draggingKey === null) {
       return;
     }
+    if ((e.buttons & 1) === 0) {
+      stopDrag(true);
+      return;
+    }
     const currentFullIdx = keyList.indexOf(draggingKey);
     const visibleIdx = currentFullIdx - range.start;
     if (visibleIdx < 0) {
@@ -247,7 +252,6 @@
         suppressCoverClick = false;
       }
       dragPointerId = null;
-      dragHandleEl = null;
       return;
     }
     const session = dragSession;
@@ -266,11 +270,10 @@
       suppressCoverClick = false;
     });
 
-    if (dragHandleEl && dragPointerId !== null) {
-      releasePointer(dragHandleEl, dragPointerId);
+    if (queueRowsEl && dragPointerId !== null) {
+      releasePointer(queueRowsEl, dragPointerId);
     }
     dragPointerId = null;
-    dragHandleEl = null;
 
     if (commit && changed) {
       const resolved =
@@ -529,7 +532,7 @@
       <div
         id="album-player-queue-list"
         bind:this={listEl}
-        class="scroll-none h-full overflow-y-auto overscroll-contain pr-5"
+        class="queue-scroll scroll-none h-full overflow-y-auto overscroll-contain pr-5"
         style={fadeBottom ? listFade : ""}
         onscroll={onListScroll}
       >
@@ -588,6 +591,7 @@
             role="list"
             class="flex flex-col gap-0.5"
             style="padding-top: {range.topPad}px; padding-bottom: {range.bottomPad}px;"
+            onlostpointercapture={onLostPointerCapture}
           >
             {#each visibleRows as row, localIdx (keyList[range.start + localIdx])}
               {@const key = keyList[range.start + localIdx]}
@@ -625,7 +629,6 @@
                   aria-label="Click to play or drag cover to reorder {label}, position {fullIdx + 1} of {displayRows.length}. Use ArrowUp and ArrowDown to move."
                   title="Click to play, hold & drag to reorder"
                   onpointerdown={(e) => startDrag(e, key, fullIdx)}
-                  onlostpointercapture={onLostPointerCapture}
                   onkeydown={(e) => onHandleKey(e, fullIdx)}
                   onclick={(e) => {
                     e.stopPropagation();
@@ -760,6 +763,10 @@
   .queue-pane-animating {
     will-change: transform;
     backface-visibility: hidden;
+  }
+
+  .queue-scroll {
+    overflow-anchor: none;
   }
 
   .queue-row:not([data-dragging="true"]) {

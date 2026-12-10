@@ -72,7 +72,6 @@
   let holdTimer: ReturnType<typeof setTimeout> | undefined;
   let suppressCoverClick = false;
   let dragPointerId: number | null = null;
-  let dragHandleEl: HTMLButtonElement | null = null;
   let rowsShiftedDuringDrag = false;
   let lastRowsProp: readonly QueueRow[] = untrack(() => rows);
   let pendingSyncTimer: ReturnType<typeof setTimeout> | undefined;
@@ -151,8 +150,11 @@
     draggingKey = key;
     dragTranslateY = 0;
     rowsShiftedDuringDrag = false;
-    if (dragHandleEl && dragPointerId !== null) {
-      capturePointer(dragHandleEl, dragPointerId);
+    // Capture on the stationary list container: capturing on the row button
+    // drops capture in Chromium whenever Svelte's {#each} insertBefore moves
+    // the row downward.
+    if (dragPointerId !== null) {
+      capturePointer(queueRowsEl, dragPointerId);
     }
   }
 
@@ -162,7 +164,6 @@
     }
     cancelPendingSync();
     dragPointerId = e.pointerId;
-    dragHandleEl = e.currentTarget as HTMLButtonElement;
     e.stopPropagation();
     suppressHoverPath = null;
     clearPending();
@@ -198,6 +199,10 @@
     if (!dragSession || draggingKey === null) {
       return;
     }
+    if ((e.buttons & 1) === 0) {
+      stopDrag(true);
+      return;
+    }
     const currentIdx = keyList.indexOf(draggingKey);
     if (currentIdx < 0) {
       return;
@@ -217,7 +222,6 @@
         suppressCoverClick = false;
       }
       dragPointerId = null;
-      dragHandleEl = null;
       return;
     }
     const session = dragSession;
@@ -236,11 +240,10 @@
       suppressCoverClick = false;
     });
 
-    if (dragHandleEl && dragPointerId !== null) {
-      releasePointer(dragHandleEl, dragPointerId);
+    if (queueRowsEl && dragPointerId !== null) {
+      releasePointer(queueRowsEl, dragPointerId);
     }
     dragPointerId = null;
-    dragHandleEl = null;
 
     if (commit && changed) {
       const resolved =
@@ -344,6 +347,9 @@
       }
       return;
     }
+    if (wasOpen) {
+      return;
+    }
     if (untrack(() => contextMenu.open || draggingKey !== null)) {
       return;
     }
@@ -356,15 +362,7 @@
       if (!list.isConnected || contextMenu.open || draggingKey !== null) {
         return;
       }
-      const top = rowScrollTopForCenter(idx, total, list.clientHeight);
-      const reduced =
-        typeof window !== "undefined" &&
-        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      if (!wasOpen || reduced || typeof list.scrollTo !== "function") {
-        list.scrollTop = top;
-      } else {
-        list.scrollTo({ top, behavior: "smooth" });
-      }
+      list.scrollTop = rowScrollTopForCenter(idx, total, list.clientHeight);
       wasOpen = true;
     });
 
@@ -445,7 +443,12 @@
         {#if displayRows.length === 0}
           <p class="px-2 pt-2 text-[12px] text-muted">Nothing queued</p>
         {:else}
-          <div bind:this={queueRowsEl} role="list" class="flex flex-col gap-0.5 select-none">
+          <div
+            bind:this={queueRowsEl}
+            role="list"
+            class="flex flex-col gap-0.5 select-none"
+            onlostpointercapture={onLostPointerCapture}
+          >
             {#each displayRows as row, i (keyList[i])}
               {@const key = keyList[i]}
               {@const isDragging = draggingKey === key}
@@ -481,7 +484,6 @@
                   aria-label="Click to play or drag cover to reorder {label}, position {i + 1} of {displayRows.length}. Use ArrowUp and ArrowDown to move."
                   title="Click to play, hold & drag to reorder"
                   onpointerdown={(e) => startDrag(e, key, i)}
-                  onlostpointercapture={onLostPointerCapture}
                   onkeydown={(e) => onHandleKey(e, i)}
                   onclick={(e) => {
                     e.stopPropagation();

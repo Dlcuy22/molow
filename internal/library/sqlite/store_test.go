@@ -167,6 +167,31 @@ func TestAlbumsGroupByAlbumArtist(t *testing.T) {
 	}
 }
 
+func TestArtistsReturnsFirstBrowseID(t *testing.T) {
+	s := newTestStore(t)
+	seed(t, s)
+
+	// Give one of the seeded artist's tracks a remote browse id. The group
+	// should surface it as the key for a real profile picture.
+	if _, err := s.db.Exec(`UPDATE track SET artist_id = ? WHERE title = 'First'`, "UCbrowse123"); err != nil {
+		t.Fatal(err)
+	}
+
+	artists, total, err := s.Artists("local:test", 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 || len(artists) != 1 {
+		t.Fatalf("artists: total=%d len=%d", total, len(artists))
+	}
+	if artists[0].BrowseID != "UCbrowse123" {
+		t.Fatalf("browseId = %q, want UCbrowse123", artists[0].BrowseID)
+	}
+	if artists[0].SongCount != 3 {
+		t.Fatalf("songCount = %d, want 3", artists[0].SongCount)
+	}
+}
+
 func TestPlaylistOrderAndGapClosure(t *testing.T) {
 	s := newTestStore(t)
 	seed(t, s)

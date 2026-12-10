@@ -13,6 +13,7 @@ import (
 	"github.com/dlcuy22/molo/core"
 	"github.com/dlcuy22/molo/decode"
 	"github.com/dlcuy22/molo/provider"
+	"github.com/dlcuy22/molow/internal/artwork"
 	"github.com/dlcuy22/molow/internal/trackcache"
 	ytm "github.com/dlcuy22/ytm-go"
 )
@@ -370,6 +371,43 @@ func TestYTMResultsSongsFirstAndLabelled(t *testing.T) {
 // TestSearchCallsAnonymousSkipsSignedInClient pins the Stream toggle: with
 // anonymous search on, the palette reads off the public client even when a
 // signed-in default client exists; off, it goes back to that client.
+func TestYTMArtistAvatarCoverResolvesAndCaches(t *testing.T) {
+	art, err := artwork.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := newPlayerService()
+	svc.art = art
+	svc.ytmProv.art = art
+	svc.ytmProv.loadArtist = func(context.Context, string) (*ytm.Artist, error) {
+		return &ytm.Artist{ID: "UCavatar", Name: "Avatar Artist", Thumbnail: ytm.NewThumbnailProviderFromURL("https://example.test/avatar.png")}, nil
+	}
+	imgSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(testPNGBytes(t, 0x10, 0x20, 0x30))
+	}))
+	t.Cleanup(imgSrv.Close)
+	svc.ytmProv.http = imgSrv.Client()
+	// Point the browse result at the local image server.
+	svc.ytmProv.loadArtist = func(context.Context, string) (*ytm.Artist, error) {
+		return &ytm.Artist{ID: "UCavatar", Name: "Avatar Artist", Thumbnail: ytm.NewThumbnailProviderFromURL(imgSrv.URL + "/avatar.png")}, nil
+	}
+
+	id := svc.YTMArtistAvatarCover("UCavatar")
+	if id == "" {
+		t.Fatal("YTMArtistAvatarCover = \"\", want a cover id")
+	}
+	if !art.Has(id) {
+		t.Fatalf("cover %q not in artwork store", id)
+	}
+	if got := svc.YTMArtistAvatarCover("UCavatar"); got != id {
+		t.Fatalf("second resolve = %q, want cached %q", got, id)
+	}
+	if got := svc.YTMArtistAvatarCover(""); got != "" {
+		t.Fatalf("empty browse id = %q, want \"\"", got)
+	}
+}
+
 func TestSearchCallsAnonymousSkipsSignedInClient(t *testing.T) {
 	p := newYTMProvider(newYTMIndex(), nil, false, nil)
 	signedIn := ytm.NewClient()

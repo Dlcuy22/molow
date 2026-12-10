@@ -1004,6 +1004,16 @@ export function YTMArtist(artistID: string): $CancellablePromise<$models.YTMArti
 }
 
 /**
+ * YTMArtistAvatarCover resolves one YTM artist's profile picture into the
+ * artwork store and returns its cover id, or "" when the artist has no
+ * avatar. It is the Artists tab's lazy path: the bytes are stored once and
+ * then served like every other cover, so a later visit needs no network.
+ */
+export function YTMArtistAvatarCover(artistID: string): $CancellablePromise<string> {
+    return $Call.ByID(2689936528, artistID);
+}
+
+/**
  * YTMArtistForTrack resolves the primary artist ID for a ytm:<videoId> track
  * and loads that artist's page.
  */

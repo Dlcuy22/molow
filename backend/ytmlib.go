@@ -414,6 +414,16 @@ func (y *ytmSource) Feed(ctx context.Context, tab, cursor string, limit int) (li
 		if err != nil {
 			return library.Page{}, err
 		}
+		// Enrich from already-cached avatars only. The feed stays off the
+		// network; a card that needs its picture resolves it lazily instead.
+		for i := range artists {
+			if artists[i].BrowseID == "" || y.svc == nil || y.svc.ytmProv == nil {
+				continue
+			}
+			if url, ok := y.svc.ytmProv.cachedArtistArt(artists[i].BrowseID); ok && url != "" {
+				artists[i].ImageURL = url
+			}
+		}
 		return library.Page{Shelves: []library.Shelf{{
 			ID: "artists", Title: "Artists", Layout: "grid", Kind: "artists",
 			Artists: artists, Total: total, Cursor: ytmNextCursor(offset+len(artists), total),

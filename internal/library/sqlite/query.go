@@ -204,7 +204,10 @@ func (s *Store) Artists(libraryID string, limit, offset int) ([]library.Artist, 
 		`SELECT t.artist, COUNT(*), COUNT(DISTINCT t.album),
 		        COALESCE((SELECT t2.cover_id FROM track t2
 		                  WHERE t2.library_id = t.library_id AND t2.artist = t.artist
-		                    AND t2.cover_id <> '' LIMIT 1), '')
+		                    AND t2.cover_id <> '' LIMIT 1), ''),
+		        COALESCE((SELECT t2.artist_id FROM track t2
+		                  WHERE t2.library_id = t.library_id AND t2.artist = t.artist
+		                    AND t2.artist_id <> '' LIMIT 1), '')
 		 FROM track t
 		 WHERE t.library_id = ? AND t.artist <> ''
 		 GROUP BY t.artist
@@ -220,7 +223,7 @@ func (s *Store) Artists(libraryID string, limit, offset int) ([]library.Artist, 
 	var out []library.Artist
 	for rows.Next() {
 		var a library.Artist
-		if err := rows.Scan(&a.Name, &a.SongCount, &a.AlbumCount, &a.CoverID); err != nil {
+		if err := rows.Scan(&a.Name, &a.SongCount, &a.AlbumCount, &a.CoverID, &a.BrowseID); err != nil {
 			return nil, 0, err
 		}
 		a.LibraryID = libraryID

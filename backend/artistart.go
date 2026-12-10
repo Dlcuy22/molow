@@ -106,6 +106,27 @@ func (p *ytmProvider) artistAvatarBytesForEdge(ctx context.Context, artistID str
 	return encoded, mime, true
 }
 
+// cachedAvatarCoverID returns the artwork cover id of an already-stored
+// avatar without touching the network, or "" when none is stored yet. It
+// also needs the in-memory artist->cover map: after a restart that map is
+// empty, so a stored avatar is only found once something re-resolves it.
+func (p *ytmProvider) cachedAvatarCoverID(artistID string) string {
+	if p == nil || p.art == nil || artistID == "" {
+		return ""
+	}
+	p.avatarMu.Lock()
+	id := p.avatarIDs[artistID]
+	p.avatarMu.Unlock()
+	if id == "" {
+		return ""
+	}
+	if !p.art.Has(id) {
+		return ""
+	}
+
+	return id
+}
+
 // artistAvatarDataURL resolves the artist's avatar and returns it as an inline
 // data URL, or "" when there is none.
 func (p *ytmProvider) artistAvatarDataURL(ctx context.Context, artistID string) string {

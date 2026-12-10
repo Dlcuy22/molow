@@ -968,6 +968,7 @@ export const commands = {
   // play is an engine command like any other, so it goes through invoke and
   // lands on the error line.
   searchYTM: (query: string) => PlayerService.SearchYTMSongs(query),
+  ytmArtistAvatarCover: (artistID: string) => PlayerService.YTMArtistAvatarCover(artistID),
   insertNextYTM: (videoID: string) => invoke(PlayerService.InsertNextYTM(videoID)),
   appendYTM: (videoID: string) => invoke(PlayerService.AppendYTM(videoID)),
   // addYTMPlaylist resolves a playlist or album URL/id and appends its tracks.

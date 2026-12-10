@@ -26,6 +26,19 @@ export interface Artist {
     "coverId"?: string;
     "songCount": number;
     "albumCount": number;
+
+    /**
+     * BrowseID is the first non-empty remote artist browse id among the
+     * artist's tracks. It is the key for resolving a real profile picture;
+     * empty for local artists, which have none.
+     */
+    "browseId"?: string;
+
+    /**
+     * ImageURL is a resolved avatar URL when one is already cached. It is
+     * filled by the source, never by the catalogue query.
+     */
+    "imageUrl"?: string;
 }
 
 /**

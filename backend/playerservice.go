@@ -1191,6 +1191,43 @@ func (s *PlayerService) ArtistAvatar(artistID string) string {
 	return s.ytmProv.artistAvatarDataURL(s.ctx, artistID)
 }
 
+// YTMArtistAvatarCover resolves one YTM artist's profile picture into the
+// artwork store and returns its cover id, or "" when the artist has no
+// avatar. It is the Artists tab's lazy path: the bytes are stored once and
+// then served like every other cover, so a later visit needs no network.
+func (s *PlayerService) YTMArtistAvatarCover(artistID string) string {
+	artistID = strings.TrimSpace(artistID)
+	if artistID == "" || s.ytmProv == nil {
+		return ""
+	}
+	if id := s.ytmProv.cachedAvatarCoverID(artistID); id != "" {
+		return id
+	}
+	ctx := s.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	data, _, ok := s.ytmProv.artistAvatarBytes(ctx, artistID)
+	if !ok || len(data) == 0 {
+		return ""
+	}
+	if s.ytmProv.art == nil {
+		return ""
+	}
+	id, err := s.ytmProv.art.Put(data)
+	if err != nil {
+		return ""
+	}
+	s.ytmProv.avatarMu.Lock()
+	if s.ytmProv.avatarIDs == nil {
+		s.ytmProv.avatarIDs = make(map[string]string)
+	}
+	s.ytmProv.avatarIDs[artistID] = id
+	s.ytmProv.avatarMu.Unlock()
+
+	return id
+}
+
 // SearchYTMSongs queries YouTube Music and caches metadata for result and cover lookups.
 func (s *PlayerService) SearchYTMSongs(query string) ([]YTMResult, error) {
 	query = strings.TrimSpace(query)

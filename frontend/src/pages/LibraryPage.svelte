@@ -79,6 +79,7 @@
     onlikeTrack = (_track: Track, _liked: boolean) => {},
     onrenamePlaylist = (_list: Playlist) => {},
     onloadMoreTracks = (_minLoaded?: number) => {},
+    onloadMoreArtists = () => {},
     onsearchTracks = async (_query: string) => [] as Track[],
   }: {
     library?: LibraryInfo | null;
@@ -115,6 +116,7 @@
     onlikeTrack?: (track: Track, liked: boolean) => void;
     onrenamePlaylist?: (list: Playlist) => void;
     onloadMoreTracks?: (minLoaded?: number) => Promise<void> | void;
+    onloadMoreArtists?: () => Promise<void> | void;
     onsearchTracks?: (query: string) => Promise<Track[]>;
   } = $props();
 
@@ -200,6 +202,9 @@
   let tracks = $state.raw<Track[]>([]);
   let tracksTotal = $state(0);
   let tracksCursor = $state("");
+  let artistsTotal = $state(0);
+  let artistsCursor = $state("");
+  let loadingMoreArtists = $state(false);
 
   let prevLibId = "";
   let prevFilter = "";
@@ -240,6 +245,9 @@
     const nextTracks = trackShelf?.items ?? curShelves.flatMap((s) => s.items);
     const nextTracksTotal = Math.max(nextTracks.length, trackShelf?.total ?? nextTracks.length);
     const nextTracksCursor = trackShelf?.cursor ?? "";
+    const artistShelf = curShelves.find((s) => s.kind === "artists");
+    const nextArtistsTotal = Math.max(nextArtists.length, artistShelf?.total ?? nextArtists.length);
+    const nextArtistsCursor = artistShelf?.cursor ?? "";
 
     const contextChanged = curLibId !== prevLibId || curFilter !== prevFilter;
     if (contextChanged) {
@@ -253,6 +261,8 @@
       tracks = nextTracks;
       tracksTotal = nextTracksTotal;
       tracksCursor = nextTracksCursor;
+      artistsTotal = nextArtistsTotal;
+      artistsCursor = nextArtistsCursor;
       albumOrder = nextAlbums.map((a) => a.id);
       artistOrder = nextArtists.map((a) => a.id);
       playlistOrder = nextPlaylists.map((p) => p.id);
@@ -281,6 +291,8 @@
       tracks = tr.items;
       tracksTotal = nextTracksTotal;
       tracksCursor = nextTracksCursor;
+      artistsTotal = nextArtistsTotal;
+      artistsCursor = nextArtistsCursor;
       trackOrder = tr.keys;
     }
   });
@@ -517,10 +529,21 @@
   });
 
   function handleScrollerScroll(e: Event) {
-    if (filter !== "tracks") {
+    if (filter === "tracks") {
+      tracksScrollTop = (e.currentTarget as HTMLDivElement).scrollTop;
       return;
     }
-    tracksScrollTop = (e.currentTarget as HTMLDivElement).scrollTop;
+    if (filter !== "artists" || loadingMoreArtists || artistsCursor === "" || artists.length >= artistsTotal) {
+      return;
+    }
+    const el = e.currentTarget as HTMLDivElement;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight > 480) {
+      return;
+    }
+    loadingMoreArtists = true;
+    void Promise.resolve(onloadMoreArtists()).finally(() => {
+      loadingMoreArtists = false;
+    });
   }
 
   function handleLikeTrackRow(track: Track, nextLiked: boolean) {
@@ -885,6 +908,7 @@
                     <BigArtistCard
                       {artist}
                       fluid
+                      lazyAvatar
                       subtitle="{artist.songCount} {artist.songCount === 1 ? 'song' : 'songs'}"
                       onopen={onopenArtist}
                     />

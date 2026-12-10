@@ -122,6 +122,13 @@ type Artist struct {
 	CoverID    string `json:"coverId,omitempty"`
 	SongCount  int    `json:"songCount"`
 	AlbumCount int    `json:"albumCount"`
+	// BrowseID is the first non-empty remote artist browse id among the
+	// artist's tracks. It is the key for resolving a real profile picture;
+	// empty for local artists, which have none.
+	BrowseID string `json:"browseId,omitempty"`
+	// ImageURL is a resolved avatar URL when one is already cached. It is
+	// filled by the source, never by the catalogue query.
+	ImageURL string `json:"imageUrl,omitempty"`
 }
 
 // Playlist is a user-ordered list. Local playlists live in SQLite; a remote

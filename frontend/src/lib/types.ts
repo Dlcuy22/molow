@@ -43,6 +43,8 @@ export interface Artist {
   subtitle?: string;
   songCount: number;
   albumCount: number;
+  /** Remote browse id for a real profile picture; empty for local artists. */
+  browseId?: string;
 }
 
 export interface YtmVideo {

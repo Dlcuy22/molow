@@ -33,6 +33,7 @@
     activePlaylistError,
     loadLibrary,
     loadMoreLibraryTracks,
+    loadMoreLibraryArtists,
     searchLibraryTracks,
     selectLibrary,
     openAlbumView,
@@ -1311,6 +1312,7 @@
           onlikeTrack={handleLikeTrack}
           onrenamePlaylist={(list) => (renaming = list)}
           onloadMoreTracks={(minLoaded) => loadMoreLibraryTracks(minLoaded)}
+          onloadMoreArtists={() => loadMoreLibraryArtists()}
           onsearchTracks={(query) =>
             activeLibraryInfo ? searchLibraryTracks(activeLibraryInfo.id, query) : Promise.resolve([])
           }

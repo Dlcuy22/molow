@@ -63,6 +63,8 @@ let librarySeq = 0;
 const TRACKS_PAGE_SIZE = 60;
 let desiredTracksMin = 0;
 let tracksMoreInFlight: Promise<void> | null = null;
+const ARTISTS_PAGE_SIZE = 60;
+let artistsMoreInFlight: Promise<void> | null = null;
 const LIBRARY_TAB_CACHE_MAX = 16;
 const LIBRARY_PLAYLISTS_CACHE_MAX = 8;
 const libraryTabCache = new Map<string, Page>();
@@ -144,6 +146,8 @@ function toArtist(a: GenArtist): Artist {
     libraryId: a.libraryId,
     name: a.name,
     coverId: a.coverId ?? "",
+    imageUrl: a.imageUrl || undefined,
+    browseId: a.browseId || undefined,
     songCount: a.songCount,
     albumCount: a.albumCount,
   };
@@ -673,6 +677,81 @@ export async function loadMoreLibraryTracks(minLoaded = 0): Promise<void> {
   })();
 
   tracksMoreInFlight = task;
+  return task;
+}
+
+/**
+ * Fetches the next slice of the active library's Artists tab. One page at a
+ * time, appended in place, so opening the tab never loads the whole roster.
+ */
+export async function loadMoreLibraryArtists(): Promise<void> {
+  const id = get(libraryId);
+  if (id === "" || currentLibraryTab !== "artists") {
+    return;
+  }
+  const initialShelf = get(libraryPage).shelves.find((s) => s.kind === "artists");
+  if (!initialShelf || !initialShelf.cursor) {
+    return;
+  }
+  if (artistsMoreInFlight) {
+    return artistsMoreInFlight;
+  }
+
+  const startSeq = librarySeq;
+  const startLibId = id;
+  const cursor = initialShelf.cursor;
+
+  let task: Promise<void> | null = null;
+  task = (async () => {
+    try {
+      const nextPage = toPage(
+        await PlayerService.LibraryFeed(startLibId, "artists", cursor, ARTISTS_PAGE_SIZE),
+      );
+      if (startSeq !== librarySeq || get(libraryId) !== startLibId || currentLibraryTab !== "artists") {
+        return;
+      }
+      const latestPage = get(libraryPage);
+      const latestShelf = latestPage.shelves.find((s) => s.kind === "artists");
+      if (!latestShelf || latestShelf.cursor !== cursor) {
+        return;
+      }
+      const nextShelf = nextPage.shelves.find((s) => s.kind === "artists") ?? nextPage.shelves[0];
+      if (!nextShelf || nextShelf.artists.length === 0) {
+        const finishedPage: Page = {
+          ...latestPage,
+          shelves: latestPage.shelves.map((s) =>
+            s.kind === "artists" ? { ...s, cursor: "" } : s,
+          ),
+        };
+        libraryPage.set(finishedPage);
+        setLRU(libraryTabCache, `${startLibId}:artists`, finishedPage, LIBRARY_TAB_CACHE_MAX);
+
+        return;
+      }
+      const seen = new Set(latestShelf.artists.map((a) => a.id));
+      const appended = nextShelf.artists.filter((a) => !seen.has(a.id));
+      const merged = appended.length > 0 ? [...latestShelf.artists, ...appended] : latestShelf.artists;
+      const nextCursor =
+        nextShelf.cursor && nextShelf.cursor !== cursor ? nextShelf.cursor : "";
+      const nextTotal = Math.max(merged.length, nextShelf.total ?? latestShelf.total ?? merged.length);
+      const updatedPage: Page = {
+        ...latestPage,
+        shelves: latestPage.shelves.map((s) =>
+          s.kind === "artists" ? { ...s, artists: merged, cursor: nextCursor, total: nextTotal } : s,
+        ),
+      };
+      libraryPage.set(updatedPage);
+      setLRU(libraryTabCache, `${startLibId}:artists`, updatedPage, LIBRARY_TAB_CACHE_MAX);
+    } catch {
+      // Transient fetch failures leave the currently loaded slice intact so the next scroll can retry.
+    } finally {
+      if (artistsMoreInFlight === task) {
+        artistsMoreInFlight = null;
+      }
+    }
+  })();
+
+  artistsMoreInFlight = task;
   return task;
 }
 

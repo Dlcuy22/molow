@@ -200,6 +200,14 @@ func newMainWindow(app *application.App, service *PlayerService) *application.We
 		service.setMainWindowMinimised(true)
 		service.SetAlbumPlayerOpen(false)
 		service.SetAlbumPlayerQueueOpen(false)
+		if service.closeActionIsExit() {
+			slog.Debug("window: main closed, exiting")
+			// Quit tears the windows down itself, so it runs off the event
+			// handler rather than from inside the close it is part of.
+			go app.Quit()
+
+			return
+		}
 		slog.Debug("window: main closed to tray")
 	})
 

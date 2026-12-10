@@ -187,6 +187,13 @@
     });
   }
 
+  function setCloseAction(action: string) {
+    commands.setAppSettings({
+      ...$appSettings,
+      general: { ...$appSettings.general, closeAction: action },
+    });
+  }
+
   function setYtmTrackAction(action: string) {
     commands.setAppSettings({
       ...$appSettings,
@@ -1421,6 +1428,28 @@
                     {/each}
                   </div>
                 </div>
+              </div>
+            </SettingGroup>
+
+            <SettingGroup label="Window" description={null}>
+              <div class="divide-y divide-line">
+                <SettingRow
+                  label="When closing window"
+                  description="Minimize to tray keeps playback running in the system tray; Exit app quits it."
+                >
+                  {#snippet control()}
+                    <Picker
+                      label={null}
+                      ariaLabel="When closing window"
+                      value={$appSettings.general.closeAction || "tray"}
+                      options={[
+                        { value: "tray", label: "Minimize to tray" },
+                        { value: "exit", label: "Exit app" },
+                      ]}
+                      onchange={setCloseAction}
+                    />
+                  {/snippet}
+                </SettingRow>
               </div>
             </SettingGroup>
 

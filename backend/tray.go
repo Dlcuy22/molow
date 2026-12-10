@@ -206,6 +206,15 @@ func (s *PlayerService) syncTray(snap Snapshot) {
 	})
 }
 
+// closeActionIsExit reports whether closing the main window should quit the
+// app instead of leaving it in the tray.
+func (s *PlayerService) closeActionIsExit() bool {
+	s.appSettingsMu.Lock()
+	defer s.appSettingsMu.Unlock()
+
+	return s.appSettings.General.CloseAction == closeActionExit
+}
+
 func (s *PlayerService) stopTray() {
 	s.tray.mu.Lock()
 	systray := s.tray.systray

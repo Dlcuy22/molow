@@ -851,6 +851,49 @@ func TestYTMTrackActionSettingNormalizesAndPersists(t *testing.T) {
 	}
 }
 
+func TestCloseActionSettingNormalizesAndPersists(t *testing.T) {
+	isolateConfig(t)
+
+	if got := defaultAppSettings().General.CloseAction; got != "tray" {
+		t.Fatalf("default closeAction = %q, want tray", got)
+	}
+
+	p, err := settingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(`{"version":1,"general":{"closeAction":"bogus"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadAppSettings(quietLog, "loaded").General.CloseAction; got != "tray" {
+		t.Fatalf("bogus closeAction = %q, want tray", got)
+	}
+
+	svc := newPlayerService()
+	svc.player = newFakePlayer()
+	if svc.closeActionIsExit() {
+		t.Fatal("fresh service should close to tray")
+	}
+	next := defaultAppSettings()
+	next.General.CloseAction = "exit"
+	saved, err := svc.SetAppSettings(next)
+	if err != nil {
+		t.Fatalf("SetAppSettings: %v", err)
+	}
+	if saved.General.CloseAction != "exit" {
+		t.Fatalf("saved closeAction = %q, want exit", saved.General.CloseAction)
+	}
+	if !svc.closeActionIsExit() {
+		t.Fatal("service did not pick up the exit action")
+	}
+	if got := loadAppSettings(quietLog, "loaded").General.CloseAction; got != "exit" {
+		t.Fatalf("reloaded closeAction = %q, want exit", got)
+	}
+}
+
 func TestDownloadSizeUnitSettingNormalizesAndPersists(t *testing.T) {
 	isolateConfig(t)
 

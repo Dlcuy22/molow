@@ -177,6 +177,12 @@ export interface GeneralSettings {
     "logFileEnabled": boolean;
     "logFile": string;
     "ytmTrackAction": string;
+
+    /**
+     * CloseAction is what closing the main window does: "tray" keeps the app
+     * running in the system tray, "exit" quits it.
+     */
+    "closeAction": string;
 }
 
 /**

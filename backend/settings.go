@@ -79,6 +79,9 @@ type GeneralSettings struct {
 	LogFileEnabled    bool   `json:"logFileEnabled"`
 	LogFile           string `json:"logFile"`
 	YTMTrackAction    string `json:"ytmTrackAction"`
+	// CloseAction is what closing the main window does: "tray" keeps the app
+	// running in the system tray, "exit" quits it.
+	CloseAction string `json:"closeAction"`
 }
 
 // DiscordSettings carries the Discord Rich Presence toggle.
@@ -124,6 +127,7 @@ func defaultAppSettings() AppSettings {
 			VisualizerStyle:   "minimal",
 			LogLevel:          "info",
 			YTMTrackAction:    "play",
+			CloseAction:       closeActionTray,
 			// A small compensation by default: even a plain wired setup plays
 			// a few tens of milliseconds after the tap, so 25 ms lands the bars
 			// with the sound out of the box and the user only raises it for a
@@ -281,9 +285,15 @@ func normalizeAppSettings(s AppSettings, present *settingsFieldPresence) AppSett
 	s.General.LogLevel = oneOf(s.General.LogLevel, "info", "info", "debug")
 	s.General.LogFile = strings.TrimSpace(s.General.LogFile)
 	s.General.YTMTrackAction = oneOf(s.General.YTMTrackAction, def.General.YTMTrackAction, "next", "play", "clear")
+	s.General.CloseAction = oneOf(s.General.CloseAction, def.General.CloseAction, closeActionTray, closeActionExit)
 
 	return s
 }
+
+const (
+	closeActionTray = "tray"
+	closeActionExit = "exit"
+)
 
 const (
 	defaultTrackCacheMaxMB  = 512

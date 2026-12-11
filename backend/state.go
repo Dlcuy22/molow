@@ -35,6 +35,10 @@ type SessionState struct {
 	DefaultLibrary  string  `json:"defaultLibraryId"`
 	TranslateLyrics bool    `json:"translateLyrics"`
 	AutoMixDisabled bool    `json:"autoMixDisabled"`
+	// UpdateSkippedVersion is the nightly version the user chose to skip,
+	// and UpdateLastCheckedAt throttles the startup update check.
+	UpdateSkippedVersion string    `json:"updateSkippedVersion"`
+	UpdateLastCheckedAt  time.Time `json:"updateLastCheckedAt"`
 }
 
 // statePath resolves where the state document lives: beside the settings
@@ -120,6 +124,12 @@ func normalizeSessionState(s SessionState) SessionState {
 	}
 	s.SidebarWidth = clampSidebarWidth(s.SidebarWidth)
 	s.Pins = normalizePins(s.Pins)
+
+	// A check timestamp far in the future (hand edit, clock skew) would
+	// throttle checks indefinitely; treat it as never checked.
+	if s.UpdateLastCheckedAt.After(time.Now().Add(time.Hour)) {
+		s.UpdateLastCheckedAt = time.Time{}
+	}
 
 	return s
 }

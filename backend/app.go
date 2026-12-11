@@ -82,6 +82,7 @@ func Run(assets embed.FS, trayIcon []byte) {
 	application.RegisterEvent[string](eventLyrics)
 	application.RegisterEvent[AppSettings](eventSettings)
 	application.RegisterEvent[bool](eventWindowMinimized)
+	application.RegisterEvent[UpdateAvailableInfo](eventUpdateAvailable)
 
 	profilerBrowserArgs, stopProfiler := startProfiler()
 	defer stopProfiler()
@@ -133,6 +134,9 @@ func Run(assets embed.FS, trayIcon []byte) {
 	// icon from the toplevel icon the client supplies. Point GTK at the same
 	// theme name so both surfaces agree.
 	setWindowIconName(appID)
+
+	// Arms the nightly updater on CI builds; a no-op elsewhere.
+	service.initUpdater(app)
 
 	initTray(app, service, trayIcon)
 

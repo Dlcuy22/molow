@@ -142,6 +142,9 @@ type PlayerService struct {
 	// simpleUI serves the loopback bridge and tracks the molow-simple subprocess.
 	simpleUI simpleUIState
 
+	// updater caches the nightly check result; nil disables updates.
+	updater *appUpdater
+
 	// appSettingsMu guards persisted UI settings, while playback settings stay sourced from the engine.
 	appSettingsMu sync.Mutex
 	appSettings   AppSettings
@@ -304,6 +307,8 @@ func (s *PlayerService) activeLibrary() string {
 
 // ServiceStartup builds the player engine, loads persisted state, and starts background pumps.
 func (s *PlayerService) ServiceStartup(_ context.Context, _ application.ServiceOptions) error {
+	// A staged Simple UI update applies before anything can launch it.
+	applyPendingSimpleUpdate()
 	s.applyLogSettings()
 	s.syncRomanizer()
 	loadScripts()
@@ -343,6 +348,7 @@ func (s *PlayerService) ServiceStartup(_ context.Context, _ application.ServiceO
 	s.startDebugPump()
 	s.startVideoHTTPProxy()
 	s.startSpectrumWS()
+	s.scheduleStartupUpdateCheck()
 
 	return nil
 }

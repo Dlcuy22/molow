@@ -85,6 +85,8 @@ type GeneralSettings struct {
 	// CloseAction is what closing the main window does: "tray" keeps the app
 	// running in the system tray, "exit" quits it.
 	CloseAction string `json:"closeAction"`
+	// CheckForUpdates gates the startup check against the nightly channel.
+	CheckForUpdates bool `json:"checkForUpdates"`
 }
 
 // DiscordSettings carries the Discord Rich Presence toggle.
@@ -132,6 +134,7 @@ func defaultAppSettings() AppSettings {
 			LogLevel:          "info",
 			YTMTrackAction:    "play",
 			CloseAction:       closeActionTray,
+			CheckForUpdates:   true,
 			// A small compensation by default: even a plain wired setup plays
 			// a few tens of milliseconds after the tap, so 25 ms lands the bars
 			// with the sound out of the box and the user only raises it for a
@@ -287,6 +290,9 @@ func normalizeAppSettings(s AppSettings, present *settingsFieldPresence) AppSett
 	s.General.VisualizerStyle = oneOf(s.General.VisualizerStyle, def.General.VisualizerStyle, "full", "minimal")
 	if present != nil && !present.general["visualizerDelayMs"] {
 		s.General.VisualizerDelayMs = def.General.VisualizerDelayMs
+	}
+	if present != nil && !present.general["checkForUpdates"] {
+		s.General.CheckForUpdates = def.General.CheckForUpdates
 	}
 	s.General.VisualizerDelayMs = clampVisualizerDelayMs(s.General.VisualizerDelayMs)
 	s.General.LogLevel = oneOf(s.General.LogLevel, "info", "info", "debug")

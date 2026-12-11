@@ -9,9 +9,11 @@ permissions:
   actions: read
   contents: write
 
+# Finish an active publish; only the newest pending run waits. Cancelling
+# mid-publish could leave a tag whose release was never created.
 concurrency:
   group: ${{ github.workflow }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   publish-nightly:
@@ -23,6 +25,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - name: Check out the built commit (for the version)
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          sparse-checkout: |
+            backend/version.go
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - name: Download Linux build artifact
         uses: actions/download-artifact@v8
         with:
@@ -39,39 +50,122 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: artifacts/windows
 
-      - name: Prepare release executables
+      # Every nightly gets its own immutable tag, v<version>-dev.<n>, with n
+      # one past the highest dev.<n> already published. Tags are never
+      # deleted and recreated, so release URLs stay valid and the semver
+      # ordering the updater relies on keeps holding (dev.<n> compares
+      # numerically, dev-<n> would not).
+      - name: Prepare release files
         id: meta
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           SHORT_SHA="${HEAD_SHA:0:7}"
-          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+          VERSION="$(sed -nE 's/.*Version = "([^"]+)".*/\1/p' backend/version.go)"
+          test -n "$VERSION"
+
+          MAX_DEV=0
+          for tag in $(gh api --paginate "repos/${GH_REPO}/tags?per_page=100" --jq '.[].name'); do
+            case "$tag" in
+              "v${VERSION}-dev."*)
+                n="${tag##*.}"
+                case "$n" in
+                  ''|*[!0-9]*) ;;
+                  *) if [ "$n" -gt "$MAX_DEV" ]; then MAX_DEV="$n"; fi ;;
+                esac
+                ;;
+            esac
+          done
+          FULL_VERSION="${VERSION}-dev.$((MAX_DEV + 1))"
+          TAG="v${FULL_VERSION}"
+
+          {
+            echo "short_sha=${SHORT_SHA}"
+            echo "full_version=${FULL_VERSION}"
+            echo "tag=${TAG}"
+          } >> "$GITHUB_OUTPUT"
+
+          LINUX_ASSET="molow-linux-amd64-${FULL_VERSION}"
+          WIN_ASSET="molow-windows-amd64-${FULL_VERSION}.exe"
+          WIN_ZIP="molow-windows-amd64-${FULL_VERSION}.zip"
 
           mkdir -p release
-          mv artifacts/linux/molow "release/molow-linux-amd64-nightly-${SHORT_SHA}"
-          chmod +x "release/molow-linux-amd64-nightly-${SHORT_SHA}"
+          mv artifacts/linux/molow "release/${LINUX_ASSET}"
+          chmod +x "release/${LINUX_ASSET}"
 
           test -f artifacts/windows/molow.exe
           test -f artifacts/windows/molow-simple.exe
-          zip -j "release/molow-windows-amd64-nightly-${SHORT_SHA}.zip" \
+          cp artifacts/windows/molow.exe "release/${WIN_ASSET}"
+          zip -j "release/${WIN_ZIP}" \
             artifacts/windows/molow.exe \
             artifacts/windows/molow-simple.exe
 
-          unzip -l "release/molow-windows-amd64-nightly-${SHORT_SHA}.zip"
+          (cd release && sha256sum "${LINUX_ASSET}" "${WIN_ASSET}" "${WIN_ZIP}" > SHA256SUMS)
+
+          unzip -l "release/${WIN_ZIP}"
+          cat release/SHA256SUMS
           ls -lh release/
 
+      # Nightly is the only release channel for now, so the publish is a
+      # plain (non-prerelease) release and becomes GitHub's "latest" — the
+      # endpoint the updater polls. When a stable channel ships, nightlies
+      # must flip back to prerelease.
       - name: Publish nightly release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          FULL_VERSION: ${{ steps.meta.outputs.full_version }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}
         run: |
-          gh release delete nightly --yes --cleanup-tag || true
-          gh release create nightly \
+          # A re-run of this workflow computes the next number again and
+          # would publish the same commit twice; skip if it already shipped.
+          LATEST_DEV_TAG="$(gh release list --limit 50 --json tagName,isDraft --jq '[.[] | select(.isDraft|not) | .tagName | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+-dev\\.[0-9]+$"))] | first // ""')"
+          if [ -n "$LATEST_DEV_TAG" ]; then
+            TARGET="$(gh api "repos/${GH_REPO}/releases/tags/${LATEST_DEV_TAG}" --jq '.target_commitish')"
+            if [ "$TARGET" = "$HEAD_SHA" ]; then
+              echo "::notice::${HEAD_SHA} already published as ${LATEST_DEV_TAG}; skipping."
+              exit 0
+            fi
+          fi
+
+          gh release create "$TAG" \
             --target "$HEAD_SHA" \
-            --title "nightly build (${SHORT_SHA})" \
+            --title "MoLow ${FULL_VERSION} (${SHORT_SHA})" \
             --notes "Nightly build for commit ${HEAD_SHA} from [Test and Build](${RUN_URL})." \
-            --prerelease \
             release/*
+
+      - name: Prune old nightly releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # Keep the newest 30 dev releases. Stable tags (v<version>) are
+          # never touched. The legacy constant "nightly" prerelease is
+          # deleted on the first successful publish under the new scheme.
+          KEEP=30
+          COUNT=0
+          gh release list --limit 200 --json tagName,isDraft --jq '.[] | select(.isDraft|not) | .tagName' | while read -r tag; do
+            case "$tag" in
+              nightly)
+                echo "Pruning legacy nightly release"
+                gh release delete "$tag" --yes --cleanup-tag || echo "::warning::could not prune ${tag}"
+                ;;
+              v*-dev.*)
+                n="${tag##*.}"
+                case "$n" in
+                  ''|*[!0-9]*) continue ;;
+                esac
+                COUNT=$((COUNT + 1))
+                if [ "$COUNT" -gt "$KEEP" ]; then
+                  echo "Pruning ${tag}"
+                  gh release delete "$tag" --yes --cleanup-tag || echo "::warning::could not prune ${tag}"
+                fi
+                ;;
+            esac
+          done

@@ -1,3 +1,14 @@
+<script module lang="ts">
+  // Scroll positions survive the page unmounting for a playlist or artist view.
+  // The map keys by library and filter, so returning shows the last position
+  // in that library and tab instead of another one's.
+  const libraryScrollPositions = new Map<string, number>();
+
+  function libraryScrollKey(libraryId: string, filterName: string): string {
+    return `${libraryId}\0${filterName}`;
+  }
+</script>
+
 <script lang="ts">
   import { tick } from "svelte";
   import { fade, scale } from "svelte/transition";
@@ -348,8 +359,14 @@
 
   const showSpinner = $derived(loading || spinnerMounted);
 
-  let lastFilter = "";
-  let lastScrollLibId = "";
+  // The reset effects compare against these markers to spot a library,
+  // filter or track-search change. They start at the mount values, so their
+  // first run on a fresh mount reads as nothing changed and leaves the
+  // restored scroll alone.
+  // svelte-ignore state_referenced_locally
+  let lastFilter = filter;
+  // svelte-ignore state_referenced_locally
+  let lastScrollLibId = library?.id ?? "";
   let lastTrackQuery = "";
   $effect(() => {
     const curLib = library?.id ?? "";
@@ -528,15 +545,27 @@
     }
   });
 
+  // Teardown removes the scroller's content first. By the time a destroy
+  // handler runs, scrollTop reads 0, so a save there would overwrite the
+  // position the scroll events already saved.
+  function rememberScroll(scrollTop: number) {
+    const libId = library?.id ?? "";
+    if (libId === "") {
+      return;
+    }
+    libraryScrollPositions.set(libraryScrollKey(libId, filter), Math.max(0, scrollTop));
+  }
+
   function handleScrollerScroll(e: Event) {
+    const el = e.currentTarget as HTMLDivElement;
+    rememberScroll(el.scrollTop);
     if (filter === "tracks") {
-      tracksScrollTop = (e.currentTarget as HTMLDivElement).scrollTop;
+      tracksScrollTop = el.scrollTop;
       return;
     }
     if (filter !== "artists" || loadingMoreArtists || artistsCursor === "" || artists.length >= artistsTotal) {
       return;
     }
-    const el = e.currentTarget as HTMLDivElement;
     if (el.scrollHeight - el.scrollTop - el.clientHeight > 480) {
       return;
     }
@@ -545,6 +574,57 @@
       loadingMoreArtists = false;
     });
   }
+
+  // Restore runs once per mount, after the spinner clears. While the content
+  // is short the browser clamps scrollTop to the reachable range, so wait a
+  // few frames until the scroller can hold the saved offset. The virtual
+  // Tracks window reads tracksScrollTop, so it gets the same value.
+  let scrollRestored = false;
+  $effect(() => {
+    if (scrollRestored || showSpinner) {
+      return;
+    }
+    const libId = library?.id ?? "";
+    if (libId === "" || !scroller) {
+      return;
+    }
+    const el = scroller;
+    const saved = libraryScrollPositions.get(libraryScrollKey(libId, filter)) ?? 0;
+    if (saved <= 0) {
+      scrollRestored = true;
+      return;
+    }
+
+    let rafId: number | undefined;
+    let cancelled = false;
+    let attempts = 0;
+
+    const tryRestore = () => {
+      if (cancelled || scrollRestored) {
+        return;
+      }
+      attempts++;
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      if (maxScroll >= saved || attempts >= 60) {
+        scrollRestored = true;
+        tracksScrollTop = saved;
+        el.scrollTop = saved;
+        return;
+      }
+      rafId = requestAnimationFrame(tryRestore);
+    };
+
+    void tick().then(() => {
+      if (!cancelled && !scrollRestored) {
+        rafId = requestAnimationFrame(tryRestore);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      if (rafId !== undefined) cancelAnimationFrame(rafId);
+    };
+  });
 
   function handleLikeTrackRow(track: Track, nextLiked: boolean) {
     if (remoteSearchTracks.length > 0) {

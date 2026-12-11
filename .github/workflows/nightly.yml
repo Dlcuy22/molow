@@ -90,7 +90,8 @@ jobs:
 
           LINUX_ASSET="molow-linux-amd64-${FULL_VERSION}"
           WIN_ASSET="molow-windows-amd64-${FULL_VERSION}.exe"
-          WIN_ZIP="molow-windows-amd64-${FULL_VERSION}.zip"
+          WIN_SIMPLE_ASSET="molow-simple-windows-amd64-${FULL_VERSION}.exe"
+          WIN_INSTALLER_ASSET="molow-windows-amd64-${FULL_VERSION}-installer.exe"
 
           mkdir -p release
           mv artifacts/linux/molow "release/${LINUX_ASSET}"
@@ -98,14 +99,13 @@ jobs:
 
           test -f artifacts/windows/molow.exe
           test -f artifacts/windows/molow-simple.exe
+          test -f artifacts/windows/molow-amd64-installer.exe
           cp artifacts/windows/molow.exe "release/${WIN_ASSET}"
-          zip -j "release/${WIN_ZIP}" \
-            artifacts/windows/molow.exe \
-            artifacts/windows/molow-simple.exe
+          cp artifacts/windows/molow-simple.exe "release/${WIN_SIMPLE_ASSET}"
+          cp artifacts/windows/molow-amd64-installer.exe "release/${WIN_INSTALLER_ASSET}"
 
-          (cd release && sha256sum "${LINUX_ASSET}" "${WIN_ASSET}" "${WIN_ZIP}" > SHA256SUMS)
+          (cd release && sha256sum "${LINUX_ASSET}" "${WIN_ASSET}" "${WIN_SIMPLE_ASSET}" "${WIN_INSTALLER_ASSET}" > SHA256SUMS)
 
-          unzip -l "release/${WIN_ZIP}"
           cat release/SHA256SUMS
           ls -lh release/
 

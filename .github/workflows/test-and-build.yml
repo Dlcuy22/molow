@@ -265,7 +265,7 @@ jobs:
     name: Build (windows)
     needs: [test-frontend, test-go-linux, test-go-windows]
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -291,6 +291,34 @@ jobs:
       - name: Build application
         run: wails3 build GOOS=windows
 
+      - name: Ensure NSIS is available
+        shell: bash
+        run: |
+          if ! command -v makensis >/dev/null 2>&1; then
+            choco install nsis -y
+          fi
+          makensis -VERSION
+
+      - name: Package NSIS installer
+        run: wails3 task package
+
+      - name: Smoke-test installer
+        shell: pwsh
+        run: |
+          $installer = 'bin\molow-amd64-installer.exe'
+          if (-not (Test-Path $installer)) { throw "installer not found at $installer" }
+          Start-Process $installer -ArgumentList '/S' -Wait
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\MoLow'
+          foreach ($exe in 'molow.exe', 'molow-simple.exe') {
+            if (-not (Test-Path (Join-Path $dir $exe))) { throw "$exe missing after silent install" }
+          }
+          Start-Process (Join-Path $dir 'uninstall.exe') -ArgumentList '/S' -Wait
+          for ($i = 0; $i -lt 60; $i++) {
+            if (-not (Test-Path (Join-Path $dir 'uninstall.exe'))) { break }
+            Start-Sleep -Milliseconds 500
+          }
+          if (Test-Path (Join-Path $dir 'uninstall.exe')) { throw "uninstall left files behind" }
+
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:
@@ -298,5 +326,6 @@ jobs:
           path: |
             bin/molow.exe
             bin/molow-simple.exe
+            bin/molow-amd64-installer.exe
           if-no-files-found: error
           retention-days: 14

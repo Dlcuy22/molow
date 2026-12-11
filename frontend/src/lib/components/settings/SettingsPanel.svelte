@@ -1632,7 +1632,7 @@
               <div class="divide-y divide-line">
                 <SettingRow
                   label="When closing window"
-                  description="Minimize to tray keeps playback running in the system tray; Exit app quits it."
+                  description={null}
                 >
                   {#snippet control()}
                     <Picker

@@ -23,6 +23,8 @@
     message: string;
     /** A phosphor glyph, 16 px inline and 20 stacked. */
     icon?: Component;
+    /** Extra props for the icon, when the glyph needs more than its size. */
+    iconProps?: Record<string, unknown>;
     /** Inline is one row; stacked puts the icon over the text. */
     layout?: "inline" | "stacked";
     /** The surface behind the card. On a light plane the card takes the darkest
@@ -46,6 +48,7 @@
   let {
     message,
     icon,
+    iconProps,
     layout = "inline",
     plane = "dark",
     duration = 3000,
@@ -120,14 +123,14 @@
   {#if meter}
     {#if icon}
       {@const Icon = icon}
-      <Icon size={16} aria-hidden="true" />
+      <Icon size={16} {...iconProps} aria-hidden="true" />
     {/if}
     <span class="min-w-0 truncate text-muted">{message}</span>
     <span class="ml-auto tabular-nums">{value}</span>
   {:else}
     {#if icon}
       {@const Icon = icon}
-      <Icon size={stacked ? 20 : 16} aria-hidden="true" />
+      <Icon size={stacked ? 20 : 16} {...iconProps} aria-hidden="true" />
     {/if}
 
     <span class:text-center={stacked}>{message}</span>

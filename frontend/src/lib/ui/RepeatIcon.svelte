@@ -2,7 +2,7 @@
   import Repeat from "phosphor-svelte/lib/Repeat";
   import RepeatOnceIcon from "phosphor-svelte/lib/RepeatOnceIcon";
 
-  let { mode, size = "1em" }: { mode: string; size?: string } = $props();
+  let { mode = "off", size = "1em" }: { mode?: string; size?: string } = $props();
 </script>
 
 {#if mode === "one"}

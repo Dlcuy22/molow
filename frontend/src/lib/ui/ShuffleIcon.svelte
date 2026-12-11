@@ -1,7 +1,7 @@
 <script lang="ts">
   import Shuffle from "phosphor-svelte/lib/Shuffle";
 
-  let { active, size = "1em" }: { active: boolean; size?: string } = $props();
+  let { active = false, size = "1em" }: { active?: boolean; size?: string } = $props();
 </script>
 
 <Shuffle {size} weight="regular">

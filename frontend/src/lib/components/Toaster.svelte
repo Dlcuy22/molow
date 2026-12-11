@@ -82,6 +82,7 @@
           <Toast
             message={t.label}
             icon={t.icon}
+            iconProps={t.iconProps}
             layout={t.layout}
             duration={TOAST_TTL.message}
             onclose={() => clearToast(t.id)}
@@ -94,6 +95,7 @@
         <Toast
           message={t.label}
           icon={t.icon}
+          iconProps={t.iconProps}
           value={t.text}
           progress={t.value}
           eased
@@ -105,6 +107,7 @@
           <Toast
             message={t.label}
             icon={t.icon}
+            iconProps={t.iconProps}
             layout="stacked"
             duration={TOAST_TTL.tile}
             onclose={() => clearToast(t.id)}

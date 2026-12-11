@@ -15,7 +15,8 @@
   import { appSettings, commands, simpleUISupported as simpleUISupportedStore } from "../store";
   import { muted, toggleMute, volumeBy } from "../volume";
   import { formatDownloadProgress, formatTime, isActive } from "../format";
-  import { cycleRepeatMode, repeatLabel } from "../repeat";
+  import { cycleRepeatMode, repeatLabel, showRepeatToast } from "../repeat";
+import { showShuffleToast } from "../shuffle";
   import Cover from "./Cover.svelte";
   import LoadingSpinner from "./LoadingSpinner.svelte";
   import Marquee from "./Marquee.svelte";
@@ -97,7 +98,11 @@
       aria-label={snap.shuffled ? "Shuffle on" : "Shuffle off"}
       aria-pressed={snap.shuffled}
       title={snap.shuffled ? "Shuffle on" : "Shuffle off"}
-      onclick={() => commands.shuffle(!snap.shuffled)}
+      onclick={() => {
+        const next = !snap.shuffled;
+        commands.shuffle(next);
+        showShuffleToast(next);
+      }}
     >
       <ShuffleIcon active={snap.shuffled} size="19" />
     </button>
@@ -165,7 +170,11 @@
       aria-label={repeatLabel(snap.repeat)}
       aria-pressed={snap.repeat !== "off"}
       title={repeatLabel(snap.repeat)}
-      onclick={() => commands.setRepeat(cycleRepeatMode(snap.repeat))}
+      onclick={() => {
+        const next = cycleRepeatMode(snap.repeat);
+        commands.setRepeat(next);
+        showRepeatToast(next);
+      }}
     >
       <RepeatIcon mode={snap.repeat} size="19" />
     </button>

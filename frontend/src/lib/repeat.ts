@@ -6,6 +6,9 @@
 // back off. The caller holds the pending intent and this decides the target,
 // the same shape as the shuffle toggle.
 
+import RepeatIcon from "./ui/RepeatIcon.svelte";
+import { showToast } from "./toast";
+
 /** RepeatMode is the engine's three repeat states. */
 export type RepeatMode = "off" | "all" | "one";
 
@@ -31,6 +34,16 @@ export function repeatLabel(mode: string): string {
     default:
       return "Repeat off";
   }
+}
+
+export function showRepeatToast(mode: RepeatMode): void {
+  showToast({
+    key: "repeat",
+    kind: "tile",
+    label: repeatLabel(mode),
+    icon: RepeatIcon,
+    iconProps: { mode },
+  });
 }
 
 /**

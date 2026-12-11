@@ -18,6 +18,9 @@ export interface Toast {
   label: string;
   /** The component itself, not a name, so the host keeps no lookup table. */
   icon?: Component;
+  /** Extra props for the icon component, when the glyph needs more than the
+   *  size the card passes it. */
+  iconProps?: Record<string, unknown>;
   /** Fill fraction 0..1, for kind "bar" only. */
   value?: number;
   /** The percentage or title, when a kind shows one. */

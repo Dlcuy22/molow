@@ -1,5 +1,28 @@
 import { describe, expect, it } from "vitest";
-import { nextShuffleTarget } from "./shuffle";
+import { get } from "svelte/store";
+import { nextShuffleTarget, showShuffleToast } from "./shuffle";
+import ShuffleIcon from "./ui/ShuffleIcon.svelte";
+import { clearToast, toasts } from "./toast";
+
+describe("showShuffleToast", () => {
+  it("shows a tile card naming the requested state, updated in place", () => {
+    showShuffleToast(true);
+    let cards = get(toasts);
+    expect(cards).toHaveLength(1);
+    expect(cards[0].kind).toBe("tile");
+    expect(cards[0].label).toBe("Shuffle on");
+    expect(cards[0].icon).toBe(ShuffleIcon);
+    expect(cards[0].iconProps).toEqual({ active: true });
+
+    showShuffleToast(false);
+    cards = get(toasts);
+    expect(cards).toHaveLength(1);
+    expect(cards[0].label).toBe("Shuffle off");
+    expect(cards[0].iconProps).toEqual({ active: false });
+
+    clearToast(cards[0].id);
+  });
+});
 
 describe("nextShuffleTarget", () => {
   it("turns shuffle on from a server value of false", () => {

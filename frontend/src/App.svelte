@@ -81,8 +81,8 @@
   import { installKeyboard, shouldIgnoreTarget, type ShortcutAction } from "./lib/shortcuts";
   import { showToast } from "./lib/toast";
   import { muted, toggleMute, volume, volumeBy, VOLUME_STEP } from "./lib/volume";
-  import { nextShuffleTarget } from "./lib/shuffle";
-  import { nextRepeatTarget, type RepeatMode } from "./lib/repeat";
+  import { nextShuffleTarget, showShuffleToast } from "./lib/shuffle";
+  import { nextRepeatTarget, showRepeatToast, type RepeatMode } from "./lib/repeat";
   import { isPinned as isPinnedRow, togglePin as togglePinRows, type Pin } from "./lib/pins";
   import Sidebar from "./lib/ui/Sidebar.svelte";
   import Dock from "./lib/ui/Dock.svelte";
@@ -937,6 +937,7 @@
     const mode = nextRepeatTarget(repeatIntent, snap.repeat);
     repeatIntent = mode;
     commands.setRepeat(mode);
+    showRepeatToast(mode);
   }
 
   // Seek step per arrow keypress, 5 seconds.
@@ -990,6 +991,7 @@
         const on = nextShuffleTarget(shuffleIntent, snap.shuffled);
         shuffleIntent = on;
         commands.shuffle(on);
+        showShuffleToast(on);
 
         return;
       }

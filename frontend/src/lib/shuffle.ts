@@ -3,8 +3,11 @@
 // Shuffle has no optimistic store of its own, and the snapshot's `shuffled`
 // lags the round trip. Reading it directly makes two keypresses inside one
 // snapshot window compute the same target, so a fast double press never turns
-// shuffle back off. This keeps the pattern pure and testable: the caller holds
-// the pending intent (null when none is in flight) and this decides the target.
+// shuffle back off. This keeps the pattern testable: the caller holds the
+// pending intent (null when none is in flight) and this decides the target.
+
+import ShuffleIcon from "./ui/ShuffleIcon.svelte";
+import { showToast } from "./toast";
 
 /**
  * nextShuffleTarget returns the value the next shuffle press should send: the
@@ -13,4 +16,14 @@
  */
 export function nextShuffleTarget(intent: boolean | null, server: boolean): boolean {
   return !(intent ?? server);
+}
+
+export function showShuffleToast(on: boolean): void {
+  showToast({
+    key: "shuffle",
+    kind: "tile",
+    label: on ? "Shuffle on" : "Shuffle off",
+    icon: ShuffleIcon,
+    iconProps: { active: on },
+  });
 }

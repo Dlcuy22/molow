@@ -30,6 +30,7 @@ import { resolveLyricsProviderOrder } from "../lib/library";
   } from "../lib/video-sync";
   import RepeatIcon from "../lib/ui/RepeatIcon.svelte";
   import ShuffleIcon from "../lib/ui/ShuffleIcon.svelte";
+import { showShuffleToast } from "../lib/shuffle";
   import {
     activeLineAt,
     instrumentalNoteProgress,
@@ -1438,7 +1439,11 @@ import { resolveLyricsProviderOrder } from "../lib/library";
           aria-label={snap.shuffled ? "Shuffle on" : "Shuffle off"}
           aria-pressed={snap.shuffled}
           title={snap.shuffled ? "Shuffle on" : "Shuffle off"}
-          onclick={() => commands.shuffle(!snap.shuffled)}
+          onclick={() => {
+            const next = !snap.shuffled;
+            commands.shuffle(next);
+            showShuffleToast(next);
+          }}
         >
           <ShuffleIcon active={snap.shuffled} size="1em" />
         </button>

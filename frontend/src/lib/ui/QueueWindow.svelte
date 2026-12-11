@@ -281,21 +281,6 @@
     stopDrag(false);
   }
 
-  function onHandleKey(e: KeyboardEvent, index: number) {
-    let targetIdx = -1;
-    if (e.key === "ArrowUp" && index > 0) {
-      targetIdx = index - 1;
-    } else if (e.key === "ArrowDown" && index < displayRows.length - 1) {
-      targetIdx = index + 1;
-    }
-    if (targetIdx < 0) {
-      return;
-    }
-    e.preventDefault();
-    displayRows = reindexQueueRows(moveItem(displayRows, index, targetIdx));
-    onmove(index, targetIdx);
-  }
-
   // A mid-drag wheel scroll moves every slot; re-measuring keeps the drop
   // target aligned with what is on screen instead of the press-time layout.
   function onListScroll() {
@@ -481,10 +466,9 @@
                   class="relative shrink-0 touch-none rounded-[6px] transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {isDragging
                     ? 'cursor-grabbing'
                     : 'cursor-pointer'} {isPressed ? 'scale-[0.96]' : ''}"
-                  aria-label="Click to play or drag cover to reorder {label}, position {i + 1} of {displayRows.length}. Use ArrowUp and ArrowDown to move."
+                  aria-label="Click to play or drag cover to reorder {label}, position {i + 1} of {displayRows.length}."
                   title="Click to play, hold & drag to reorder"
                   onpointerdown={(e) => startDrag(e, key, i)}
-                  onkeydown={(e) => onHandleKey(e, i)}
                   onclick={(e) => {
                     e.stopPropagation();
                     if (suppressCoverClick) {

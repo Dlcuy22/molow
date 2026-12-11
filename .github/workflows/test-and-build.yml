@@ -341,7 +341,7 @@ jobs:
           makensis -VERSION
 
       - name: Package NSIS installer
-        run: wails3 task package
+        run: wails3 task package MOLOW_FULL_VERSION=${{ needs.plan.outputs.full_version }} MOLOW_COMMIT=${{ github.sha }}
 
       - name: Smoke-test installer
         shell: pwsh

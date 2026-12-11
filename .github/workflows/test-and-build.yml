@@ -211,9 +211,37 @@ jobs:
           key: ${{ steps.go-env.outputs.key }}
           cache-matched-key: ${{ steps.go-env.outputs.cache-matched-key }}
 
+  # Minted before the builds so the version stamped into the binaries via
+  # -ldflags matches the release tag nightly creates later. The run number
+  # is unique per run and monotonic, so no two builds mint the same version.
+  plan:
+    name: Plan nightly version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      full_version: ${{ steps.version.outputs.full_version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            backend/version.go
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Mint nightly version
+        id: version
+        run: |
+          VERSION="$(sed -nE 's/.*Version = "([^"]+)".*/\1/p' backend/version.go | head -n 1)"
+          test -n "$VERSION"
+          echo "full_version=${VERSION}-dev.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
   build-linux:
     name: Build (linux)
-    needs: [test-frontend, test-go-linux, test-go-windows, linux-image]
+    needs: [plan, test-frontend, test-go-linux, test-go-windows, linux-image]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -251,19 +279,24 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Build application
-        run: wails3 build GOOS=linux
+        run: wails3 build GOOS=linux MOLOW_FULL_VERSION=${{ needs.plan.outputs.full_version }} MOLOW_COMMIT=${{ github.sha }}
+
+      - name: Record build version
+        run: echo "${{ needs.plan.outputs.full_version }}" > bin/version.txt
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:
           name: molow-linux-amd64
-          path: bin/molow
+          path: |
+            bin/molow
+            bin/version.txt
           if-no-files-found: error
           retention-days: 14
 
   build-windows:
     name: Build (windows)
-    needs: [test-frontend, test-go-linux, test-go-windows]
+    needs: [plan, test-frontend, test-go-linux, test-go-windows]
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -289,7 +322,10 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Build application
-        run: wails3 build GOOS=windows
+        run: wails3 build GOOS=windows MOLOW_FULL_VERSION=${{ needs.plan.outputs.full_version }} MOLOW_COMMIT=${{ github.sha }}
+
+      - name: Record build version
+        run: Set-Content -Path bin\version.txt -Value "${{ needs.plan.outputs.full_version }}"
 
       - name: Ensure NSIS is available
         shell: bash
@@ -332,5 +368,6 @@ jobs:
             bin/molow.exe
             bin/molow-simple.exe
             bin/molow-amd64-installer.exe
+            bin/version.txt
           if-no-files-found: error
           retention-days: 14

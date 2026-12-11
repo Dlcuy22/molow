@@ -25,15 +25,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Check out the built commit (for the version)
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.workflow_run.head_sha }}
-          sparse-checkout: |
-            backend/version.go
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-
       - name: Download Linux build artifact
         uses: actions/download-artifact@v8
         with:
@@ -50,36 +41,21 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: artifacts/windows
 
-      # Every nightly gets its own immutable tag, v<version>-dev.<n>, with n
-      # one past the highest dev.<n> already published. Tags are never
-      # deleted and recreated, so release URLs stay valid and the semver
-      # ordering the updater relies on keeps holding (dev.<n> compares
-      # numerically, dev-<n> would not).
+      # Every nightly gets its own immutable tag, v<version>-dev.<run>,
+      # minted by the plan job in Test and Build before the binaries were
+      # built, so the version stamped into them matches this tag. Tags are
+      # never deleted and recreated, so release URLs stay valid and the
+      # semver ordering the updater relies on keeps holding (dev.<n>
+      # compares numerically, dev-<n> would not).
       - name: Prepare release files
         id: meta
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           SHORT_SHA="${HEAD_SHA:0:7}"
 
-          VERSION="$(sed -nE 's/.*Version = "([^"]+)".*/\1/p' backend/version.go)"
-          test -n "$VERSION"
-
-          MAX_DEV=0
-          for tag in $(gh api --paginate "repos/${GH_REPO}/tags?per_page=100" --jq '.[].name'); do
-            case "$tag" in
-              "v${VERSION}-dev."*)
-                n="${tag##*.}"
-                case "$n" in
-                  ''|*[!0-9]*) ;;
-                  *) if [ "$n" -gt "$MAX_DEV" ]; then MAX_DEV="$n"; fi ;;
-                esac
-                ;;
-            esac
-          done
-          FULL_VERSION="${VERSION}-dev.$((MAX_DEV + 1))"
+          FULL_VERSION="$(tr -d '[:space:]' < artifacts/windows/version.txt)"
+          test -n "$FULL_VERSION"
           TAG="v${FULL_VERSION}"
 
           {

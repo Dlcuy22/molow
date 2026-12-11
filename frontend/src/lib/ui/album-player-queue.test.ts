@@ -211,7 +211,7 @@ describe("AlbumPlayerQueue", () => {
       props: { open: true, rows },
     });
     expect(albumQueue.body).toContain(
-      'aria-label="Click to play or drag cover to reorder Track One, position 1 of 2',
+      'aria-label="Click to play or drag to reorder Track One, position 1 of 2',
     );
     expect(albumQueue.body).toContain('data-drag-key="/m/1.flac#0"');
 
@@ -219,7 +219,7 @@ describe("AlbumPlayerQueue", () => {
       props: { rows },
     });
     expect(dockQueue.body).toContain(
-      'aria-label="Click to play or drag cover to reorder Track Two, position 2 of 2',
+      'aria-label="Click to play or drag to reorder Track Two, position 2 of 2',
     );
     expect(dockQueue.body).toContain('data-drag-key="/m/2.flac#0"');
     expect(dockQueue.body).not.toContain("DotsSixVertical");

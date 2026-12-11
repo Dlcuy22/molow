@@ -460,15 +460,15 @@
                   }
                 }}
                 oncontextmenu={(e) => openRowMenu(e, row, i)}
+                onpointerdown={(e) => startDrag(e, key, i)}
               >
                 <button
                   type="button"
                   class="relative shrink-0 touch-none rounded-[6px] transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {isDragging
                     ? 'cursor-grabbing'
                     : 'cursor-pointer'} {isPressed ? 'scale-[0.96]' : ''}"
-                  aria-label="Click to play or drag cover to reorder {label}, position {i + 1} of {displayRows.length}."
+                  aria-label="Click to play or drag to reorder {label}, position {i + 1} of {displayRows.length}."
                   title="Click to play, hold & drag to reorder"
-                  onpointerdown={(e) => startDrag(e, key, i)}
                   onclick={(e) => {
                     e.stopPropagation();
                     if (suppressCoverClick) {
@@ -501,7 +501,13 @@
                 <button
                   type="button"
                   class="min-w-0 flex-1 cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                  onclick={() => onplay(i)}
+                  onclick={() => {
+                    if (suppressCoverClick) {
+                      suppressCoverClick = false;
+                      return;
+                    }
+                    onplay(i);
+                  }}
                 >
                   <span class="block {isActive ? 'text-[#a5c8f3]' : 'text-fg'}">
                     {#if isActive}

@@ -568,6 +568,7 @@
                   role="link"
                   tabindex="0"
                   class="mt-0.5 block w-fit max-w-full cursor-pointer truncate text-[11px] leading-tight text-fg/55 transition-colors hover:text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                  onpointerdown={(e) => e.stopPropagation()}
                   onclick={(e) => {
                     e.stopPropagation();
                     onopenArtist(row.path, row.artist);
@@ -593,7 +594,7 @@
           <div
             bind:this={queueRowsEl}
             role="list"
-            class="flex flex-col gap-0.5"
+            class="flex flex-col gap-0.5 select-none"
             style="padding-top: {range.topPad}px; padding-bottom: {range.bottomPad}px;"
             onlostpointercapture={onLostPointerCapture}
           >
@@ -624,15 +625,15 @@
                   }
                 }}
                 oncontextmenu={(e) => openRowMenu(e, row, "queueTrack", fullIdx)}
+                onpointerdown={(e) => startDrag(e, key, fullIdx)}
               >
                 <button
                   type="button"
                   class="relative shrink-0 touch-none rounded-[6px] transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {isDragging
                     ? 'cursor-grabbing'
                     : 'cursor-pointer'} {isPressed ? 'scale-[0.96]' : ''}"
-                  aria-label="Click to play or drag cover to reorder {label}, position {fullIdx + 1} of {displayRows.length}."
+                  aria-label="Click to play or drag to reorder {label}, position {fullIdx + 1} of {displayRows.length}."
                   title="Click to play, hold & drag to reorder"
-                  onpointerdown={(e) => startDrag(e, key, fullIdx)}
                   onclick={(e) => {
                     e.stopPropagation();
                     if (suppressCoverClick) {
@@ -665,7 +666,13 @@
                 <button
                   type="button"
                   class="min-w-0 flex-1 cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                  onclick={() => onplay(fullIdx)}
+                  onclick={() => {
+                    if (suppressCoverClick) {
+                      suppressCoverClick = false;
+                      return;
+                    }
+                    onplay(fullIdx);
+                  }}
                 >
                   {@render trackContent(row, isActive)}
                 </button>

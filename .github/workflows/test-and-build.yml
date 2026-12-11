@@ -297,6 +297,11 @@ jobs:
           if ! command -v makensis >/dev/null 2>&1; then
             choco install nsis -y
           fi
+          # Chocolatey's NSIS package installs to Program Files (x86) and
+          # puts no shim on PATH, so add it for this step and persist it
+          # for the packaging step that follows.
+          export PATH="/c/Program Files (x86)/NSIS:$PATH"
+          echo 'C:\Program Files (x86)\NSIS' >> "$GITHUB_PATH"
           makensis -VERSION
 
       - name: Package NSIS installer

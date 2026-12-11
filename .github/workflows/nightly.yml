@@ -42,7 +42,7 @@ jobs:
           path: artifacts/windows
 
       # Every nightly gets its own immutable tag, v<version>-dev.<run>,
-      # minted by the plan job in Test and Build before the binaries were
+      # minted in Test and Build before the binaries were
       # built, so the version stamped into them matches this tag. Tags are
       # never deleted and recreated, so release URLs stay valid and the
       # semver ordering the updater relies on keeps holding (dev.<n>

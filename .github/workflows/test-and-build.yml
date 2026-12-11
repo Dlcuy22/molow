@@ -122,9 +122,13 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  test-go-linux:
-    name: Go tests (linux)
-    needs: [linux-image]
+  # Tests and the production build share one runner per platform so the
+  # build reuses the Go and frontend setup the tests already paid for. The
+  # nightly version is minted inline from the run number in both jobs, so
+  # no plan job gates them and neither waits on the other platform's tests.
+  test-build-linux:
+    name: Test & Build (linux)
+    needs: [test-frontend, linux-image]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -172,98 +176,6 @@ jobs:
           gocache: ${{ steps.go-env.outputs.gocache }}
           key: ${{ steps.go-env.outputs.key }}
           cache-matched-key: ${{ steps.go-env.outputs.cache-matched-key }}
-
-  test-go-windows:
-    name: Go tests (windows)
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          submodules: recursive
-
-      - name: Set up Go and restore cache
-        id: go-env
-        uses: ./.github/actions/setup-go-cached
-
-      - name: Download Go modules
-        run: |
-          go mod download
-          go -C molo mod download
-          go -C simple-ui mod download
-
-      - name: Vet Go packages
-        run: |
-          go vet ./backend/... ./internal/...
-          go -C simple-ui vet ./...
-
-      - name: Run Go tests
-        run: |
-          go test ./backend/... ./internal/...
-          go -C simple-ui test ./...
-
-      - name: Save Go cache
-        uses: ./.github/actions/save-go-cache
-        with:
-          gomodcache: ${{ steps.go-env.outputs.gomodcache }}
-          gocache: ${{ steps.go-env.outputs.gocache }}
-          key: ${{ steps.go-env.outputs.key }}
-          cache-matched-key: ${{ steps.go-env.outputs.cache-matched-key }}
-
-  # Minted before the builds so the version stamped into the binaries via
-  # -ldflags matches the release tag nightly creates later. The run number
-  # is unique per run and monotonic, so no two builds mint the same version.
-  plan:
-    name: Plan nightly version
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      full_version: ${{ steps.version.outputs.full_version }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          sparse-checkout: |
-            backend/version.go
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-
-      - name: Mint nightly version
-        id: version
-        run: |
-          VERSION="$(sed -nE 's/.*Version = "([^"]+)".*/\1/p' backend/version.go | head -n 1)"
-          test -n "$VERSION"
-          echo "full_version=${VERSION}-dev.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
-
-  build-linux:
-    name: Build (linux)
-    needs: [plan, test-frontend, test-go-linux, test-go-windows, linux-image]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      packages: read
-    container:
-      image: ${{ needs.linux-image.outputs.image }}
-      credentials:
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          submodules: recursive
-
-      - name: Install Linux dependencies (fallback)
-        if: needs.linux-image.outputs.deps_fallback == 'true'
-        run: bash .github/docker/install-linux-deps.sh
-
-      - name: Set up Go and restore cache
-        uses: ./.github/actions/setup-go-cached
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -278,11 +190,18 @@ jobs:
         working-directory: frontend
         run: bun install --frozen-lockfile
 
+      - name: Mint nightly version
+        run: |
+          VERSION="$(sed -nE 's/.*Version = "([^"]+)".*/\1/p' backend/version.go | head -n 1)"
+          test -n "$VERSION"
+          echo "MOLOW_FULL_VERSION=${VERSION}-dev.${{ github.run_number }}" >> "$GITHUB_ENV"
+          echo "MOLOW_COMMIT=${{ github.sha }}" >> "$GITHUB_ENV"
+
       - name: Build application
-        run: wails3 build GOOS=linux MOLOW_FULL_VERSION=${{ needs.plan.outputs.full_version }} MOLOW_COMMIT=${{ github.sha }}
+        run: wails3 build GOOS=linux MOLOW_FULL_VERSION=$MOLOW_FULL_VERSION MOLOW_COMMIT=$MOLOW_COMMIT
 
       - name: Record build version
-        run: echo "${{ needs.plan.outputs.full_version }}" > bin/version.txt
+        run: echo "$MOLOW_FULL_VERSION" > bin/version.txt
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
@@ -294,9 +213,9 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  build-windows:
-    name: Build (windows)
-    needs: [plan, test-frontend, test-go-linux, test-go-windows]
+  test-build-windows:
+    name: Test & Build (windows)
+    needs: [test-frontend]
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -306,7 +225,32 @@ jobs:
           submodules: recursive
 
       - name: Set up Go and restore cache
+        id: go-env
         uses: ./.github/actions/setup-go-cached
+
+      - name: Download Go modules
+        run: |
+          go mod download
+          go -C molo mod download
+          go -C simple-ui mod download
+
+      - name: Vet Go packages
+        run: |
+          go vet ./backend/... ./internal/...
+          go -C simple-ui vet ./...
+
+      - name: Run Go tests
+        run: |
+          go test ./backend/... ./internal/...
+          go -C simple-ui test ./...
+
+      - name: Save Go cache
+        uses: ./.github/actions/save-go-cache
+        with:
+          gomodcache: ${{ steps.go-env.outputs.gomodcache }}
+          gocache: ${{ steps.go-env.outputs.gocache }}
+          key: ${{ steps.go-env.outputs.key }}
+          cache-matched-key: ${{ steps.go-env.outputs.cache-matched-key }}
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -315,17 +259,19 @@ jobs:
         shell: bash
         run: |
           go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
-          echo "$(go env GOPATH)\\bin" >> "$GITHUB_PATH"
+          echo "$(go env GOPATH)\bin" >> "$GITHUB_PATH"
 
       - name: Install frontend dependencies
         working-directory: frontend
         run: bun install --frozen-lockfile
 
-      - name: Build application
-        run: wails3 build GOOS=windows MOLOW_FULL_VERSION=${{ needs.plan.outputs.full_version }} MOLOW_COMMIT=${{ github.sha }}
-
-      - name: Record build version
-        run: Set-Content -Path bin\version.txt -Value "${{ needs.plan.outputs.full_version }}"
+      - name: Mint nightly version
+        shell: bash
+        run: |
+          VERSION="$(sed -nE 's/.*Version = "([^"]+)".*/\1/p' backend/version.go | head -n 1)"
+          test -n "$VERSION"
+          echo "MOLOW_FULL_VERSION=${VERSION}-dev.${{ github.run_number }}" >> "$GITHUB_ENV"
+          echo "MOLOW_COMMIT=${{ github.sha }}" >> "$GITHUB_ENV"
 
       - name: Ensure NSIS is available
         shell: bash
@@ -341,7 +287,10 @@ jobs:
           makensis -VERSION
 
       - name: Package NSIS installer
-        run: wails3 task package MOLOW_FULL_VERSION=${{ needs.plan.outputs.full_version }} MOLOW_COMMIT=${{ github.sha }}
+        run: wails3 task package MOLOW_FULL_VERSION=$env:MOLOW_FULL_VERSION MOLOW_COMMIT=$env:MOLOW_COMMIT
+
+      - name: Record build version
+        run: Set-Content -Path bin\version.txt -Value "$env:MOLOW_FULL_VERSION"
 
       - name: Smoke-test installer
         shell: pwsh

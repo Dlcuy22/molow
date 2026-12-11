@@ -159,7 +159,7 @@ export const appSettings = writable<AppSettings>({
     },
   },
   stream: { trackCacheMaxMb: 512, downloadSizeUnit: "mb", searchYTMAnonymously: true },
-  general: { bgGenerator: "image", bgShader: false, visualizerEnabled: true, visualizerStyle: "minimal", visualizerDelayMs: 25, logLevel: "info", logFileEnabled: false, logFile: "", ytmTrackAction: "play", closeAction: "tray" },
+  general: { bgGenerator: "image", bgShader: false, visualizerEnabled: true, visualizerStyle: "minimal", visualizerDelayMs: 25, logLevel: "info", logFileEnabled: false, logFile: "", ytmTrackAction: "play", closeAction: "tray", checkForUpdates: true },
   discord: { enabled: false },
 });
 
@@ -175,6 +175,8 @@ export const sessionState = writable<SessionState>({
   defaultLibraryId: "",
   translateLyrics: false,
   autoMixDisabled: false,
+  updateSkippedVersion: "",
+  updateLastCheckedAt: "0001-01-01T00:00:00Z",
 });
 
 // The effect window is the same bundle as the main window, so it is told apart

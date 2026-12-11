@@ -1,5 +1,7 @@
 <script lang="ts">
   import { appSettings, commands, discordStatus, spectrumConfig, spectrumSchema } from "../../store";
+  import { get } from "svelte/store";
+  import { Browser } from "@wailsio/runtime";
   import {
     authBusy,
     connectedLibraries,
@@ -10,11 +12,17 @@
     type LibraryAuthStatus,
   } from "../../auth";
   import { removeLibrary } from "../../library";
-  import { showToast } from "../../toast";
+  import { clearToast, showToast, toasts } from "../../toast";
   import Check from "phosphor-svelte/lib/Check";
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
   import { PlayerService } from "../../../../bindings/github.com/dlcuy22/molow/backend";
-  import type { CrossfadeSettings, LyricsSettings, SpectrumConfig } from "../../../../bindings/github.com/dlcuy22/molow/backend/models";
+  import type {
+    CrossfadeSettings,
+    LyricsSettings,
+    SpectrumConfig,
+    UpdateStatus,
+    VersionInfo,
+  } from "../../../../bindings/github.com/dlcuy22/molow/backend/models";
   import type { Param } from "../../../../bindings/github.com/dlcuy22/molow/internal/spectrum/models";
   import { fftLabel } from "../../spectrum-fft";
   import { clearLyricsProbeCache, resolveLyricsProviderPreset } from "../../library";
@@ -45,7 +53,7 @@
     onaddlibrary?: (kind?: "local" | "ytm") => void;
   } = $props();
 
-  type Tab = "general" | "playback" | "integration" | "stream";
+  type Tab = "general" | "playback" | "integration" | "stream" | "about";
   let tab = $state<Tab>("general");
   let panelEl = $state<HTMLDivElement | null>(null);
 
@@ -78,6 +86,9 @@
   $effect(() => {
     if (open && tab === "integration") {
       void loadConnectedLibraries();
+    }
+    if (open && tab === "about") {
+      void refreshAbout();
     }
   });
 
@@ -443,6 +454,121 @@
     });
   }
 
+  const checkForUpdates = $derived($appSettings.general?.checkForUpdates ?? true);
+  function setCheckForUpdates(enabled: boolean) {
+    commands.setAppSettings({
+      ...$appSettings,
+      general: { ...$appSettings.general, checkForUpdates: enabled },
+    });
+  }
+
+  let versionInfo = $state<VersionInfo | null>(null);
+  let updateStatus = $state<UpdateStatus | null>(null);
+  let updateError = $state("");
+
+  function errorText(e: unknown): string {
+    return e instanceof Error ? e.message : String(e);
+  }
+
+  async function refreshAbout() {
+    try {
+      versionInfo = await PlayerService.AppVersion();
+      updateStatus = await PlayerService.GetUpdateStatus();
+    } catch {
+      // The rows fall back to their loading labels; nothing else to show.
+    }
+  }
+
+  async function checkNow() {
+    updateError = "";
+    try {
+      updateStatus = await PlayerService.CheckForUpdates();
+    } catch (e) {
+      updateError = errorText(e);
+    }
+  }
+
+  async function installNow() {
+    updateError = "";
+    try {
+      updateStatus = await PlayerService.InstallAvailableUpdate();
+      if (updateStatus?.state === "ready") {
+        const card = get(toasts).find((t) => t.key === "app-update");
+        if (card) {
+          clearToast(card.id);
+        }
+      }
+    } catch (e) {
+      updateError = errorText(e);
+    }
+  }
+
+  async function restartNow() {
+    updateError = "";
+    try {
+      await PlayerService.RestartForUpdate();
+    } catch (e) {
+      updateError = errorText(e);
+    }
+  }
+
+  async function skipNow() {
+    updateError = "";
+    try {
+      await PlayerService.SkipAvailableUpdate();
+      updateStatus = await PlayerService.GetUpdateStatus();
+    } catch (e) {
+      updateError = errorText(e);
+    }
+  }
+
+  const versionLabel = $derived.by(() => {
+    if (!versionInfo) {
+      return "";
+    }
+    const base = versionInfo.version.split("-")[0].replace(/\.0$/, "");
+    return versionInfo.commit ? `${base} build ${versionInfo.commit.slice(0, 7)}` : `${base} (dev build)`;
+  });
+
+  const commitUrl = $derived(versionInfo?.commitUrl ?? "");
+
+  const updateDescription = $derived.by(() => {
+    if (updateError) {
+      return updateError;
+    }
+    if (!updateStatus) {
+      return "Loading…";
+    }
+    if (!updateStatus.enabled) {
+      return "Updates are not available in this build.";
+    }
+    if (updateStatus.error) {
+      return `Last attempt failed: ${updateStatus.error}`;
+    }
+    switch (updateStatus.state) {
+      case "checking":
+        return "Checking for updates…";
+      case "downloading":
+      case "verifying":
+      case "installing":
+        return "Downloading update…";
+      case "available":
+        return `Nightly ${updateStatus.availableVersion} is available.`;
+      case "ready":
+        return "Update ready — restart to apply.";
+      case "error":
+        return "The last update attempt failed.";
+      default: {
+        const at = updateStatus.lastCheckedAt;
+        if (!at || at.startsWith("0001-01-01")) {
+          return "Up to date.";
+        }
+        const when = new Date(at);
+        return Number.isNaN(when.getTime()) ? "Up to date." : `Up to date · last checked ${when.toLocaleString()}`;
+      }
+    }
+  });
+
   async function clearTrackCache() {
     try {
       const { files, bytes } = await PlayerService.ClearTrackCache();
@@ -614,7 +740,7 @@
         role="tablist"
         aria-label="Settings categories"
       >
-        {#each [["general", "General"], ["playback", "Playback"], ["integration", "Integration"], ["stream", "Stream"]] as const as [id, label] (id)}
+        {#each [["general", "General"], ["playback", "Playback"], ["integration", "Integration"], ["stream", "Stream"], ["about", "About"]] as const as [id, label] (id)}
           <button
             class="rounded-[4px] px-2.5 py-1 text-xs transition-colors"
             class:bg-selected={tab === id}
@@ -1287,6 +1413,56 @@
                       checked={searchYTMAnonymously}
                       label="Search YouTube Music anonymously"
                       onchange={setSearchYTMAnonymously}
+                    />
+                  {/snippet}
+                </SettingRow>
+              </div>
+            </SettingGroup>
+          </div>
+        {:else if tab === "about"}
+          <div class="scrub-groups divide-y divide-line">
+            <SettingGroup label="MoLow" description={null}>
+              <div class="divide-y divide-line">
+                <SettingRow label="Version" description={versionInfo?.version ?? "Loading…"}>
+                  {#snippet control()}
+                    {#if commitUrl}
+                      <Button label={versionLabel} onclick={() => void Browser.OpenURL(commitUrl)} />
+                    {:else}
+                      <span class="text-sm text-fg">{versionLabel}</span>
+                    {/if}
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow label="Nightly updates" description={updateDescription}>
+                  {#snippet control()}
+                    {#if !updateStatus}
+                      <span class="text-sm text-muted">Loading…</span>
+                    {:else if !updateStatus.enabled}
+                      <span class="text-sm text-muted">Unavailable</span>
+                    {:else if updateStatus.state === "ready"}
+                      <Button label="Restart & apply" busyLabel="Restarting" onclick={restartNow} />
+                    {:else if updateStatus.state === "available"}
+                      <div class="flex gap-2">
+                        <Button label="Install update" busyLabel="Downloading" onclick={installNow} />
+                        <Button label="Skip this version" onclick={skipNow} />
+                      </div>
+                    {:else if updateStatus.state === "downloading" || updateStatus.state === "verifying" || updateStatus.state === "installing"}
+                      <Button label="Downloading" disabled onclick={() => {}} />
+                    {:else}
+                      <Button label="Check now" busyLabel="Checking" onclick={checkNow} />
+                    {/if}
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow
+                  label="Check for updates on startup"
+                  description="Look for a new nightly build when MoLow starts. Nothing downloads until you press Install update."
+                >
+                  {#snippet control()}
+                    <Switch
+                      checked={checkForUpdates}
+                      label="Check for updates on startup"
+                      onchange={setCheckForUpdates}
                     />
                   {/snippet}
                 </SettingRow>

@@ -20,6 +20,7 @@ declare module "@wailsio/runtime" {
             "molo:queue": backend$0.QueueSnapshot;
             "molo:settings": backend$0.AppSettings;
             "molo:spectrum": number[] | null;
+            "molo:update-available": backend$0.UpdateAvailableInfo;
             "molo:window-minimized": boolean;
         }
     }

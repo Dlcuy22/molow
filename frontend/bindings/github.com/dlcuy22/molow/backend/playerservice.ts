@@ -65,6 +65,13 @@ export function AppSettings(): $CancellablePromise<$models.AppSettings> {
 }
 
 /**
+ * AppVersion identifies the running build for the About tab.
+ */
+export function AppVersion(): $CancellablePromise<$models.VersionInfo> {
+    return $Call.ByID(3293206964);
+}
+
+/**
  * AppendUpNext pops one Up Next track at index and appends it to the end of
  * the queue without interrupting playback.
  */
@@ -94,6 +101,15 @@ export function ApplyEffectPreset(stageID: string, source: string, name: string)
  */
 export function ArtistAvatar(artistID: string): $CancellablePromise<string> {
     return $Call.ByID(1506369619, artistID);
+}
+
+/**
+ * CheckForUpdates runs a manual check from the About tab. Network failures
+ * come back in the status, not as a rejected call, so the tab can show them
+ * inline where the button was pressed.
+ */
+export function CheckForUpdates(): $CancellablePromise<$models.UpdateStatus> {
+    return $Call.ByID(3877700844);
 }
 
 /**
@@ -279,6 +295,13 @@ export function GetNavidromeConfig(id: string): $CancellablePromise<$models.Navi
 }
 
 /**
+ * GetUpdateStatus snapshots the updater for the About tab.
+ */
+export function GetUpdateStatus(): $CancellablePromise<$models.UpdateStatus> {
+    return $Call.ByID(169684388);
+}
+
+/**
  * ImportEasyEffectsPreset shows the native picker, reads the chosen EasyEffects
  * preset, and replaces the effect chain with the imported one. The dialog is
  * owned by Go so the frontend needs no file-system permission of its own, the
@@ -341,6 +364,16 @@ export function InsertNextUpNext(index: number): $CancellablePromise<void> {
  */
 export function InsertNextYTM(videoID: string): $CancellablePromise<void> {
     return $Call.ByID(3175439023, videoID);
+}
+
+/**
+ * InstallAvailableUpdate downloads and stages the checked nightly. On
+ * Windows it also stages the matching Simple UI binary as a pending update,
+ * applied on the next launch; a failure there leaves the main update staged
+ * but reports the error so the retry only re-stages the Simple UI.
+ */
+export function InstallAvailableUpdate(): $CancellablePromise<$models.UpdateStatus> {
+    return $Call.ByID(3784406862);
 }
 
 /**
@@ -679,6 +712,15 @@ export function RescanLibrary(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * RestartForUpdate applies the staged update: the framework helper swaps
+ * the main binary while this process quits, then relaunches it. The staged
+ * Simple UI is applied by the relaunched process at startup.
+ */
+export function RestartForUpdate(): $CancellablePromise<void> {
+    return $Call.ByID(2386942254);
+}
+
+/**
  * SaveEffectPreset writes the live stage's curve as a user preset. The file is
  * replaced when the name already maps to the same slug; the UI asks before it
  * gets here.
@@ -890,6 +932,14 @@ export function SignOutLibrary(libraryID: string, deleteLibrary: boolean): $Canc
  */
 export function SimpleUISupported(): $CancellablePromise<boolean> {
     return $Call.ByID(1293736109);
+}
+
+/**
+ * SkipAvailableUpdate records the checked version as skipped, in memory and
+ * in the state document, so later checks stop announcing it.
+ */
+export function SkipAvailableUpdate(): $CancellablePromise<void> {
+    return $Call.ByID(2927210508);
 }
 
 /**

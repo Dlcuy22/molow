@@ -357,6 +357,13 @@
     });
   });
 
+  onMount(() =>
+    Events.On("molo:update-available", (ev) => {
+      const info = ev.data as { version: string };
+      showToast({ key: "app-update", kind: "message", label: `Nightly ${info.version} is available` });
+    }),
+  );
+
   // Pick up a late sidecar write silently without re-triggering the spinner.
   onMount(() =>
     Events.On("molo:lyrics", (ev) => {

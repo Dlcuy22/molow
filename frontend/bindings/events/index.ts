@@ -49,6 +49,11 @@ export const MoloSettings = "molo:settings";
 export const MoloSpectrum = "molo:spectrum";
 
 /**
+ * Name of the custom event "molo:update-available".
+ */
+export const MoloUpdateAvailable = "molo:update-available";
+
+/**
  * Name of the custom event "molo:window-minimized".
  */
 export const MoloWindowMinimized = "molo:window-minimized";

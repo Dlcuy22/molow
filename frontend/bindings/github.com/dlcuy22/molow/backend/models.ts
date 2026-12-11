@@ -183,6 +183,11 @@ export interface GeneralSettings {
      * running in the system tray, "exit" quits it.
      */
     "closeAction": string;
+
+    /**
+     * CheckForUpdates gates the startup check against the nightly channel.
+     */
+    "checkForUpdates": boolean;
 }
 
 /**
@@ -420,6 +425,13 @@ export interface SessionState {
     "defaultLibraryId": string;
     "translateLyrics": boolean;
     "autoMixDisabled": boolean;
+
+    /**
+     * UpdateSkippedVersion is the nightly version the user chose to skip,
+     * and UpdateLastCheckedAt throttles the startup update check.
+     */
+    "updateSkippedVersion": string;
+    "updateLastCheckedAt": string;
 }
 
 /**
@@ -534,6 +546,48 @@ export interface StreamSettings {
 export interface TrackCacheClear {
     "files": number;
     "bytes": number;
+}
+
+/**
+ * UpdateAvailableInfo is the eventUpdateAvailable payload.
+ */
+export interface UpdateAvailableInfo {
+    "version": string;
+    "name": string;
+}
+
+/**
+ * UpdateStatus is the About tab's snapshot of the updater.
+ */
+export interface UpdateStatus {
+    "enabled": boolean;
+    "state": string;
+    "currentVersion": string;
+    "availableVersion": string;
+    "availableName": string;
+    "error"?: string;
+    "lastCheckedAt": string;
+}
+
+/**
+ * VersionInfo identifies the running build for the About tab.
+ */
+export interface VersionInfo {
+    /**
+     * Version is the effective version: the full dev version on CI builds,
+     * the plain release version otherwise.
+     */
+    "version": string;
+
+    /**
+     * Commit is the full commit SHA on CI builds, empty for local builds.
+     */
+    "commit": string;
+
+    /**
+     * CommitURL links the commit on GitHub; empty when Commit is.
+     */
+    "commitUrl": string;
 }
 
 /**

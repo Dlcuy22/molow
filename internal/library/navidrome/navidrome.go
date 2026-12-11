@@ -455,6 +455,7 @@ func (s *Source) Sync(ctx context.Context) (int, error) {
 		}
 		progressMu.Lock()
 		// Keep reported counts monotonic once the total song count is known.
+		// Delivery stays inside the lock, or a stalled worker emits out of order.
 		if total > 0 {
 			if done < lastDone {
 				done = lastDone
@@ -466,13 +467,13 @@ func (s *Source) Sync(ctx context.Context) (int, error) {
 			}
 			lastDone = done
 		}
-		progressMu.Unlock()
 		s.onChange(SyncProgress{
 			LibraryID: s.lib.ID,
 			Done:      done,
 			Total:     total,
 			Detail:    detail,
 		})
+		progressMu.Unlock()
 	}
 
 	s.setStatus(library.StatusScanning, "")

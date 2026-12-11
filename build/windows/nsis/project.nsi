@@ -33,6 +33,18 @@ Unicode true
 ####
 ## Include the wails tools
 ####
+
+# MoLow identity, pinned here because wails_tools.nsh is generated with
+# scaffold defaults (player-webui/Player/0.1.0) and its !ifndef guards keep
+# these values. INFO_PRODUCTVERSION must match build/config.yml and
+# backend.Version; version_test.go checks all three.
+!define INFO_PROJECTNAME "molow"
+!define INFO_COMPANYNAME "Asrian Putra"
+!define INFO_PRODUCTNAME "MoLow"
+!define INFO_PRODUCTVERSION "0.7.0"
+!define INFO_COPYRIGHT "(c) 2026, Asrian Putra"
+!define PRODUCT_EXECUTABLE "molow.exe"
+
 !include "wails_tools.nsh"
 
 # The version information for this two must consist of 4 parts
@@ -81,7 +93,16 @@ OutFile "..\..\..\bin\${INFO_PROJECTNAME}-${ARCH}-installer.exe" # Name of the i
 ShowInstDetails show # This will always show the installation details.
 
 Function .onInit
+   ; A running instance locks its files and would fail the copy below.
+   ; taskkill failing (not running) is fine, its exit code is ignored.
+   nsExec::Exec 'taskkill /F /IM molow.exe'
+   nsExec::Exec 'taskkill /F /IM molow-simple.exe'
    !insertmacro wails.checkArchitecture
+FunctionEnd
+
+Function un.onInit
+   nsExec::Exec 'taskkill /F /IM molow.exe'
+   nsExec::Exec 'taskkill /F /IM molow-simple.exe'
 FunctionEnd
 
 Section
@@ -92,6 +113,13 @@ Section
     SetOutPath $INSTDIR
     
     !insertmacro wails.files
+
+    ; The Simple UI is a sibling binary the main app launches; without it
+    ; that feature is unavailable. The packaging task always passes this
+    ; define, and CI smoke-tests that the file lands.
+    !ifdef ARG_WAILS_SIMPLE_BINARY
+        File "/oname=molow-simple.exe" "${ARG_WAILS_SIMPLE_BINARY}"
+    !endif
 
     CreateShortcut "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
     CreateShortCut "$DESKTOP\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"

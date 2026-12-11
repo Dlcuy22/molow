@@ -21,4 +21,18 @@ func TestVersionMatchesBuildConfig(t *testing.T) {
 	if got := string(m[1]); got != Version {
 		t.Fatalf("build/config.yml version = %q, want %q", got, Version)
 	}
+
+	// The NSIS installer pins its version in project.nsi because the
+	// generated wails_tools.nsh defaults would otherwise win.
+	nsidata, err := os.ReadFile("../build/windows/nsis/project.nsi")
+	if err != nil {
+		t.Fatalf("read installer script: %v", err)
+	}
+	m = regexp.MustCompile(`(?m)^!define INFO_PRODUCTVERSION "([^"]+)"`).FindSubmatch(nsidata)
+	if m == nil {
+		t.Fatal("project.nsi has no INFO_PRODUCTVERSION define")
+	}
+	if got := string(m[1]); got != Version {
+		t.Fatalf("project.nsi INFO_PRODUCTVERSION = %q, want %q", got, Version)
+	}
 }

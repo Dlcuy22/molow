@@ -1651,8 +1651,6 @@
             </SettingGroup>
 
             <SettingGroup label="Misc" description={null}>
-              <!-- The rows keep their own labels and dividers inside the
-                   group, the same way the Visualizer block does. -->
               <div class="divide-y divide-line">
                 <SettingRow
                   label="Enable log file"

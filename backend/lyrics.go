@@ -37,10 +37,8 @@ const lyricsJoinWait = lyrics.ChainBudget + 2*time.Second
 // left worth waiting for.
 var lyricsHTTP = &http.Client{Timeout: lyrics.ChainBudget + 2*time.Second}
 
-// queuePreprocessLookahead is how many tracks ahead of the playing track
-// are pre-fetched and translated. The window is anchored to the playback
-// position: only the next queuePreprocessLookahead tracks are ever queued,
-// and the window moves only when playback moves.
+// queuePreprocessLookahead is how many tracks ahead of playback are
+// pre-fetched. The window is anchored and moves only with playback.
 const queuePreprocessLookahead = 3
 
 type queuePreprocessTarget struct {

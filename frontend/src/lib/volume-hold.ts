@@ -22,13 +22,11 @@ export const VOLUME_MIN_INTERVAL_MS = 40;
 
 const POLL_MS = 16;
 
-/** VolumeHoldConfig is the live volume key configuration. The controller
- *  reads it through the provider on every press and tick, so a settings
- *  change applies from the next step without recreating the controller. */
+/** VolumeHoldConfig is read through the provider on every press and tick, so
+ *  settings changes apply without recreating the controller. */
 export interface VolumeHoldConfig {
   /** Acceleration drives its own repeats with a ramping step. Off applies
-   *  the configured step on every keydown, operating system auto repeat
-   *  included, which is the plain step behaviour. */
+   *  the configured step on every keydown, auto repeat included. */
   acceleration: boolean;
   /** BaseStep is the first step of a press, as a fraction of full volume. */
   baseStep: number;
@@ -38,9 +36,8 @@ export interface VolumeHoldConfig {
 }
 
 /**
- * NormalizeVolumeStep converts a panel step in percent to a volume fraction.
- * Missing or invalid values fall back to the shipped 5% step, and the result
- * clamps to the panel range of 1 to 100 percent.
+ * NormalizeVolumeStep converts a panel step in percent to a volume fraction,
+ * falling back to 5% when missing and clamping to 1 to 100 percent.
  */
 export function normalizeVolumeStep(pct: number | null | undefined): number {
   if (pct === null || pct === undefined || Number.isNaN(pct)) {
@@ -51,10 +48,8 @@ export function normalizeVolumeStep(pct: number | null | undefined): number {
 }
 
 /**
- * NormalizeVolumeAccelRampMs converts a panel ramp in milliseconds to the
- * value the hold runs with. Missing or invalid values fall back to the
- * shipped 1500 ms ramp, and the result clamps to the panel range of 500 to
- * 5000 ms.
+ * NormalizeVolumeAccelRampMs converts a panel ramp in milliseconds, falling
+ * back to 1500 ms when missing and clamping to 500 to 5000 ms.
  */
 export function normalizeVolumeAccelRampMs(ms: number | null | undefined): number {
   if (ms === null || ms === undefined || Number.isNaN(ms)) {
@@ -65,11 +60,8 @@ export function normalizeVolumeAccelRampMs(ms: number | null | undefined): numbe
 }
 
 /**
- * VolumeKeyHold is the hold state machine for one volume key. The first press
- * applies the base step at once, so a tap feels the same as before. Auto
- * repeat keydowns from the operating system are ignored while the same
- * direction is held: tick drives the repeats instead, first at the base step
- * and interval, then with the step and interval ramped toward their limits.
+ * VolumeKeyHold is the hold state machine for one volume key. Auto repeat
+ * keydowns are ignored while held; tick drives the repeats.
  */
 export class VolumeKeyHold {
   private dir: VolumeDirection | 0 = 0;
@@ -87,9 +79,8 @@ export class VolumeKeyHold {
   }
 
   /**
-   * KeyDown starts a hold, or restarts it in the other direction, and returns
-   * the base step to apply. A repeated keydown in the held direction returns
-   * null, because tick owns the repeats from that point.
+   * KeyDown starts a hold and returns the base step. A repeated keydown in
+   * the held direction returns null because tick owns the repeats.
    */
   keyDown(dir: VolumeDirection, now: number, baseStep: number = VOLUME_STEP): number | null {
     if (this.dir === dir) {
@@ -103,9 +94,8 @@ export class VolumeKeyHold {
   }
 
   /**
-   * Tick returns the next step to apply at now, or null when the repeat
-   * interval has not elapsed. At most one step is due per tick, so a timer
-   * that wakes late does not burst to catch up.
+   * Tick returns the next step due at now, or null. At most one step per
+   * tick, so a late timer does not burst to catch up.
    */
   tick(
     now: number,
@@ -127,10 +117,8 @@ export class VolumeKeyHold {
       return this.dir * baseStep;
     }
 
-    // Quadratic ease-in: the step stays near the base step early in the ramp
-    // for fine control, then builds momentum as the hold continues. Squaring
-    // the clamped progress keeps the same endpoint and top speed as a linear
-    // ramp would reach at rampMs.
+    // Quadratic ease-in keeps early steps near the base step for fine
+    // control, with the same endpoint and top speed as a linear ramp.
     const rawRamp = Math.min((held - VOLUME_ACCEL_THRESHOLD_MS) / Math.max(1, rampMs), 1);
     const ramp = rawRamp * rawRamp;
     // The ramp target never drops below the configured base step: a base step
@@ -179,9 +167,7 @@ const DEFAULT_CLOCK: VolumeHoldClock = {
 
 /**
  * VolumeHoldController wires a VolumeKeyHold to a poll timer and an apply
- * callback. The timer only checks whether a step is due, so the 16 ms poll
- * never fires steps faster than the current interval allows. KeyUp and stop
- * clear the timer, so a missed keyup cannot leave volume stepping forever.
+ * callback. KeyUp and stop clear the timer, so a missed keyup cannot stick.
  */
 export class VolumeHoldController {
   private readonly hold = new VolumeKeyHold();
@@ -206,8 +192,7 @@ export class VolumeHoldController {
 
   /**
    * KeyDown applies the first step of a press. With acceleration off every
-   * keydown, auto repeat included, applies the configured step and no timer
-   * runs. With acceleration on it starts a hold and the poll timer.
+   * keydown applies the step directly and no timer runs.
    */
   keyDown(dir: VolumeDirection): void {
     const cfg = this.config();

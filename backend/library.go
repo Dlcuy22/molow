@@ -1290,12 +1290,26 @@ func (s *PlayerService) ToggleLike(path string) (bool, error) {
 
 // LibraryFeed answers one tab of a library.
 func (s *PlayerService) LibraryFeed(id, tab, cursor string, limit int) (library.Page, error) {
+	if tab == "playlist:"+cachedPlaylistID {
+		if _, ok := s.librarySource(id); !ok {
+			return library.Page{}, fmt.Errorf("library: unknown id %q", id)
+		}
+
+		return s.cachedPlaylistPage(id), nil
+	}
 	src, ok := s.librarySource(id)
 	if !ok {
 		return library.Page{}, fmt.Errorf("library: unknown id %q", id)
 	}
+	page, err := src.Feed(s.ctx, tab, cursor, limit)
+	if err != nil {
+		return page, err
+	}
+	if tab == "all" || tab == "playlists" {
+		page = s.injectCachedPlaylist(id, page)
+	}
 
-	return src.Feed(s.ctx, tab, cursor, limit)
+	return page, nil
 }
 
 type albumArtistSource interface {
@@ -1416,13 +1430,23 @@ func (s *PlayerService) SetLiked(libraryID, ref string, liked bool) error {
 	return likable.SetLiked(s.ctx, ref, liked)
 }
 
-// Playlists lists a library's playlists.
+// Playlists lists a library's playlists. The cached tracks list is prepended
+// when the library has anything cached, so it opens like any other playlist
+// while every write on it is still refused.
 func (s *PlayerService) Playlists(libraryID string) ([]library.Playlist, error) {
 	reader, err := librarySourceAs[library.PlaylistReader](s, libraryID, "has no playlists")
 	if err != nil {
 		return nil, err
 	}
-	return reader.Playlists(s.ctx)
+	lists, err := reader.Playlists(s.ctx)
+	if err != nil {
+		return nil, err
+	}
+	if pl, ok := s.cachedPlaylist(libraryID); ok {
+		lists = append([]library.Playlist{pl}, lists...)
+	}
+
+	return lists, nil
 }
 
 type playlistPrivacyWriter interface {
@@ -1447,6 +1471,9 @@ func (s *PlayerService) CreatePlaylist(libraryID, name, privacy string) (library
 
 // AddToPlaylist appends track refs to a playlist.
 func (s *PlayerService) AddToPlaylist(libraryID, playlistID string, refs []string) error {
+	if isCachedPlaylist(playlistID) {
+		return cachedPlaylistError()
+	}
 	writer, err := librarySourceAs[library.PlaylistWriter](s, libraryID, "cannot edit playlists")
 	if err != nil {
 		return err
@@ -1473,6 +1500,9 @@ func (s *PlayerService) AddToPlaylist(libraryID, playlistID string, refs []strin
 
 // RemoveFromPlaylist removes track refs from a playlist.
 func (s *PlayerService) RemoveFromPlaylist(libraryID, playlistID string, refs []string) error {
+	if isCachedPlaylist(playlistID) {
+		return cachedPlaylistError()
+	}
 	writer, err := librarySourceAs[library.PlaylistWriter](s, libraryID, "cannot edit playlists")
 	if err != nil {
 		return err
@@ -1487,6 +1517,9 @@ func (s *PlayerService) RemoveFromPlaylist(libraryID, playlistID string, refs []
 
 // RenamePlaylist changes a playlist's name, rejecting blank input.
 func (s *PlayerService) RenamePlaylist(libraryID, playlistID, name string) error {
+	if isCachedPlaylist(playlistID) {
+		return cachedPlaylistError()
+	}
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return fmt.Errorf("playlist: a name is required")
@@ -1500,6 +1533,9 @@ func (s *PlayerService) RenamePlaylist(libraryID, playlistID, name string) error
 
 // DeletePlaylist removes a playlist and its entries while leaving catalogue tracks intact.
 func (s *PlayerService) DeletePlaylist(libraryID, playlistID string) error {
+	if isCachedPlaylist(playlistID) {
+		return cachedPlaylistError()
+	}
 	writer, err := librarySourceAs[library.PlaylistWriter](s, libraryID, "cannot edit playlists")
 	if err != nil {
 		return err

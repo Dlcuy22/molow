@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -833,7 +834,8 @@ func TestYTMProviderTrackCacheHitSkipsNetworkAndSeeks(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	tc, err := trackcache.Open(t.TempDir(), int64(len(data)*4))
+	cacheDir := t.TempDir()
+	tc, err := trackcache.Open(cacheDir, int64(len(data)*4))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -876,6 +878,10 @@ func TestYTMProviderTrackCacheHitSkipsNetworkAndSeeks(t *testing.T) {
 	if !tc.Has("cached1") {
 		t.Fatal("completed stream was not written to trackcache")
 	}
+	meta, ok := tc.Meta("cached1")
+	if !ok || meta.Ref != "ytm:cached1" || meta.Title != "Cached Song" {
+		t.Fatalf("cached pair = (%+v, %v), want the played ref and title", meta, ok)
+	}
 	if resolveCalls.Load() != 1 || httpHits.Load() != 1 {
 		t.Fatalf("first play calls = (resolve %d, http %d), want (1, 1)", resolveCalls.Load(), httpHits.Load())
 	}
@@ -917,6 +923,9 @@ func TestYTMProviderTrackCacheHitSkipsNetworkAndSeeks(t *testing.T) {
 	}
 	if tc.Has("cached1") {
 		t.Fatal("cached1 remained pinned after decoder Close")
+	}
+	if _, err := os.Stat(filepath.Join(cacheDir, "meta", "cached1.json")); !os.IsNotExist(err) {
+		t.Fatal("Clear left the pair behind")
 	}
 }
 

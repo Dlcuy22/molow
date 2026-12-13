@@ -557,7 +557,9 @@ func (p *navidromeProvider) Open(ctx context.Context, ref string) (provider.Sour
 			coverBytes = data
 			coverMIME = mimeType
 			if p.art != nil {
-				_, _ = p.art.Put(data)
+				if cid, perr := p.art.Put(data); perr == nil && cid != "" {
+					tr.CoverID = cid
+				}
 			}
 		}
 	}
@@ -587,6 +589,9 @@ func (p *navidromeProvider) Open(ctx context.Context, ref string) (provider.Sour
 
 	cacheKey := navidromeStableHash(ref)
 	if p.tracks != nil && p.tracks.Has(cacheKey) {
+		if err := p.tracks.PutMeta(cacheKey, trackCacheMeta(ref, tr)); err != nil {
+			p.log.Debug("trackcache: meta write failed", "id", cacheKey, "error", err)
+		}
 		src.Opener = func(stop <-chan struct{}) (decode.Decoder, error) {
 			if rc, _, ok := p.tracks.Get(cacheKey); ok {
 				dec, err := openSeekableContainer(rc)
@@ -599,7 +604,7 @@ func (p *navidromeProvider) Open(ctx context.Context, ref string) (provider.Sour
 			if !hasClient {
 				return nil, fmt.Errorf("navidrome: server disconnected")
 			}
-			return p.downloadAndOpen(stop, client, songID, cacheKey, suffix)
+			return p.downloadAndOpen(stop, client, songID, cacheKey, suffix, ref, tr)
 		}
 		return src, nil
 	}
@@ -648,6 +653,7 @@ func (p *navidromeProvider) Open(ctx context.Context, ref string) (provider.Sour
 		ext := extFromStream(suffix, resp.Header.Get("Content-Type"))
 		b := trackcache.NewStreamBuffer(cacheKey, p.tracks, p.log)
 		b.SetExt(ext)
+		b.SetMeta(trackCacheMeta(ref, tr))
 		totalBytes := resp.ContentLength
 		if totalBytes <= 0 && songSize > 0 {
 			totalBytes = songSize
@@ -740,7 +746,7 @@ func (p *navidromeProvider) Open(ctx context.Context, ref string) (provider.Sour
 	return src, nil
 }
 
-func (p *navidromeProvider) downloadAndOpen(stop <-chan struct{}, client *nd.Client, songID, cacheKey, suffix string) (decode.Decoder, error) {
+func (p *navidromeProvider) downloadAndOpen(stop <-chan struct{}, client *nd.Client, songID, cacheKey, suffix, ref string, tr library.Track) (decode.Decoder, error) {
 	dlCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if stop != nil {
@@ -766,6 +772,7 @@ func (p *navidromeProvider) downloadAndOpen(stop <-chan struct{}, client *nd.Cli
 	ext := extFromStream(suffix, resp.Header.Get("Content-Type"))
 	b := trackcache.NewStreamBuffer(cacheKey, p.tracks, p.log)
 	b.SetExt(ext)
+	b.SetMeta(trackCacheMeta(ref, tr))
 	if err := b.InitFile(); err != nil {
 		return nil, err
 	}

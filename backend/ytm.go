@@ -766,6 +766,12 @@ func (p *ytmProvider) Open(ctx context.Context, ref string) (provider.Source, er
 		p.setOpenCached(ref, true)
 		p.logger().Debug("trackcache: hit", "id", id)
 		track := p.hydrateTrackThumb(ctx, ref, p.trackFor(ref, nil))
+		// A cached track may have gained art or an album since it was stored,
+		// so the pair is refreshed on every hit. PutMeta keeps the download
+		// time, so this does not reorder the cached list.
+		if err := p.tracks.PutMeta(id, ytmCacheMeta(ref, track)); err != nil {
+			p.logger().Debug("trackcache: meta write failed", "id", id, "error", err)
+		}
 		src := ytmSourceMeta(track)
 		var infoMu sync.Mutex
 		var openedInfo core.StreamInfo
@@ -905,6 +911,7 @@ func (p *ytmProvider) Open(ctx context.Context, ref string) (provider.Source, er
 	}
 
 	buf := trackcache.NewStreamBuffer(id, p.tracks, p.logger())
+	buf.SetMeta(ytmCacheMeta(ref, track))
 	if contentLen > 0 {
 		buf.SetTotal(contentLen)
 	}
@@ -1064,6 +1071,7 @@ func (p *ytmProvider) fetchRemoteDecoder(ctx context.Context, stop <-chan struct
 		return nil, fmt.Errorf("ytm: no audio format for %s", id)
 	}
 	buf := trackcache.NewStreamBuffer(id, p.tracks, p.logger())
+	buf.SetMeta(ytmCacheMeta(ref, p.trackFor(ref, nil)))
 	if err := buf.InitFile(); err != nil {
 		buf.Finish(err)
 

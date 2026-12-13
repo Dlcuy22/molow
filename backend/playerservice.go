@@ -1286,9 +1286,9 @@ func (s *PlayerService) SearchYTMSongs(query string) ([]YTMResult, error) {
 
 // InsertNextYTM splices a YouTube Music track after the current track, or starts playback if idle.
 func (s *PlayerService) InsertNextYTM(videoID string) error {
-	ref := ytmRef(videoID)
-	if ref == ytmRefPrefix {
-		return fmt.Errorf("ytm: no track id")
+	ref, err := s.ytmScopedRef(videoID)
+	if err != nil {
+		return err
 	}
 
 	return s.command(func() error {
@@ -1303,19 +1303,67 @@ func (s *PlayerService) InsertNextYTM(videoID string) error {
 
 // QueueAndPlayYTM inserts a YouTube Music track after the current one and plays it immediately.
 func (s *PlayerService) QueueAndPlayYTM(videoID string) error {
-	ref := ytmRef(videoID)
-	if ref == ytmRefPrefix {
-		return fmt.Errorf("ytm: no track id")
+	ref, err := s.ytmScopedRef(videoID)
+	if err != nil {
+		return err
 	}
 
 	return s.queueAndPlayRefs([]string{ref})
 }
 
+// ytmScopeLibrary names the library a palette or playlist action should scope
+// its refs to. The open library wins when it is a YouTube Music library.
+// Otherwise a single YouTube Music library is used, so a ref stays
+// attributable; with several candidates there is no safe guess and the ref
+// stays unscoped.
+func (s *PlayerService) ytmScopeLibrary() string {
+	if active := s.activeLibrary(); active != "" {
+		if src, ok := s.librarySource(active); ok {
+			if _, isYTM := src.(*ytmSource); isYTM {
+				return active
+			}
+		}
+	}
+	store, ok := s.libraryStore()
+	if !ok {
+		return ""
+	}
+	rows, err := store.Libraries()
+	if err != nil {
+		return ""
+	}
+	found := ""
+	for _, row := range rows {
+		if row.Kind != library.KindYTM {
+			continue
+		}
+		if found != "" {
+			return ""
+		}
+		found = row.ID
+	}
+
+	return found
+}
+
+// ytmScopedRef builds the playable reference used by queueing entry points.
+// Search results carry no library, so it is resolved here, once, at the point
+// the track enters the queue.
+func (s *PlayerService) ytmScopedRef(videoID string) (string, error) {
+	ref := ytmRef(videoID)
+	id := ytmID(ref)
+	if id == "" {
+		return "", fmt.Errorf("ytm: no track id")
+	}
+
+	return library.ScopedRemoteRef(library.KindYTM, s.ytmScopeLibrary(), id), nil
+}
+
 // AppendYTM adds a YouTube Music track to the end of the queue without changing playback.
 func (s *PlayerService) AppendYTM(videoID string) error {
-	ref := ytmRef(videoID)
-	if ref == ytmRefPrefix {
-		return fmt.Errorf("ytm: no track id")
+	ref, err := s.ytmScopedRef(videoID)
+	if err != nil {
+		return err
 	}
 
 	return s.command(func() error {
@@ -1325,9 +1373,9 @@ func (s *PlayerService) AppendYTM(videoID string) error {
 
 // PlayYTMNow replaces the queue with one YouTube Music track and plays it immediately.
 func (s *PlayerService) PlayYTMNow(videoID string) error {
-	ref := ytmRef(videoID)
-	if ref == ytmRefPrefix {
-		return fmt.Errorf("ytm: no track id")
+	ref, err := s.ytmScopedRef(videoID)
+	if err != nil {
+		return err
 	}
 	s.autoMix.resetMix()
 
@@ -1349,6 +1397,7 @@ func (s *PlayerService) AddYTMPlaylist(input string) error {
 		return fmt.Errorf("ytm: playlist has no playable tracks")
 	}
 
+	scope := s.ytmScopeLibrary()
 	refs := make([]string, 0, len(results))
 	for _, r := range results {
 		// Preload track metadata so queue rows show titles and art before playback.
@@ -1362,7 +1411,7 @@ func (s *PlayerService) AddYTMPlaylist(input string) error {
 			ArtistID:     r.ArtistID,
 			MediaKind:    r.mediaKind,
 		})
-		refs = append(refs, ytmRef(r.VideoID))
+		refs = append(refs, library.ScopedRemoteRef(library.KindYTM, scope, r.VideoID))
 	}
 
 	return s.command(func() error {
@@ -2345,6 +2394,17 @@ func (s *PlayerService) queueRows(paths []string, active int) []QueueRow {
 			if _, ok := s.ytm.lookup(p); !ok {
 				if cat, found := s.catalogYTMTrack(p); found {
 					s.ytm.put(cat)
+				} else if meta, found := s.cachedMeta(ytmID(p)); found {
+					s.ytm.put(ytmTrack{
+						ID:           meta.NativeID,
+						Title:        meta.Title,
+						Artist:       meta.Artist,
+						Album:        meta.Album,
+						DurationMs:   meta.DurationMs,
+						CoverID:      meta.CoverID,
+						ThumbnailURL: meta.ThumbnailURL,
+						MediaKind:    meta.MediaKind,
+					})
 				}
 			}
 			rows[i] = ytmQueueRow(i, p, active, s.ytm)
@@ -2358,6 +2418,11 @@ func (s *PlayerService) queueRows(paths []string, active int) []QueueRow {
 				row.Artist = tr.Artist
 				row.Album = tr.Album
 				row.CoverID = tr.CoverID
+			} else if meta, ok := s.cachedMeta(navidromeStableHash(p)); ok {
+				row.Title = meta.Title
+				row.Artist = meta.Artist
+				row.Album = meta.Album
+				row.CoverID = meta.CoverID
 			}
 			s.recordCoverHint(row.CoverID, row.Path)
 			rows[i] = row
@@ -2403,6 +2468,17 @@ func (s *PlayerService) lookupCoverHint(coverID string) string {
 	s.coverHintsMu.Lock()
 	defer s.coverHintsMu.Unlock()
 	return s.coverHints[coverID]
+}
+
+// cachedMeta reads a cache pair for a queue row. It is the fallback when the
+// catalogue has no row for a track that is cached on disk, so a queue built
+// after a restart still shows a title instead of a reference.
+func (s *PlayerService) cachedMeta(key string) (trackcache.Meta, bool) {
+	if s == nil || s.tracks == nil || key == "" {
+		return trackcache.Meta{}, false
+	}
+
+	return s.tracks.Meta(key)
 }
 
 // ytmQueueRow builds a QueueRow from cached YouTube Music metadata.

@@ -166,6 +166,13 @@ func TestYTMCachedAACReportsDuration(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "abc123.webm"), aacFixtureBytes(t), 0o644); err != nil {
 		t.Fatalf("cache fixture: %v", err)
 	}
+	// A cached file without its pair is purged on open, so the fixture needs both.
+	if err := os.MkdirAll(filepath.Join(dir, "meta"), 0o755); err != nil {
+		t.Fatalf("cache fixture: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "meta", "abc123.json"), []byte(`{"ref":"ytm:abc123","nativeId":"abc123"}`), 0o644); err != nil {
+		t.Fatalf("cache fixture: %v", err)
+	}
 	tracks, err := trackcache.Open(dir, 1<<20)
 	if err != nil {
 		t.Fatalf("trackcache: %v", err)
@@ -234,11 +241,11 @@ func TestYTMUndecodableBodyIsNotCached(t *testing.T) {
 	if tracks.Has("abc123") {
 		t.Fatal("an undecodable body was cached")
 	}
-	entries, err := os.ReadDir(dir)
+	audio, err := filepath.Glob(filepath.Join(dir, "*.webm"))
 	if err != nil {
 		t.Fatalf("read the cache dir: %v", err)
 	}
-	if len(entries) != 0 {
-		t.Fatalf("cache dir holds %d files, want none", len(entries))
+	if len(audio) != 0 {
+		t.Fatalf("cache dir holds %d audio files, want none", len(audio))
 	}
 }

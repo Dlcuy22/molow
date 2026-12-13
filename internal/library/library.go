@@ -147,6 +147,9 @@ type Playlist struct {
 	CustomCover bool     `json:"customCover,omitempty"`
 	CoverIDs    []string `json:"coverIds,omitempty"`
 	Owned       bool     `json:"owned"`
+	// Virtual marks a list the app builds on read, such as the tracks cached
+	// on this device. It is never stored, and every write must be refused.
+	Virtual bool `json:"virtual,omitempty"`
 }
 
 // RemoteRef is the unscoped playable reference of a remote track:

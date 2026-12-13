@@ -140,6 +140,12 @@ export interface Playlist {
     "customCover"?: boolean;
     "coverIds"?: string[] | null;
     "owned": boolean;
+
+    /**
+     * Virtual marks a list the app builds on read, such as the tracks cached
+     * on this device. It is never stored, and every write must be refused.
+     */
+    "virtual"?: boolean;
 }
 
 /**

@@ -295,6 +295,14 @@ func (s *PlayerService) pruneOrphanArtwork() {
 			protected[cid] = struct{}{}
 		}
 	}
+	// Pairs are the only reference for covers of uncatalogued cached tracks.
+	if s.tracks != nil {
+		for _, entry := range s.tracks.Entries() {
+			if entry.Meta.CoverID != "" {
+				protected[entry.Meta.CoverID] = struct{}{}
+			}
+		}
+	}
 	removed, err := s.art.Prune(protected, artwork.DefaultOrphanMaxBytes)
 	if err != nil {
 		s.logger().Warn("artwork: prune error", "removed", removed, "error", err)

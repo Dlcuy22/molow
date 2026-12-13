@@ -1,9 +1,15 @@
 package backend
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+
+	ytm "github.com/dlcuy22/ytm-go"
 
 	"github.com/dlcuy22/molow/internal/library"
 	"github.com/dlcuy22/molow/internal/trackcache"
@@ -109,6 +115,109 @@ func TestCachedPlaylistAppearsInThePlaylistsTab(t *testing.T) {
 	}
 	if len(tracks.Shelves) != 1 || len(tracks.Shelves[0].Items) != 1 {
 		t.Fatalf("cached playlist page = %+v", tracks)
+	}
+}
+
+func TestCachedPlaylistPageDownloadsMissingCovers(t *testing.T) {
+	svc, _ := newYTMTestService(t)
+	store, dir := newCacheTestStore(t)
+	svc.tracks = store
+
+	coverBytes := testCoverBytes(t)
+	wantCover, err := svc.art.Put(coverBytes)
+	if err != nil || wantCover == "" {
+		t.Fatalf("art.Put = (%q, %v)", wantCover, err)
+	}
+
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write(coverBytes)
+	}))
+	t.Cleanup(srv.Close)
+
+	// Both pairs name the same URL: one has no cover id, one's file is gone.
+	commitCachedTrack(t, store, dir, "va", trackcache.Meta{
+		Ref: "ytm:libA:va", LibraryID: "libA", Kind: "ytm", NativeID: "va", Title: "First",
+	})
+	commitCachedTrack(t, store, dir, "vb", trackcache.Meta{
+		Ref:          "ytm:libA:vb",
+		LibraryID:    "libA",
+		Kind:         "ytm",
+		NativeID:     "vb",
+		Title:        "Second",
+		CoverID:      "gone",
+		ThumbnailURL: srv.URL + "/cover.jpg",
+	})
+	if err := store.PutMeta("va", trackcache.Meta{Ref: "ytm:libA:va", ThumbnailURL: srv.URL + "/cover.jpg"}); err != nil {
+		t.Fatal(err)
+	}
+
+	page := svc.cachedPlaylistPage("libA")
+	items := page.Shelves[0].Items
+	if len(items) != 2 {
+		t.Fatalf("items = %d, want 2", len(items))
+	}
+	for _, item := range items {
+		if item.CoverID != wantCover {
+			t.Fatalf("row %s CoverID = %q, want the downloaded cover %q", item.Ref, item.CoverID, wantCover)
+		}
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("thumbnail fetches = %d, want one shared fetch", hits.Load())
+	}
+	for _, key := range []string{"va", "vb"} {
+		meta, ok := store.Meta(key)
+		if !ok || meta.CoverID != wantCover {
+			t.Fatalf("pair %s after open = (%+v, %v), want the cover persisted", key, meta, ok)
+		}
+	}
+
+	_ = svc.cachedPlaylistPage("libA")
+	if hits.Load() != 1 {
+		t.Fatalf("second open fetched again: hits = %d", hits.Load())
+	}
+}
+
+func TestCachedPlaylistPageLearnsMissingYTMThumbs(t *testing.T) {
+	svc, _ := newYTMTestService(t)
+	store, dir := newCacheTestStore(t)
+	svc.tracks = store
+
+	coverBytes := testCoverBytes(t)
+	wantCover, err := svc.art.Put(coverBytes)
+	if err != nil || wantCover == "" {
+		t.Fatalf("art.Put = (%q, %v)", wantCover, err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(coverBytes)
+	}))
+	t.Cleanup(srv.Close)
+
+	svc.ytmProv.loadSong = func(_ context.Context, id string) (*ytm.Song, error) {
+		return &ytm.Song{
+			ID:        id,
+			Album:     &ytm.Playlist{Name: "Learned Album"},
+			Thumbnail: ytm.NewThumbnailProviderFromURL(srv.URL + "/cover.jpg"),
+		}, nil
+	}
+
+	libID, err := svc.ensureYTMLibrary(&Credentials{CookieHeader: "SAPISID=s; SID=id", ChannelID: "UClearn", Name: "Learn"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitCachedTrack(t, store, dir, "va", trackcache.Meta{
+		Ref: library.ScopedRemoteRef(library.KindYTM, libID, "va"), LibraryID: libID, Kind: "ytm", NativeID: "va", Title: "First",
+	})
+
+	page := svc.cachedPlaylistPage(libID)
+	items := page.Shelves[0].Items
+	if len(items) != 1 || items[0].CoverID != wantCover {
+		t.Fatalf("items = %+v, want the learned cover", items)
+	}
+	meta, ok := store.Meta("va")
+	if !ok || meta.CoverID != wantCover || meta.ThumbnailURL != srv.URL+"/cover.jpg" || meta.Album != "Learned Album" {
+		t.Fatalf("pair after open = (%+v, %v), want url, album, and cover persisted", meta, ok)
 	}
 }
 

@@ -41,6 +41,7 @@ const EVENT_FRAME = "molo:spectrum";
 const EVENT_EFFECT_METERS = "molo:effect-meters";
 const EVENT_SETTINGS = "molo:settings";
 const EVENT_WINDOW_MINIMIZED = "molo:window-minimized";
+const EVENT_CONNECTION_FAILED = "molo:connection-failed";
 
 /** Empty is the honest initial state: nothing is playing and nothing is queued. */
 export const EMPTY: Snapshot = {
@@ -71,6 +72,7 @@ export const EMPTY: Snapshot = {
   upNext: [],
   autoMixDisabled: false,
   autoMixLoading: false,
+  retrying: false,
   hasVideo: false,
   seekLoading: false,
   seekTargetMs: 0,
@@ -79,6 +81,10 @@ export const EMPTY: Snapshot = {
 };
 
 export const player = writable<Snapshot>(EMPTY);
+
+/** connectionFailed is set when resolve retries exhaust on a connectivity
+ *  error. The modal host clears it on dismiss. */
+export const connectionFailed = writable<boolean>(false);
 export const options = writable<Options>({ codecs: [], backends: [], effects: [] });
 export const spectrumConfig = writable<SpectrumConfig>({
   bars: 150,
@@ -527,6 +533,9 @@ export function connect(): () => void {
   const offWindowMinimized = Events.On(EVENT_WINDOW_MINIMIZED, (ev) => {
     windowMinimized.set(Boolean(ev.data));
   });
+  const offConnectionFailed = Events.On(EVENT_CONNECTION_FAILED, () => {
+    connectionFailed.set(true);
+  });
 
   // The first read catches up on anything the engine did before the listener
   // was attached.
@@ -595,6 +604,7 @@ export function connect(): () => void {
     offMeters();
     offSettings();
     offWindowMinimized();
+    offConnectionFailed();
   };
 }
 

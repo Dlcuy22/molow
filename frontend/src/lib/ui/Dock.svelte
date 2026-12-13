@@ -63,6 +63,7 @@ import { showShuffleToast } from "../shuffle";
 
   const volume = $derived(Math.round(snap.volume * 100));
   const seekLoading = $derived(Boolean(snap.seekLoading));
+  const retrying = $derived(Boolean(snap.retrying));
   const activePosition = $derived(
     seekLoading && snap.seekTargetMs >= 0 ? snap.seekTargetMs : snap.position,
   );
@@ -135,6 +136,15 @@ import { showShuffleToast } from "../shuffle";
             {downloadProgress}
           </span>
         {/if}
+      {:else if retrying}
+        <div
+          class="grid size-full place-items-center text-fg"
+          role="status"
+          aria-live="polite"
+          aria-label="Retrying connection"
+        >
+          <LoadingSpinner inline size={simplePlay ? 22 : 20} />
+        </div>
       {:else}
         <button
           class={simplePlay

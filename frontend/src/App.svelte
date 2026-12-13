@@ -13,6 +13,7 @@
     commands,
     player,
     appSettings,
+    connectionFailed,
     sessionState,
     spectrumConfig,
     waitForSettingsSave,
@@ -103,6 +104,7 @@
   import RenameDialog from "./lib/ui/RenameDialog.svelte";
   import ConfirmDialog from "./lib/ui/ConfirmDialog.svelte";
   import ErrorModal, { isBotCheckError } from "./lib/ui/ErrorModal.svelte";
+  import Modal from "./lib/ui/Modal.svelte";
   import ShortcutsModal from "./lib/ui/ShortcutsModal.svelte";
   import {
     authDialog,
@@ -1612,4 +1614,12 @@
 
 {#if ipFlagErrorOpen}
   <ErrorModal onclose={() => (ipFlagErrorOpen = false)} />
+{/if}
+
+{#if $connectionFailed}
+  <Modal
+    title="Connection problem"
+    body="Can't connect to the YTM library. Your internet may be the problem."
+    onclose={() => connectionFailed.set(false)}
+  />
 {/if}

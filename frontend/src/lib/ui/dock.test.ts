@@ -31,6 +31,7 @@ const emptySnap: Snapshot = {
   upNext: [],
   autoMixDisabled: false,
   autoMixLoading: false,
+  retrying: false,
   hasVideo: false,
   seekLoading: false,
   seekTargetMs: 0,
@@ -76,6 +77,25 @@ describe("Dock", () => {
 
     expect(body).toContain('aria-label="Buffering seek target"');
     expect(body).toContain("12.0 / 44.0 MB");
+    expect(body).not.toContain('aria-label="Pause"');
+    expect(body).not.toContain('aria-label="Play"');
+  });
+
+  it("replaces play/pause with a spinner while connection retries run", () => {
+    const { body } = render(Dock, {
+      props: {
+        snap: {
+          ...emptySnap,
+          state: "playing",
+          path: "ytm:lib1:song1",
+          duration: 240_000,
+          retrying: true,
+        },
+        simpleUISupported: false,
+      },
+    });
+
+    expect(body).toContain('aria-label="Retrying connection"');
     expect(body).not.toContain('aria-label="Pause"');
     expect(body).not.toContain('aria-label="Play"');
   });

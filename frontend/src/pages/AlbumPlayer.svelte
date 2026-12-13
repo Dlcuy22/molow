@@ -111,6 +111,7 @@ import { showShuffleToast } from "../lib/shuffle";
   const autoMixLoading = $derived(snap.autoMixLoading ?? false);
   const duration = $derived(snap.duration > 0 ? snap.duration : 0);
   const seekLoading = $derived(Boolean(snap.seekLoading));
+  const retrying = $derived(Boolean(snap.retrying));
   let lyricSeekHold = $state<{ path: string; targetMs: number } | null>(null);
   const activeSeekTargetMs = $derived(
     lyricSeekHold !== null && lyricSeekHold.path === snap.path
@@ -1472,6 +1473,15 @@ import { showShuffleToast } from "../lib/shuffle";
                 {downloadProgress}
               </span>
             {/if}
+          {:else if retrying}
+            <div
+              class="grid size-full place-items-center text-fg"
+              role="status"
+              aria-live="polite"
+              aria-label="Retrying connection"
+            >
+              <LoadingSpinner inline size={inlineVideo ? 26 : 22} />
+            </div>
           {:else}
             <button
               class="dock-btn dock-chip grid size-[1.65em] place-items-center rounded-md text-fg transition-colors disabled:text-disabled"

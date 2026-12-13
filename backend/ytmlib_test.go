@@ -827,6 +827,73 @@ func TestYTMSyncLikedMusicOrderLikesReconcileAndOrphanAlbumPrune(t *testing.T) {
 	}
 }
 
+// TestYTMSyncLikedMusicTrustsCompleteLM pins the v1.9.1 wiring: a complete
+// LM response is the full list on its own, and the liked-videos browse
+// endpoint only fills in when LM reports incomplete.
+func TestYTMSyncLikedMusicTrustsCompleteLM(t *testing.T) {
+	svc, store := newYTMTestService(t)
+	creds := &Credentials{CookieHeader: "SAPISID=s; SID=id", ChannelID: "UCtrust", Name: "Trust"}
+
+	lmComplete := true
+	svc.ytmOpsOverride = func(ops *ytmAccountOps) {
+		ops.loadLikedPlaylist = func(context.Context) ([]YTMResult, bool, error) {
+			return []YTMResult{
+				{VideoID: "vidA", Title: "A", Artist: "Art", Kind: "Song", Playable: true},
+				{VideoID: "vidB", Title: "B", Artist: "Art", Kind: "Song", Playable: true},
+			}, lmComplete, nil
+		}
+		ops.getLikedSongs = func(context.Context) ([]ytm.Song, *ytm.BuiltInContinuation, error) {
+			return []ytm.Song{{ID: "vidB", Name: "B"}, {ID: "vidC", Name: "C"}}, nil, nil
+		}
+		ops.getLikedSongsCont = func(context.Context, string) ([]ytm.Song, *ytm.BuiltInContinuation, error) {
+			return nil, nil, nil
+		}
+		ops.getLibraryPlaylists = func(context.Context) ([]ytm.Playlist, *ytm.BuiltInContinuation, error) {
+			return []ytm.Playlist{{ID: "LM", Name: "Liked Music"}}, nil, nil
+		}
+	}
+
+	libID, err := svc.ensureYTMLibrary(creds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := svc.libs[libID].(*ytmSource)
+
+	ids := func() []string {
+		lm, ok, err := store.PlaylistByRemoteID(libID, "LM")
+		if err != nil || !ok {
+			t.Fatalf("PlaylistByRemoteID(LM) = (%+v, %v, %v)", lm, ok, err)
+		}
+		rows, err := store.PlaylistTracks(lm.ID, 10, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := make([]string, len(rows))
+		for i, r := range rows {
+			out[i] = r.NativeID
+		}
+		return out
+	}
+
+	// Complete LM wins alone: vidC exists only in the browse endpoint and
+	// must not be merged in.
+	if _, err := src.syncStage1(context.Background()); err != nil {
+		t.Fatalf("syncStage1 complete: %v", err)
+	}
+	if got := ids(); len(got) != 2 || got[0] != "vidA" || got[1] != "vidB" {
+		t.Fatalf("complete LM tracks = %v, want [vidA vidB]", got)
+	}
+
+	// Incomplete LM falls back to the browse endpoint, deduped in LM order.
+	lmComplete = false
+	if _, err := src.syncStage1(context.Background()); err != nil {
+		t.Fatalf("syncStage1 incomplete: %v", err)
+	}
+	if got := ids(); len(got) != 3 || got[0] != "vidA" || got[1] != "vidB" || got[2] != "vidC" {
+		t.Fatalf("incomplete LM tracks = %v, want [vidA vidB vidC]", got)
+	}
+}
+
 func TestYTMPlaylistFeedServesCachedWhileRevalidating(t *testing.T) {
 	svc, store := newYTMTestService(t)
 	creds := &Credentials{CookieHeader: "SAPISID=s; SID=id", ChannelID: "UCswr", Name: "Cache First"}

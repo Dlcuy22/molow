@@ -1182,6 +1182,10 @@ func (y *ytmSource) syncLikedSongs(ctx context.Context, ops ytmAccountOps) error
 			return err
 		}
 		appendResults(lmRows)
+		// ytm-go pages LM continuations with account auth since v1.9.1, so a
+		// complete LM response is the full list and is trusted as-is. The
+		// liked-videos browse endpoint only fills in when LM came back
+		// incomplete or empty.
 		if !lmComplete {
 			complete = false
 			if len(rows) < ytmMaxLikedSongs {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import ArrowLeft from "phosphor-svelte/lib/ArrowLeft";
   import CaretDown from "phosphor-svelte/lib/CaretDown";
   import DotsThreeVertical from "phosphor-svelte/lib/DotsThreeVertical";
@@ -22,6 +23,7 @@
     type PlaylistSort,
   } from "../playlist-view";
   import Cover from "./Cover.svelte";
+  import { computeVirtualRange, rowScrollTopForCenter, type VirtualRange } from "./album-player-queue";
   import LoadingSpinner from "./LoadingSpinner.svelte";
   import { openContextMenu } from "./context-menu.svelte";
 
@@ -67,6 +69,13 @@
 
   let sortBy = $state<PlaylistSort>("order");
   let sortOpen = $state(false);
+  // Row step is 54px: a 52px row (40px cover plus 12px vertical padding) and a
+  // 2px gap. computeVirtualRange defaults to the queue step, which matches.
+  const ROW_STEP = 54;
+  let listEl: HTMLDivElement | undefined = $state();
+  let range = $state<VirtualRange>(computeVirtualRange(untrack(() => tracks.length), 0, 0, ROW_STEP));
+  let lastSort: PlaylistSort | undefined = undefined;
+  let centeredPath = $state("");
 
   const isAlbum = $derived(playlist.album !== undefined);
   const isArtist = $derived(playlist.artist !== undefined);
@@ -148,6 +157,88 @@
       playlist,
     });
   }
+
+  const visibleTracks = $derived(sortedTracks.slice(range.start, range.end));
+
+  function syncRange(total: number) {
+    const next = computeVirtualRange(total, listEl?.scrollTop ?? 0, listEl?.clientHeight ?? 0, ROW_STEP);
+    if (
+      next.start !== range.start ||
+      next.end !== range.end ||
+      next.topPad !== range.topPad ||
+      next.bottomPad !== range.bottomPad
+    ) {
+      range = next;
+    }
+  }
+
+  $effect(() => {
+    const total = sortedTracks.length;
+    const list = listEl;
+    if (!list) {
+      syncRange(total);
+      return;
+    }
+    let rafId: number | undefined;
+    const update = () => syncRange(total);
+    const scheduleUpdate = () => {
+      if (rafId !== undefined) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = undefined;
+        update();
+      });
+    };
+    update();
+    list.addEventListener("scroll", scheduleUpdate, { passive: true });
+    let ro: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(scheduleUpdate);
+      ro.observe(list);
+    }
+    return () => {
+      list.removeEventListener("scroll", scheduleUpdate);
+      ro?.disconnect();
+      if (rafId !== undefined) cancelAnimationFrame(rafId);
+    };
+  });
+
+  // A sort change reorders rows, so the old scroll offset no longer points at
+  // the same track. Jump back to the top instead of leaving a blank window.
+  $effect(() => {
+    if (lastSort === undefined) {
+      lastSort = sortBy;
+      return;
+    }
+    if (lastSort !== sortBy) {
+      lastSort = sortBy;
+      if (listEl) {
+        listEl.scrollTop = 0;
+      }
+      syncRange(sortedTracks.length);
+    }
+  });
+
+  // On open, center the playing track when one is already known. Only the
+  // first sighting of a path centers, so later track changes do not yank the
+  // scroll position while the user is browsing.
+  $effect(() => {
+    const path = currentPath;
+    if (path === "" || path === centeredPath) {
+      return;
+    }
+    centeredPath = path;
+    const list = listEl;
+    if (!list) {
+      return;
+    }
+    const idx = sortedTracks.findIndex((t) => t.ref === path);
+    if (idx < 0) {
+      return;
+    }
+    const top = rowScrollTopForCenter(idx, sortedTracks.length, list.clientHeight, ROW_STEP, ROW_STEP - 2);
+    list.scrollTop = top;
+    syncRange(sortedTracks.length);
+  });
 
   function openTrackMenu(e: MouseEvent, track: Track) {
     openContextMenu(e, {
@@ -293,7 +384,7 @@
         {/if}
       </div>
 
-      <div class="scroll-thin min-h-0 flex-1 overflow-y-auto pb-6 pr-1 @max-[680px]:overflow-visible">
+      <div bind:this={listEl} class="scroll-thin min-h-0 flex-1 overflow-y-auto pb-6 pr-1 @max-[680px]:overflow-visible">
         {#if loading && tracks.length === 0}
           <div class="flex h-full min-h-[200px] items-center justify-center">
             <LoadingSpinner label="Sit back while it loads..." />
@@ -326,14 +417,15 @@
             </button>
           </div>
         {:else}
-          <ul class="flex flex-col gap-0.5" role="list">
-            {#each sortedTracks as track, i (track.ref + ":" + i)}
+          <ul class="flex flex-col gap-0.5" role="list" style="padding-top: {range.topPad}px; padding-bottom: {range.bottomPad}px;">
+            {#each visibleTracks as track, localIdx (track.ref + ":" + (range.start + localIdx))}
+              {@const i = range.start + localIdx}
               {@const active = currentPath !== "" && track.ref === currentPath}
               {@const artistLabel = displayArtist(track.artist)}
               {@const meta = subtitle(artistLabel, track.album)}
               {@const ytmArtistClickable = Boolean(onopenTrackArtist && track.ref.startsWith("ytm:") && artistLabel)}
               <li
-                class="group flex items-center gap-3 rounded-md px-2 py-1.5 transition-colors {active
+                class="group flex h-[52px] shrink-0 items-center gap-3 rounded-md px-2 py-1.5 transition-colors {active
                   ? 'bg-selected'
                   : 'hover:bg-hover'}"
                 oncontextmenu={(e) => openTrackMenu(e, track)}

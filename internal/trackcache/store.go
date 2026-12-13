@@ -80,9 +80,12 @@ type Store struct {
 	mu         sync.Mutex
 	maxBytes   int64
 	totalBytes int64
-	order      *list.List // front = MRU, back = LRU
-	items      map[string]*list.Element
-	inUse      map[string]int
+	// lastCachedAt is the newest download timestamp handed out. It only moves
+	// under mu, so pair timestamps stay strictly increasing.
+	lastCachedAt int64
+	order        *list.List // front = MRU, back = LRU
+	items        map[string]*list.Element
+	inUse        map[string]int
 
 	now func() time.Time
 }
@@ -137,6 +140,11 @@ func Open(dir string, maxBytes int64) (*Store, error) {
 	pairs, err := s.loadPairs()
 	if err != nil {
 		return nil, err
+	}
+	for _, meta := range pairs {
+		if meta.CachedAt > s.lastCachedAt {
+			s.lastCachedAt = meta.CachedAt
+		}
 	}
 
 	dirEntries, err := os.ReadDir(dir)
@@ -508,6 +516,20 @@ func (s *Store) commitLocked(key, ext, tmpPath string, size int64, meta *Meta) (
 	return true, nil
 }
 
+// nextCachedAtLocked returns a download timestamp strictly greater than any
+// the store has handed out or loaded. Two commits inside one millisecond would
+// otherwise share a timestamp and fall back to key order, so the second
+// download would not sort first. The caller must hold mu.
+func (s *Store) nextCachedAtLocked() int64 {
+	now := s.now().UnixMilli()
+	if now <= s.lastCachedAt {
+		now = s.lastCachedAt + 1
+	}
+	s.lastCachedAt = now
+
+	return now
+}
+
 // metaForCommitLocked resolves what a commit should persist. A nil request on a
 // replacement keeps whatever pair the entry already had, so an audio-only
 // rewrite cannot erase metadata. A fresh pair takes the current time unless it
@@ -527,7 +549,7 @@ func (s *Store) metaForCommitLocked(elem *list.Element, replacing bool, meta *Me
 			out.CachedAt = ent.meta.CachedAt
 		}
 		if out.CachedAt <= 0 {
-			out.CachedAt = s.now().UnixMilli()
+			out.CachedAt = s.nextCachedAtLocked()
 		}
 
 		return out, true
@@ -537,7 +559,7 @@ func (s *Store) metaForCommitLocked(elem *list.Element, replacing bool, meta *Me
 	}
 	out := *meta
 	if out.CachedAt <= 0 {
-		out.CachedAt = s.now().UnixMilli()
+		out.CachedAt = s.nextCachedAtLocked()
 	}
 
 	return out, true
@@ -627,7 +649,7 @@ func (s *Store) PutMeta(key string, meta Meta) error {
 		meta = mergeMeta(ent.meta, meta)
 	}
 	if meta.CachedAt <= 0 {
-		meta.CachedAt = s.now().UnixMilli()
+		meta.CachedAt = s.nextCachedAtLocked()
 	}
 	if err := writeMetaFile(s.metaPath(key), meta); err != nil {
 		return err

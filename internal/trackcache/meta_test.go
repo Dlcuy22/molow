@@ -71,6 +71,36 @@ func TestCommitWritesPairAndEntriesSortNewestFirst(t *testing.T) {
 	}
 }
 
+func TestSameMillisecondCommitsStillOrderByDownload(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A frozen clock forces both commits into one millisecond, which is what a
+	// fast machine does to two small test files.
+	fixed := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return fixed }
+
+	first := writeTmpFile(t, dir, "a.tmp1", []byte("aaaa"))
+	if ok, err := s.CommitFileExtMeta("vidA", ".webm", first, &Meta{Ref: "ytm:vidA"}); err != nil || !ok {
+		t.Fatalf("commit A = (%v, %v)", ok, err)
+	}
+	second := writeTmpFile(t, dir, "b.tmp2", []byte("bbbb"))
+	if ok, err := s.CommitFileExtMeta("vidB", ".webm", second, &Meta{Ref: "ytm:vidB"}); err != nil || !ok {
+		t.Fatalf("commit B = (%v, %v)", ok, err)
+	}
+
+	entries := s.Entries()
+	if len(entries) != 2 || entries[0].Key != "vidB" || entries[1].Key != "vidA" {
+		t.Fatalf("Entries() = %v, want the later download first", entries)
+	}
+	if entries[0].Meta.CachedAt <= entries[1].Meta.CachedAt {
+		t.Fatalf("CachedAt values = %d, %d, want strictly increasing",
+			entries[1].Meta.CachedAt, entries[0].Meta.CachedAt)
+	}
+}
+
 func TestPutMetaKeepsDownloadTimeAndRewrites(t *testing.T) {
 	dir := t.TempDir()
 	s, err := Open(dir, 1<<20)

@@ -80,7 +80,12 @@
   import { percent } from "./lib/format";
   import { installKeyboard, shouldIgnoreTarget, type ShortcutAction } from "./lib/shortcuts";
   import { showToast } from "./lib/toast";
-  import { muted, toggleMute, volume, volumeBy, VOLUME_STEP } from "./lib/volume";
+  import { muted, toggleMute, volume, volumeBy } from "./lib/volume";
+  import {
+    normalizeVolumeAccelRampMs,
+    normalizeVolumeStep,
+    VolumeHoldController,
+  } from "./lib/volume-hold";
   import { nextShuffleTarget, showShuffleToast } from "./lib/shuffle";
   import { nextRepeatTarget, showRepeatToast, type RepeatMode } from "./lib/repeat";
   import { isPinned as isPinnedRow, togglePin as togglePinRows, type Pin } from "./lib/pins";
@@ -930,6 +935,23 @@
     });
   }
 
+  // A held volume key steps through this controller, so the first press
+  // applies at once and each accelerated tick updates the toast in place. The
+  // config provider reads the settings live, so the toggle, step, and ramp
+  // chosen in the panel apply without recreating the controller.
+  const volumeHold = new VolumeHoldController(
+    (delta) => {
+      volumeBy(delta);
+      showVolumeToast();
+    },
+    undefined,
+    () => ({
+      acceleration: $appSettings.playback.volumeStepAcceleration ?? true,
+      baseStep: normalizeVolumeStep($appSettings.playback.volumeStep),
+      rampMs: normalizeVolumeAccelRampMs($appSettings.playback.volumeAccelRampMs),
+    }),
+  );
+
   function showMuteToast() {
     const m = get(muted);
     showToast({
@@ -959,12 +981,12 @@
 
         return;
       case "volume-up":
-        volumeBy(VOLUME_STEP);
+        volumeBy(normalizeVolumeStep($appSettings.playback.volumeStep));
         showVolumeToast();
 
         return;
       case "volume-down":
-        volumeBy(-VOLUME_STEP);
+        volumeBy(-normalizeVolumeStep($appSettings.playback.volumeStep));
         showVolumeToast();
 
         return;
@@ -1057,8 +1079,8 @@
     }
   }
 
-  onMount(() =>
-    installKeyboard({
+  onMount(() => {
+    const stopKeyboard = installKeyboard({
       // The album player sheet is not a modal to the keyboard: it is the
       // playback view, so the playback keys belong to it. Only the surfaces
       // that actually take the keyboard (the palette, settings) gate it.
@@ -1071,8 +1093,16 @@
       openPalette,
       closePaletteOrSwitch,
       action,
-    }),
-  );
+      volumeKeyDown: (dir) => volumeHold.keyDown(dir),
+      volumeKeyUp: (dir) => volumeHold.keyUp(dir),
+      stopVolumeHold: () => volumeHold.stop(),
+    });
+
+    return () => {
+      stopKeyboard();
+      volumeHold.stop();
+    };
+  });
 </script>
 
 <svelte:window

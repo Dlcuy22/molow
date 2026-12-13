@@ -142,6 +142,9 @@ export const appSettings = writable<AppSettings>({
     queueCoverBarsAccuracy: "partial",
     disableEffectsLevelMeter: false,
     videoQuality: "480p",
+    volumeStepAcceleration: true,
+    volumeStep: 5,
+    volumeAccelRampMs: 1500,
     lyrics: {
       providerPreset: "balanced",
       switchSelectAction: "select",

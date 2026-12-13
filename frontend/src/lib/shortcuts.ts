@@ -7,6 +7,8 @@
 // the matcher pure and DOM-free lets the keymap and the gates be tested without
 // a browser.
 
+import type { VolumeDirection } from "./volume-hold";
+
 export type ShortcutAction =
   | "play-pause"
   | "volume-up"
@@ -225,6 +227,17 @@ export interface ShortcutContext {
   openPalette(source: "queue" | "ytm", preview: boolean): void;
   closePaletteOrSwitch(source: "queue" | "ytm"): void;
   action(a: ShortcutAction): void;
+  /** volumeKeyDown takes a volume press when present. Volume actions route
+   *  here instead of action, and auto repeat keydowns route here too: the
+   *  hold ignores repeats in the held direction and drives its own steps,
+   *  so a held key accelerates instead of following the operating system
+   *  repeat rate. */
+  volumeKeyDown?(dir: VolumeDirection): void;
+  /** volumeKeyUp ends a volume hold for the released direction. */
+  volumeKeyUp?(dir: VolumeDirection): void;
+  /** stopVolumeHold ends any volume hold. Blur and hiding call it, because
+   *  a keyup never arrives for a key released outside the focused window. */
+  stopVolumeHold?(): void;
 }
 
 /** FocusEnv is the window state the gate reads, lifted out so the gate is
@@ -306,6 +319,13 @@ export function handleKeydown(
   ) {
     return true;
   }
+  if (action === "volume-up" || action === "volume-down") {
+    if (ctx.volumeKeyDown) {
+      ctx.volumeKeyDown(action === "volume-up" ? 1 : -1);
+
+      return true;
+    }
+  }
   ctx.action(action);
 
   return true;
@@ -374,9 +394,33 @@ function handleModalChord(e: KeydownEventLike, ctx: ShortcutContext): boolean {
 }
 
 /**
- * installKeyboard attaches the single window keydown listener and returns its
- * teardown. It only supplies the live window state; the decision lives in
- * handleKeydown, which a test can run without a browser.
+ * handleKeyup routes a released volume key to the hold. It matches the same
+ * table as keydown and reports whether it consumed the release, so the
+ * dispatch stays testable without a DOM. No other action needs keyup: the
+ * rest are single presses, and the latches ignore auto repeat on keydown.
+ */
+export function handleKeyup(e: ShortcutKeyEvent, ctx: ShortcutContext): boolean {
+  const action = matchShortcut(e);
+  if (action === "volume-up") {
+    ctx.volumeKeyUp?.(1);
+
+    return true;
+  }
+  if (action === "volume-down") {
+    ctx.volumeKeyUp?.(-1);
+
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * installKeyboard attaches the window keydown and keyup listeners and
+ * returns their teardown. It only supplies the live window state; the
+ * decisions live in handleKeydown and handleKeyup, which tests can run
+ * without a browser. Blur and hiding the window stop a volume hold, because
+ * the keyup for a key released outside the window never arrives.
  */
 export function installKeyboard(ctx: ShortcutContext): () => void {
   const onKey = (e: KeyboardEvent) => {
@@ -385,7 +429,26 @@ export function installKeyboard(ctx: ShortcutContext): () => void {
       visible: document.visibilityState === "visible",
     });
   };
+  const onKeyUp = (e: KeyboardEvent) => {
+    handleKeyup(e, ctx);
+  };
+  const stopHold = () => {
+    ctx.stopVolumeHold?.();
+  };
+  const onVisibility = () => {
+    if (document.visibilityState !== "visible") {
+      stopHold();
+    }
+  };
   window.addEventListener("keydown", onKey);
+  window.addEventListener("keyup", onKeyUp);
+  window.addEventListener("blur", stopHold);
+  document.addEventListener("visibilitychange", onVisibility);
 
-  return () => window.removeEventListener("keydown", onKey);
+  return () => {
+    window.removeEventListener("keydown", onKey);
+    window.removeEventListener("keyup", onKeyUp);
+    window.removeEventListener("blur", stopHold);
+    document.removeEventListener("visibilitychange", onVisibility);
+  };
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   handleKeydown,
+  handleKeyup,
   matchShortcut,
   shortcutFor,
   shouldIgnoreTarget,
@@ -461,6 +462,42 @@ describe("handleKeydown dispatch", () => {
     expect(repeated.prevented()).toBe(true);
   });
 
+  it("routes volume presses and their auto-repeat to the volume hold", () => {
+    const downs: number[] = [];
+    const actions: string[] = [];
+    const ctx = context({
+      volumeKeyDown: (dir) => downs.push(dir),
+      action: (a) => actions.push(a),
+    });
+    const first = press({ key: "ArrowUp", code: "ArrowUp" });
+    const repeated = press({ key: "ArrowUp", code: "ArrowUp", repeat: true });
+
+    expect(handleKeydown(first.e, ctx, focused)).toBe(true);
+    expect(handleKeydown(repeated.e, ctx, focused)).toBe(true);
+    expect(downs).toEqual([1, 1]);
+    expect(actions).toEqual([]);
+    expect(first.prevented()).toBe(true);
+    expect(repeated.prevented()).toBe(true);
+  });
+
+  it("routes volume-down to the hold as direction -1", () => {
+    const downs: number[] = [];
+    const ctx = context({ volumeKeyDown: (dir) => downs.push(dir) });
+    const { e } = press({ key: "ArrowDown", code: "ArrowDown" });
+
+    expect(handleKeydown(e, ctx, focused)).toBe(true);
+    expect(downs).toEqual([-1]);
+  });
+
+  it("falls back to action for volume when no hold is wired", () => {
+    const actions: string[] = [];
+    const ctx = context({ action: (a) => actions.push(a) });
+    const { e } = press({ key: "ArrowUp", code: "ArrowUp" });
+
+    expect(handleKeydown(e, ctx, focused)).toBe(true);
+    expect(actions).toEqual(["volume-up"]);
+  });
+
   it("ignores auto-repeat on held F for video-fullscreen", () => {
     const calls = recording();
     const first = press({ key: "f", code: "KeyF" });
@@ -471,5 +508,32 @@ describe("handleKeydown dispatch", () => {
     expect(handleKeydown(repeated.e, calls.ctx, focused)).toBe(true);
     expect(calls.actions).toEqual(["video-fullscreen"]);
     expect(repeated.prevented()).toBe(true);
+  });
+});
+
+describe("handleKeyup volume routing", () => {
+  it("routes a released volume key to the hold by direction", () => {
+    const ups: number[] = [];
+    const ctx = context({ volumeKeyUp: (dir) => ups.push(dir) });
+
+    expect(handleKeyup(key({ key: "ArrowUp", code: "ArrowUp" }), ctx)).toBe(true);
+    expect(handleKeyup(key({ key: "ArrowDown", code: "ArrowDown" }), ctx)).toBe(true);
+    expect(ups).toEqual([1, -1]);
+  });
+
+  it("routes the numpad volume keys from their code", () => {
+    const ups: number[] = [];
+    const ctx = context({ volumeKeyUp: (dir) => ups.push(dir) });
+
+    expect(handleKeyup(key({ key: "", code: "NumpadMultiply" }), ctx)).toBe(true);
+    expect(ups).toEqual([1]);
+  });
+
+  it("ignores releases that are not volume keys", () => {
+    const ups: number[] = [];
+    const ctx = context({ volumeKeyUp: (dir) => ups.push(dir) });
+
+    expect(handleKeyup(key({ key: "n", code: "KeyN" }), ctx)).toBe(false);
+    expect(ups).toEqual([]);
   });
 });

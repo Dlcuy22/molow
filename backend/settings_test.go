@@ -32,6 +32,9 @@ func TestAppSettingsRoundTrips(t *testing.T) {
 			NoLyricsBehaviour:      "stay",
 			QueueCoverBars:         false,
 			QueueCoverBarsAccuracy: "accurate",
+			VolumeStepAcceleration: false,
+			VolumeStep:             20,
+			VolumeAccelRampMs:      2500,
 		},
 		General: GeneralSettings{
 			VisualizerEnabled: false,
@@ -62,6 +65,15 @@ func TestAppSettingsRoundTrips(t *testing.T) {
 	}
 	if got.Playback.QueueCoverBarsAccuracy != want.Playback.QueueCoverBarsAccuracy {
 		t.Fatalf("loaded queueCoverBarsAccuracy = %q, want %q", got.Playback.QueueCoverBarsAccuracy, want.Playback.QueueCoverBarsAccuracy)
+	}
+	if got.Playback.VolumeStepAcceleration != want.Playback.VolumeStepAcceleration {
+		t.Fatalf("loaded volumeStepAcceleration = %v, want %v", got.Playback.VolumeStepAcceleration, want.Playback.VolumeStepAcceleration)
+	}
+	if got.Playback.VolumeStep != want.Playback.VolumeStep {
+		t.Fatalf("loaded volumeStep = %d, want %d", got.Playback.VolumeStep, want.Playback.VolumeStep)
+	}
+	if got.Playback.VolumeAccelRampMs != want.Playback.VolumeAccelRampMs {
+		t.Fatalf("loaded volumeAccelRampMs = %d, want %d", got.Playback.VolumeAccelRampMs, want.Playback.VolumeAccelRampMs)
 	}
 	if got.General.VisualizerEnabled != want.General.VisualizerEnabled {
 		t.Fatalf("loaded visualizer = %v, want %v", got.General.VisualizerEnabled, want.General.VisualizerEnabled)
@@ -107,6 +119,15 @@ func TestLoadAppSettingsNormalizesAnOldSchemaFile(t *testing.T) {
 	}
 	if !got.Playback.QueueCoverBars {
 		t.Fatal("queueCoverBars = false, want on for an old-schema file")
+	}
+	if !got.Playback.VolumeStepAcceleration {
+		t.Fatal("volumeStepAcceleration = false, want on for an old-schema file")
+	}
+	if got.Playback.VolumeStep != 5 {
+		t.Fatalf("volumeStep = %d, want 5 for an old-schema file", got.Playback.VolumeStep)
+	}
+	if got.Playback.VolumeAccelRampMs != 1500 {
+		t.Fatalf("volumeAccelRampMs = %d, want 1500 for an old-schema file", got.Playback.VolumeAccelRampMs)
 	}
 	if got.Playback.QueueCoverBarsAccuracy != "partial" {
 		t.Fatalf("queueCoverBarsAccuracy = %q, want partial for an old-schema file", got.Playback.QueueCoverBarsAccuracy)
@@ -294,6 +315,50 @@ func TestLoadAppSettingsNormalizesAnUnknownNoLyricsBehaviour(t *testing.T) {
 	}
 }
 
+// TestLoadAppSettingsNormalizesVolumeSettings pins the volume knobs: the
+// acceleration toggle survives a round trip, defaults on when absent, and
+// the step and ramp clamp to their slider ranges at both ends.
+func TestLoadAppSettingsNormalizesVolumeSettings(t *testing.T) {
+	isolateConfig(t)
+
+	p, err := settingsPath()
+	if err != nil {
+		t.Fatalf("settingsPath: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(body string) {
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write(`{"version":1,"playback":{"volumeStepAcceleration":false,"volumeStep":250,"volumeAccelRampMs":9999}}`)
+	got := loadAppSettings(quietLog, "loaded").Playback
+	if got.VolumeStepAcceleration {
+		t.Fatal("volumeStepAcceleration = true, want false as written")
+	}
+	if got.VolumeStep != 100 {
+		t.Fatalf("volumeStep = %d, want 100 clamped", got.VolumeStep)
+	}
+	if got.VolumeAccelRampMs != 5000 {
+		t.Fatalf("volumeAccelRampMs = %d, want 5000 clamped", got.VolumeAccelRampMs)
+	}
+
+	write(`{"version":1,"playback":{"volumeStep":0,"volumeAccelRampMs":100}}`)
+	got = loadAppSettings(quietLog, "loaded").Playback
+	if !got.VolumeStepAcceleration {
+		t.Fatal("volumeStepAcceleration = false, want on when absent")
+	}
+	if got.VolumeStep != 1 {
+		t.Fatalf("volumeStep = %d, want 1 clamped", got.VolumeStep)
+	}
+	if got.VolumeAccelRampMs != 500 {
+		t.Fatalf("volumeAccelRampMs = %d, want 500 clamped", got.VolumeAccelRampMs)
+	}
+}
+
 func TestLoadAppSettingsNormalizesQueueCoverBars(t *testing.T) {
 	isolateConfig(t)
 
@@ -467,7 +532,7 @@ func TestSetAppSettingsReachesTheEngine(t *testing.T) {
 // samePlayback compares the settings document field by field, since the
 // lyric-provider map is not comparable with ==.
 func samePlayback(a, b PlaybackSettings) bool {
-	if a.Crossfade != b.Crossfade || a.Repeat != b.Repeat || a.PlayPauseStyle != b.PlayPauseStyle || a.NoLyricsBehaviour != b.NoLyricsBehaviour || a.QueueCoverBars != b.QueueCoverBars || a.QueueCoverBarsAccuracy != b.QueueCoverBarsAccuracy {
+	if a.Crossfade != b.Crossfade || a.Repeat != b.Repeat || a.PlayPauseStyle != b.PlayPauseStyle || a.NoLyricsBehaviour != b.NoLyricsBehaviour || a.QueueCoverBars != b.QueueCoverBars || a.QueueCoverBarsAccuracy != b.QueueCoverBarsAccuracy || a.VolumeStepAcceleration != b.VolumeStepAcceleration || a.VolumeStep != b.VolumeStep || a.VolumeAccelRampMs != b.VolumeAccelRampMs {
 		return false
 	}
 	if a.Lyrics.SaveLocation != b.Lyrics.SaveLocation || a.Lyrics.Folder != b.Lyrics.Folder {

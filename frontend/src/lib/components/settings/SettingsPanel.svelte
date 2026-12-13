@@ -272,6 +272,27 @@
     });
   }
 
+  function setVolumeStepAcceleration(enabled: boolean) {
+    commands.setAppSettings({
+      ...$appSettings,
+      playback: { ...$appSettings.playback, volumeStepAcceleration: enabled },
+    });
+  }
+
+  function setVolumeStep(step: number) {
+    commands.setAppSettings({
+      ...$appSettings,
+      playback: { ...$appSettings.playback, volumeStep: step },
+    });
+  }
+
+  function setVolumeAccelRampMs(ms: number) {
+    commands.setAppSettings({
+      ...$appSettings,
+      playback: { ...$appSettings.playback, volumeAccelRampMs: ms },
+    });
+  }
+
   function setNoLyricsBehaviour(behaviour: string) {
     commands.setAppSettings({
       ...$appSettings,
@@ -625,6 +646,11 @@
   const videoQuality = $derived(
     $appSettings.playback.videoQuality || "480p",
   );
+  const volumeStepAcceleration = $derived(
+    $appSettings.playback.volumeStepAcceleration ?? true,
+  );
+  const volumeStep = $derived($appSettings.playback.volumeStep ?? 5);
+  const volumeAccelRampMs = $derived($appSettings.playback.volumeAccelRampMs ?? 1500);
   const bgGenerator = $derived(
     $appSettings.general.bgGenerator === "gradient" ? "gradient" : "image",
   );
@@ -829,6 +855,51 @@
                     />
                   {/snippet}
                 </SettingRow>
+
+                <SettingRow label="Volume step" description={null}>
+                  {#snippet control()}
+                    <div class="w-48 self-center">
+                      <Slider
+                        label={null}
+                        value={volumeStep}
+                        min={1}
+                        max={100}
+                        step={1}
+                        unit="%"
+                        onchange={setVolumeStep}
+                      />
+                    </div>
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow label="Volume step acceleration" description={null}>
+                  {#snippet control()}
+                    <Switch
+                      checked={volumeStepAcceleration}
+                      label="Volume step acceleration"
+                      onchange={(on) => setVolumeStepAcceleration(on)}
+                    />
+                  {/snippet}
+                </SettingRow>
+
+                {#if volumeStepAcceleration}
+                  <SettingRow label="Accel ramp" description={null}>
+                    {#snippet control()}
+                      <div class="w-48 self-center">
+                        <Slider
+                          label={null}
+                          value={volumeAccelRampMs}
+                          min={500}
+                          max={5000}
+                          step={100}
+                          unit="ms"
+                          format={(v) => `${v} ms`}
+                          onchange={setVolumeAccelRampMs}
+                        />
+                      </div>
+                    {/snippet}
+                  </SettingRow>
+                {/if}
               </div>
             </SettingGroup>
 

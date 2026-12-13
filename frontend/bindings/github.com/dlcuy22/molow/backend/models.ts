@@ -307,6 +307,9 @@ export interface PlaybackSettings {
     "queueCoverBarsAccuracy": string;
     "disableEffectsLevelMeter": boolean;
     "videoQuality": string;
+    "volumeStepAcceleration": boolean;
+    "volumeStep": number;
+    "volumeAccelRampMs": number;
     "lyrics": LyricsSettings;
 }
 

@@ -40,6 +40,9 @@ type PlaybackSettings struct {
 	QueueCoverBarsAccuracy   string            `json:"queueCoverBarsAccuracy"`
 	DisableEffectsLevelMeter bool              `json:"disableEffectsLevelMeter"`
 	VideoQuality             string            `json:"videoQuality"`
+	VolumeStepAcceleration   bool              `json:"volumeStepAcceleration"`
+	VolumeStep               int               `json:"volumeStep"`
+	VolumeAccelRampMs        int               `json:"volumeAccelRampMs"`
 	Lyrics                   LyricsSettings    `json:"lyrics"`
 }
 
@@ -119,6 +122,9 @@ func defaultAppSettings() AppSettings {
 			QueueCoverBarsAccuracy:   "partial",
 			DisableEffectsLevelMeter: true,
 			VideoQuality:             "480p",
+			VolumeStepAcceleration:   true,
+			VolumeStep:               defaultVolumeStep,
+			VolumeAccelRampMs:        defaultVolumeAccelRampMs,
 			Lyrics:                   defaultLyricsSettings(),
 		},
 		Stream: StreamSettings{
@@ -268,6 +274,18 @@ func normalizeAppSettings(s AppSettings, present *settingsFieldPresence) AppSett
 
 	s.Playback.VideoQuality = oneOf(s.Playback.VideoQuality, def.Playback.VideoQuality, "off", "360p", "480p", "720p", "1080p")
 
+	if present != nil && !present.playback["volumeStepAcceleration"] {
+		s.Playback.VolumeStepAcceleration = def.Playback.VolumeStepAcceleration
+	}
+	if present != nil && !present.playback["volumeStep"] {
+		s.Playback.VolumeStep = def.Playback.VolumeStep
+	}
+	s.Playback.VolumeStep = clampVolumeStep(s.Playback.VolumeStep)
+	if present != nil && !present.playback["volumeAccelRampMs"] {
+		s.Playback.VolumeAccelRampMs = def.Playback.VolumeAccelRampMs
+	}
+	s.Playback.VolumeAccelRampMs = clampVolumeAccelRampMs(s.Playback.VolumeAccelRampMs)
+
 	s.Playback.Lyrics = normalizeLyricsSettings(s.Playback.Lyrics, def.Playback.Lyrics)
 
 	if present != nil && !present.stream["trackCacheMaxMb"] {
@@ -348,6 +366,32 @@ const maxVisualizerDelayMs = 500
 // of milliseconds below the tap, so 25 ms already lands the bars with the sound
 // on a wired setup; a wireless device raises it from there.
 const defaultVisualizerDelayMs = 25
+
+// defaultVolumeStep is the shipped volume key step, in percent.
+const defaultVolumeStep = 5
+
+const (
+	minVolumeStep = 1
+	maxVolumeStep = 100
+)
+
+// clampVolumeStep bounds the volume key step to the panel slider's range.
+func clampVolumeStep(pct int) int {
+	return clamp(pct, minVolumeStep, maxVolumeStep)
+}
+
+// defaultVolumeAccelRampMs is the shipped acceleration ramp, in milliseconds.
+const defaultVolumeAccelRampMs = 1500
+
+const (
+	minVolumeAccelRampMs = 500
+	maxVolumeAccelRampMs = 5000
+)
+
+// clampVolumeAccelRampMs bounds the acceleration ramp to the panel slider's range.
+func clampVolumeAccelRampMs(ms int) int {
+	return clamp(ms, minVolumeAccelRampMs, maxVolumeAccelRampMs)
+}
 
 // clampVisualizerDelayMs bounds the visualizer's compensating delay to the
 // slider's range.

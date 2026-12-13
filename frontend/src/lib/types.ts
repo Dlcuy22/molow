@@ -81,6 +81,7 @@ export interface Playlist {
   sourcePath?: string;
   watched?: boolean;
   owned?: boolean;
+  virtual?: boolean;
   trackCount: number;
   coverIds?: string[];
   creator?: string;

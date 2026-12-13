@@ -163,6 +163,7 @@ function toPlaylist(p: GenPlaylist): Playlist {
     sourcePath: p.sourcePath ?? "",
     watched: p.watched ?? false,
     owned: p.owned ?? true,
+    virtual: p.virtual ?? false,
     trackCount: p.trackCount,
     coverId: p.coverId ?? "",
     customCover: p.customCover ?? false,

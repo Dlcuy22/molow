@@ -263,6 +263,14 @@ function playlistItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
     ];
   }
 
+  if (list.virtual) {
+    return [
+      { kind: "item", label: "Open", run: () => deps.openPlaylist(list.id) },
+      ...queueRows,
+      pinRow,
+    ];
+  }
+
   if (list.owned === false) {
     return [
       { kind: "item", label: "Open", run: () => deps.openPlaylist(list.id) },

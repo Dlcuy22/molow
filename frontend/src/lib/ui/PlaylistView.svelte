@@ -73,11 +73,14 @@
   const canRename = $derived(
     !isAlbum &&
       !isArtist &&
+      !playlist.virtual &&
       playlist.owned !== false &&
       playlist.remoteId !== "LM" &&
       playlist.remoteId !== "VLLM",
   );
-  const kindNoun = $derived(isArtist ? "artist" : isAlbum ? "album" : "playlist");
+  const kindNoun = $derived(
+    isArtist ? "artist" : isAlbum ? "album" : playlist.virtual ? "auto playlist" : "playlist",
+  );
   const sortLabel = (id: PlaylistSort, fallback: string) =>
     isArtist && id === "order" ? "Album order" : isAlbum && id === "order" ? "Track order" : fallback;
 

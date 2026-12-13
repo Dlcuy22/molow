@@ -64,7 +64,12 @@
     {#if pinned}
       <PushPin size={12} weight="fill" class="shrink-0 -rotate-[23deg]" aria-hidden="true" />
     {/if}
-    {#if list.remoteId && list.trackCount === 0}
+    {#if list.virtual}
+      <span
+        >Auto playlist{#if list.trackCount > 0} · {list.trackCount}
+          {list.trackCount === 1 ? "song" : "songs"}{/if}</span
+      >
+    {:else if list.remoteId && list.trackCount === 0}
       <span>Playlist</span>
     {:else}
       <span>Playlist · {list.trackCount} {list.trackCount === 1 ? "song" : "songs"}</span>

@@ -564,7 +564,9 @@ export function PlayYTMNow(videoID: string): $CancellablePromise<void> {
 }
 
 /**
- * Playlists lists a library's playlists.
+ * Playlists lists a library's playlists. The cached tracks list is prepended
+ * when the library has anything cached, so it opens like any other playlist
+ * while every write on it is still refused.
  */
 export function Playlists(libraryID: string): $CancellablePromise<library$0.Playlist[] | null> {
     return $Call.ByID(1904090572, libraryID);

@@ -23,6 +23,7 @@ const (
 	DefaultMaxBytes int64 = 512 << 20
 
 	trackExt      = ".webm"
+	metaSubdir    = "meta"
 	mtimeThrottle = time.Minute
 )
 
@@ -65,13 +66,16 @@ type entry struct {
 	size      int64
 	mtime     time.Time
 	lastTouch time.Time
+	meta      Meta
+	hasMeta   bool
 }
 
 // Store owns the on-disk track cache directory and its in-memory LRU index.
 // All methods are safe for concurrent use; a nil *Store behaves as a disabled
 // cache that always misses and ignores writes.
 type Store struct {
-	dir string
+	dir     string
+	metaDir string
 
 	mu         sync.Mutex
 	maxBytes   int64
@@ -115,13 +119,24 @@ func Open(dir string, maxBytes int64) (*Store, error) {
 		maxBytes = 0
 	}
 
+	metaDir := filepath.Join(dir, metaSubdir)
+	if err := os.MkdirAll(metaDir, 0o755); err != nil {
+		return nil, err
+	}
+
 	s := &Store{
 		dir:      dir,
+		metaDir:  metaDir,
 		maxBytes: maxBytes,
 		order:    list.New(),
 		items:    make(map[string]*list.Element),
 		inUse:    make(map[string]int),
 		now:      time.Now,
+	}
+
+	pairs, err := s.loadPairs()
+	if err != nil {
+		return nil, err
 	}
 
 	dirEntries, err := os.ReadDir(dir)
@@ -130,6 +145,7 @@ func Open(dir string, maxBytes int64) (*Store, error) {
 	}
 
 	var found []entry
+	purged := 0
 	for _, de := range dirEntries {
 		if de.IsDir() {
 			continue
@@ -156,12 +172,28 @@ func Open(dir string, maxBytes int64) (*Store, error) {
 			_ = os.Remove(full)
 			continue
 		}
+		meta, hasMeta := pairs[key]
+		if !hasMeta {
+			// Audio without a pair cannot appear in the cached list and would
+			// keep answering cache hits, so it never gets a pair again. The
+			// cache is disposable, so drop it and let a replay fetch it anew.
+			if err := os.Remove(full); err == nil || errors.Is(err, os.ErrNotExist) {
+				purged++
+			}
+			continue
+		}
 		found = append(found, entry{
-			key:   key,
-			ext:   ext,
-			size:  info.Size(),
-			mtime: info.ModTime(),
+			key:     key,
+			ext:     ext,
+			size:    info.Size(),
+			mtime:   info.ModTime(),
+			meta:    meta,
+			hasMeta: true,
 		})
+	}
+	s.sweepOrphanPairs(pairs, found)
+	if purged > 0 {
+		slog.Info("trackcache: purged audio without a pair", "files", purged)
 	}
 
 	// Sort oldest-first so PushFront puts the oldest entry at Back (LRU tail)
@@ -197,6 +229,65 @@ func (s *Store) path(key, ext string) string {
 
 func (s *Store) entryPath(ent *entry) string {
 	return s.path(ent.key, ent.ext)
+}
+
+func (s *Store) metaPath(key string) string {
+	return filepath.Join(s.metaDir, key+metaExt)
+}
+
+// loadPairs reads every pair file into memory, dropping malformed ones. It runs
+// before the audio scan so an entry can be built with its metadata in one pass.
+func (s *Store) loadPairs() (map[string]Meta, error) {
+	entries, err := os.ReadDir(s.metaDir)
+	if err != nil {
+		return nil, fmt.Errorf("trackcache: read meta dir: %w", err)
+	}
+	pairs := make(map[string]Meta, len(entries))
+	for _, de := range entries {
+		if de.IsDir() {
+			continue
+		}
+		name := de.Name()
+		full := filepath.Join(s.metaDir, name)
+		if strings.Contains(name, ".tmp") {
+			_ = os.Remove(full)
+			continue
+		}
+		if !strings.HasSuffix(name, metaExt) {
+			continue
+		}
+		key := strings.TrimSuffix(name, metaExt)
+		if !safeKey(key) {
+			_ = os.Remove(full)
+			continue
+		}
+		meta, ok := readMetaFile(full)
+		if !ok {
+			_ = os.Remove(full)
+			continue
+		}
+		pairs[key] = meta
+	}
+
+	return pairs, nil
+}
+
+// sweepOrphanPairs removes pair files whose audio is gone. They can only appear
+// after a crash between the two writes or a manual delete of the audio file.
+func (s *Store) sweepOrphanPairs(pairs map[string]Meta, found []entry) {
+	if len(pairs) == 0 {
+		return
+	}
+	keep := make(map[string]struct{}, len(found))
+	for i := range found {
+		keep[found[i].key] = struct{}{}
+	}
+	for key := range pairs {
+		if _, ok := keep[key]; ok {
+			continue
+		}
+		_ = os.Remove(s.metaPath(key))
+	}
 }
 
 // Dir returns the directory backing s, or "" when s is nil.
@@ -317,7 +408,7 @@ func (s *Store) Put(key string, data []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if _, err := s.commitLocked(key, trackExt, tmpName, size); err != nil {
+	if _, err := s.commitLocked(key, trackExt, tmpName, size, nil); err != nil {
 		return err
 	}
 	cleanup = false
@@ -334,8 +425,16 @@ func (s *Store) CommitFile(key, tmpPath string) (bool, error) {
 }
 
 // CommitFileExt is like CommitFile, preserving ext (e.g. ".flac", ".mp3") for
-// codecs whose decoders dispatch by extension.
+// codecs whose decoders dispatch by extension. It stores audio only, so the
+// entry has no pair and is treated as unpaired on the next open.
 func (s *Store) CommitFileExt(key, ext, tmpPath string) (bool, error) {
+	return s.CommitFileExtMeta(key, ext, tmpPath, nil)
+}
+
+// CommitFileExtMeta promotes a temp file and writes its metadata pair in the
+// same critical section. A pair write failure removes the audio again so the
+// entry never exists without metadata.
+func (s *Store) CommitFileExtMeta(key, ext, tmpPath string, meta *Meta) (bool, error) {
 	if s == nil || !safeKey(key) || tmpPath == "" {
 		return false, nil
 	}
@@ -351,23 +450,34 @@ func (s *Store) CommitFileExt(key, ext, tmpPath string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	return s.commitLocked(key, ext, tmpPath, size)
+	return s.commitLocked(key, ext, tmpPath, size, meta)
 }
 
-func (s *Store) commitLocked(key, ext, tmpPath string, size int64) (bool, error) {
+func (s *Store) commitLocked(key, ext, tmpPath string, size int64, meta *Meta) (bool, error) {
 	ext = normalizeExt(ext)
 	// Re-check budget and pin under the lock in case SetMaxBytes or Get raced
 	// with the write; on Windows os.Rename fails over an open file.
 	if s.maxBytes <= 0 || size > s.maxBytes || s.inUse[key] > 0 {
 		return false, nil
 	}
-	if err := os.Rename(tmpPath, s.path(key, ext)); err != nil {
+	dst := s.path(key, ext)
+	if err := os.Rename(tmpPath, dst); err != nil {
 		return false, fmt.Errorf("trackcache: commit: %w", err)
 	}
 
+	prev, replacing := s.items[key]
+	stored, hasMeta := s.metaForCommitLocked(prev, replacing, meta)
+	if hasMeta {
+		if err := writeMetaFile(s.metaPath(key), stored); err != nil {
+			_ = os.Remove(dst)
+
+			return false, fmt.Errorf("trackcache: meta write: %w", err)
+		}
+	}
+
 	now := s.now()
-	if elem, ok := s.items[key]; ok {
-		ent := elem.Value.(*entry)
+	if replacing {
+		ent := prev.Value.(*entry)
 		if ent.ext != "" && ent.ext != ext {
 			_ = os.Remove(s.entryPath(ent))
 		}
@@ -376,8 +486,10 @@ func (s *Store) commitLocked(key, ext, tmpPath string, size int64) (bool, error)
 		ent.size = size
 		ent.mtime = now
 		ent.lastTouch = now
+		ent.meta = stored
+		ent.hasMeta = hasMeta
 		s.totalBytes += size
-		s.order.MoveToFront(elem)
+		s.order.MoveToFront(prev)
 	} else {
 		elem := s.order.PushFront(&entry{
 			key:       key,
@@ -385,6 +497,8 @@ func (s *Store) commitLocked(key, ext, tmpPath string, size int64) (bool, error)
 			size:      size,
 			mtime:     now,
 			lastTouch: now,
+			meta:      stored,
+			hasMeta:   hasMeta,
 		})
 		s.items[key] = elem
 		s.totalBytes += size
@@ -392,6 +506,41 @@ func (s *Store) commitLocked(key, ext, tmpPath string, size int64) (bool, error)
 	s.evictLocked()
 
 	return true, nil
+}
+
+// metaForCommitLocked resolves what a commit should persist. A nil request on a
+// replacement keeps whatever pair the entry already had, so an audio-only
+// rewrite cannot erase metadata. A fresh pair takes the current time unless it
+// is replacing one, in which case the original download time is kept.
+func (s *Store) metaForCommitLocked(elem *list.Element, replacing bool, meta *Meta) (Meta, bool) {
+	if elem != nil {
+		ent := elem.Value.(*entry)
+		if meta == nil || meta.Ref == "" {
+			if ent.hasMeta {
+				return ent.meta, true
+			}
+
+			return Meta{}, false
+		}
+		out := *meta
+		if ent.hasMeta && ent.meta.CachedAt > 0 {
+			out.CachedAt = ent.meta.CachedAt
+		}
+		if out.CachedAt <= 0 {
+			out.CachedAt = s.now().UnixMilli()
+		}
+
+		return out, true
+	}
+	if meta == nil || meta.Ref == "" {
+		return Meta{}, false
+	}
+	out := *meta
+	if out.CachedAt <= 0 {
+		out.CachedAt = s.now().UnixMilli()
+	}
+
+	return out, true
 }
 
 // SetMaxBytes updates the cache byte budget and immediately evicts unused
@@ -440,6 +589,130 @@ func (s *Store) Clear() error {
 	return firstErr
 }
 
+// Meta returns the metadata pair stored beside key, or false when the key is
+// not cached or has no pair.
+func (s *Store) Meta(key string) (Meta, bool) {
+	if s == nil || !safeKey(key) {
+		return Meta{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	elem, ok := s.items[key]
+	if !ok {
+		return Meta{}, false
+	}
+	ent := elem.Value.(*entry)
+	if !ent.hasMeta {
+		return Meta{}, false
+	}
+
+	return ent.meta, true
+}
+
+// PutMeta writes a fresh pair for an already cached key. An existing download
+// time is kept, so refreshing a cover or a missing album does not reorder the
+// cached list. A key that is not cached is ignored.
+func (s *Store) PutMeta(key string, meta Meta) error {
+	if s == nil || !safeKey(key) || meta.Ref == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	elem, ok := s.items[key]
+	if !ok {
+		return nil
+	}
+	ent := elem.Value.(*entry)
+	if ent.hasMeta {
+		meta = mergeMeta(ent.meta, meta)
+	}
+	if meta.CachedAt <= 0 {
+		meta.CachedAt = s.now().UnixMilli()
+	}
+	if err := writeMetaFile(s.metaPath(key), meta); err != nil {
+		return err
+	}
+	ent.meta = meta
+	ent.hasMeta = true
+
+	return nil
+}
+
+// mergeMeta folds a fresh pair over the stored one. A field the caller does not
+// know stays as it was, so refreshing a cover cannot blank a title that was
+// recorded when the track was downloaded.
+func mergeMeta(old, next Meta) Meta {
+	out := next
+	if out.Ref == "" {
+		out.Ref = old.Ref
+	}
+	if out.LibraryID == "" {
+		out.LibraryID = old.LibraryID
+	}
+	if out.Kind == "" {
+		out.Kind = old.Kind
+	}
+	if out.NativeID == "" {
+		out.NativeID = old.NativeID
+	}
+	if out.Title == "" {
+		out.Title = old.Title
+	}
+	if out.Artist == "" {
+		out.Artist = old.Artist
+	}
+	if out.Album == "" {
+		out.Album = old.Album
+	}
+	if out.DurationMs <= 0 {
+		out.DurationMs = old.DurationMs
+	}
+	if out.CoverID == "" {
+		out.CoverID = old.CoverID
+	}
+	if out.ThumbnailURL == "" {
+		out.ThumbnailURL = old.ThumbnailURL
+	}
+	if out.MediaKind == "" {
+		out.MediaKind = old.MediaKind
+	}
+	out.CachedAt = old.CachedAt
+
+	return out
+}
+
+// Entries returns every cached entry with a known pair, newest download first.
+// A nil store or an empty cache returns nil.
+func (s *Store) Entries() []Entry {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	out := make([]Entry, 0, len(s.items))
+	for _, elem := range s.items {
+		ent := elem.Value.(*entry)
+		if !ent.hasMeta || ent.meta.Ref == "" {
+			continue
+		}
+		out = append(out, Entry{
+			Key:  ent.key,
+			Ext:  ent.ext,
+			Size: ent.size,
+			Meta: ent.meta,
+		})
+	}
+	s.mu.Unlock()
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Meta.CachedAt == out[j].Meta.CachedAt {
+			return out[i].Key < out[j].Key
+		}
+
+		return out[i].Meta.CachedAt > out[j].Meta.CachedAt
+	})
+
+	return out
+}
+
 // Stats returns a snapshot of the store's count, size, budget, and directory.
 func (s *Store) Stats() Stats {
 	if s == nil {
@@ -477,6 +750,7 @@ func (s *Store) removeElemLocked(elem *list.Element) {
 	ent := elem.Value.(*entry)
 	s.order.Remove(elem)
 	delete(s.items, ent.key)
+	_ = os.Remove(s.metaPath(ent.key))
 	s.totalBytes -= ent.size
 	if s.totalBytes < 0 {
 		s.totalBytes = 0

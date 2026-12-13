@@ -101,6 +101,7 @@ type StreamBuffer struct {
 	onWait      func()
 	done        bool
 	err         error
+	meta        *Meta
 	verified    bool
 	committed   bool
 	cleaned     bool
@@ -155,6 +156,18 @@ func (b *StreamBuffer) Ext() string {
 	b.mu.Unlock()
 
 	return ext
+}
+
+// SetMeta records the metadata pair written when the buffer is promoted into
+// the store. Callers set it once the track's identity is known.
+func (b *StreamBuffer) SetMeta(meta Meta) {
+	if b == nil || meta.Ref == "" {
+		return
+	}
+	b.mu.Lock()
+	copied := meta
+	b.meta = &copied
+	b.mu.Unlock()
 }
 
 // SetTotal records the expected stream size in bytes when known.
@@ -301,11 +314,7 @@ func (b *StreamBuffer) maybeFinalizeLocked() (bool, int64) {
 			promoted bool
 			err      error
 		)
-		if b.ext != "" {
-			promoted, err = b.tracks.CommitFileExt(b.id, b.ext, b.path)
-		} else {
-			promoted, err = b.tracks.CommitFile(b.id, b.path)
-		}
+		promoted, err = b.tracks.CommitFileExtMeta(b.id, b.ext, b.path, b.meta)
 		if err != nil {
 			if b.log != nil {
 				b.log.Warn("trackcache: store failed", "id", b.id, "error", err)

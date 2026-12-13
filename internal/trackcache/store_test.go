@@ -157,12 +157,21 @@ func TestOpenSweepsTempFilesAndOrdersByMtime(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	writePair := func(key string) {
+		if err := writeMetaFile(filepath.Join(dir, metaSubdir, key+metaExt), Meta{Ref: "ytm:" + key}); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	writeTimed("oldest.webm", 40, base)
 	writeTimed("newest.webm", 40, base.Add(10*time.Minute))
 	writeTimed("middle.webm", 40, base.Add(5*time.Minute))
 	writeTimed("aborted.tmp1234", 20, base)
 	writeTimed("empty.webm", 0, base)
+	writeTimed("unpaired.webm", 40, base)
+	for _, key := range []string{"oldest", "newest", "middle"} {
+		writePair(key)
+	}
 
 	// Budget 80 forces oldest.webm to be evicted on Open.
 	s, err := Open(dir, 80)
@@ -181,6 +190,12 @@ func TestOpenSweepsTempFilesAndOrdersByMtime(t *testing.T) {
 	}
 	if !s.Has("middle") || !s.Has("newest") {
 		t.Fatalf("expected middle and newest to survive, stats=%+v", s.Stats())
+	}
+	if s.Has("unpaired") {
+		t.Fatal("audio without a pair should not be indexed")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "unpaired.webm")); !os.IsNotExist(err) {
+		t.Fatal("audio without a pair should be purged on Open")
 	}
 }
 

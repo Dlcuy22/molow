@@ -190,3 +190,38 @@ func TestYTMSourceDescribeBackoffStatus(t *testing.T) {
 		t.Fatalf("Describe = (%+v, %v)", lib, err)
 	}
 }
+
+
+// Tick runs are gated by the stage 1 TTL. A sync younger than ytmStage1TTL
+// skips the tick; an older one runs.
+func TestYTMSyncerTickGatedByStage1TTL(t *testing.T) {
+	now := time.Date(2026, 11, 26, 6, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	lastSync := now.Add(-10 * time.Minute).Unix()
+
+	s := newYTMSyncer(context.Background(), ytmSyncerConfig{
+		id:    "ytm:test",
+		nowFn: func() time.Time { mu.Lock(); defer mu.Unlock(); return now },
+		lastSyncFn: func() int64 {
+			mu.Lock()
+			defer mu.Unlock()
+			return lastSync
+		},
+		runFn: func(context.Context) error { return nil },
+	})
+	defer s.stop()
+
+	if s.shouldRun(syncTriggerTick) {
+		t.Fatal("tick 10m after stage 1 should be skipped (TTL 30m)")
+	}
+	if !s.shouldRun(syncTriggerManual) {
+		t.Fatal("manual should bypass the stage 1 TTL gate")
+	}
+	mu.Lock()
+	now = now.Add(21 * time.Minute)
+	mu.Unlock()
+	if !s.shouldRun(syncTriggerTick) {
+		t.Fatal("tick 31m after stage 1 should run (past TTL)")
+	}
+}
+

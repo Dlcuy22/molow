@@ -128,6 +128,11 @@ func (s *ytmSyncer) shouldRun(kind syncTrigger) bool {
 			return false
 		}
 	}
+	if kind == syncTriggerTick && s.cfg.lastSyncFn != nil {
+		if at := s.cfg.lastSyncFn(); at != 0 && now.Sub(time.Unix(at, 0)) <= ytmStage1TTL {
+			return false
+		}
+	}
 	return true
 }
 

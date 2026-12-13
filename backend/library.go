@@ -1057,7 +1057,9 @@ func (s *PlayerService) storeYTMCover(url string) string {
 // storeYTMCovers fetches the artwork for a batch of rows, several at a time, and
 // returns it in row order. Tracks from one album share a thumbnail, so each
 // distinct URL is fetched once and its cover is shared by every row that names
-// it: a playlist of one album costs one request, not one per track.
+// it: a playlist of one album costs one request, not one per track. A URL whose
+// downloaded cover is still in the art store is reused instead of fetched again,
+// so a re-sync of a known library only pays for new artwork.
 func (s *PlayerService) storeYTMCovers(rows []YTMResult) []string {
 	urls := make([]string, len(rows))
 	slot := make(map[string]int, len(rows))
@@ -1074,6 +1076,84 @@ func (s *PlayerService) storeYTMCovers(rows []YTMResult) []string {
 	}
 
 	covers := make([]string, len(distinct))
+	known := s.knownCoversByURL("", distinct)
+	covers = s.fetchMissingCovers(distinct, known)
+
+	out := make([]string, len(rows))
+	for i, url := range urls {
+		if url != "" {
+			out[i] = covers[slot[url]]
+		}
+	}
+
+	return out
+}
+
+// knownCoversByURL maps each wanted URL to the cover already stored for it in
+// the database, when that cover still exists on disk. An empty libraryID scans
+// every library; a non-empty one only that library's remote tracks.
+func (s *PlayerService) knownCoversByURL(libraryID string, distinct []string) map[string]string {
+	known := make(map[string]string)
+	if s == nil || s.art == nil || len(distinct) == 0 {
+		return known
+	}
+	s.libMu.Lock()
+	store := s.libStore
+	s.libMu.Unlock()
+	if store == nil {
+		return known
+	}
+	want := make(map[string]bool, len(distinct))
+	for _, url := range distinct {
+		want[url] = true
+	}
+	collect := func(libID string) {
+		states, err := store.RemoteTrackCovers(libID)
+		if err != nil {
+			return
+		}
+		for _, st := range states {
+			if st.ThumbnailURL == "" || st.CoverID == "" || !want[st.ThumbnailURL] {
+				continue
+			}
+			if _, dup := known[st.ThumbnailURL]; dup {
+				continue
+			}
+			if s.art.Has(st.CoverID) {
+				known[st.ThumbnailURL] = st.CoverID
+			}
+		}
+	}
+	if libraryID != "" {
+		collect(libraryID)
+		return known
+	}
+	libs, err := store.Libraries()
+	if err != nil {
+		return known
+	}
+	for _, lib := range libs {
+		collect(lib.ID)
+	}
+	return known
+}
+
+// fetchMissingCovers downloads the distinct URLs with no known cover and
+// returns cover ids in distinct order, reusing known entries. Shared by
+// storeYTMCovers and the lazy Liked Music cover resolution.
+func (s *PlayerService) fetchMissingCovers(distinct []string, known map[string]string) []string {
+	covers := make([]string, len(distinct))
+	missing := make([]int, 0, len(distinct))
+	for i, url := range distinct {
+		if cid := known[url]; cid != "" {
+			covers[i] = cid
+		} else {
+			missing = append(missing, i)
+		}
+	}
+	if len(missing) == 0 {
+		return covers
+	}
 	work := make(chan int)
 	var wg sync.WaitGroup
 	for i := 0; i < ytmCoverWorkers; i++ {
@@ -1085,21 +1165,15 @@ func (s *PlayerService) storeYTMCovers(rows []YTMResult) []string {
 			}
 		}()
 	}
-	for i := range distinct {
+	for i := range missing {
 		work <- i
 	}
 	close(work)
 	wg.Wait()
-
-	out := make([]string, len(rows))
-	for i, url := range urls {
-		if url != "" {
-			out[i] = covers[slot[url]]
-		}
-	}
-
-	return out
+	return covers
 }
+
+
 
 // catalogYTM writes one search or playlist row into a library and returns its ref.
 func (s *PlayerService) catalogYTM(dst *local.Local, row YTMResult, coverID string) (string, error) {

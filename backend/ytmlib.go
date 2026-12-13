@@ -20,6 +20,7 @@ const (
 	ytmTickInterval          = 15 * time.Minute
 	ytmFocusStaleAge         = 5 * time.Minute
 	ytmOpenStaleAge          = 10 * time.Minute
+	ytmStage1TTL             = 30 * time.Minute
 	ytmTracksStaleAge        = 1 * time.Hour
 	ytmBackoffInitial        = 1 * time.Minute
 	ytmBackoffMax            = 1 * time.Hour
@@ -1113,6 +1114,20 @@ func (y *ytmSource) upsertYTMTrack(row YTMResult, coverID string) (string, error
 	return library.ScopedRemoteRef(library.KindYTM, y.id, row.VideoID), nil
 }
 
+// distinctThumbs lists the non-empty thumbnail URLs in rows, in first-seen order.
+func distinctThumbs(rows []YTMResult) []string {
+	seen := make(map[string]bool)
+	out := make([]string, 0, len(rows))
+	for _, r := range rows {
+		if r.Thumbnail == "" || seen[r.Thumbnail] {
+			continue
+		}
+		seen[r.Thumbnail] = true
+		out = append(out, r.Thumbnail)
+	}
+	return out
+}
+
 func (y *ytmSource) syncLikedSongs(ctx context.Context, ops ytmAccountOps) error {
 	var rows []YTMResult
 	seen := make(map[string]bool)
@@ -1200,10 +1215,10 @@ func (y *ytmSource) syncLikedSongs(ctx context.Context, ops ytmAccountOps) error
 		}
 	}
 
-	covers := y.svc.storeYTMCovers(rows)
+	known := y.svc.knownCoversByURL(y.id, distinctThumbs(rows))
 	refs := make([]string, 0, len(rows))
-	for i, r := range rows {
-		ref, err := y.upsertYTMTrack(r, covers[i])
+	for _, r := range rows {
+		ref, err := y.upsertYTMTrack(r, known[r.Thumbnail])
 		if err != nil {
 			return err
 		}
@@ -1412,6 +1427,9 @@ func (y *ytmSource) ensurePlaylistHydrated(ctx context.Context, playlistID strin
 	if err != nil || pl.RemoteID == "" {
 		return nil
 	}
+	if pl.RemoteID == ytmLikedPlaylistRemoteID {
+		y.resolveLikedCoversAsync(pl)
+	}
 	at, err := y.store.SyncTime(y.id, "playlist:"+pl.RemoteID)
 	if err == nil && at != 0 && time.Since(time.Unix(at, 0)) <= ytmOpenStaleAge {
 		return nil
@@ -1426,6 +1444,121 @@ func (y *ytmSource) ensurePlaylistHydrated(ctx context.Context, playlistID strin
 		return nil
 	}
 	return y.hydratePlaylistNow(y.syncCtx(ctx), pl)
+}
+
+
+// resolveLikedCoversAsync downloads missing Liked Music covers on open, off the
+// Feed path, single-flight per playlist. Stage 1 stores thumbnail URLs only, so
+// the first open pays for the distinct artwork; later opens reuse the rows.
+// The library-ready event reloads the open playlist so covers appear.
+func (y *ytmSource) resolveLikedCoversAsync(pl library.Playlist) {
+	if y.syncCtx(nil).Err() != nil || y.svc == nil || y.svc.art == nil || y.store == nil {
+		return
+	}
+	y.hydrateMu.Lock()
+	if y.refreshing[pl.ID] || y.inFlight[pl.ID] != nil {
+		y.hydrateMu.Unlock()
+		return
+	}
+	y.refreshing[pl.ID] = true
+	y.hydrateMu.Unlock()
+
+	y.svc.wg.Add(1)
+	go func() {
+		defer y.svc.wg.Done()
+		defer func() {
+			y.hydrateMu.Lock()
+			delete(y.refreshing, pl.ID)
+			y.hydrateMu.Unlock()
+		}()
+		if y.resolveMissingLikedCovers() && y.svc != nil {
+			y.svc.emit(eventLibrary, LibraryProgress{LibraryID: y.id, State: "ready"})
+		}
+	}()
+}
+
+// resolveMissingLikedCovers downloads artwork for Liked Music tracks whose
+// stored cover is empty or gone from disk, and writes the resolved cover ids
+// back to SQLite and the in-memory index. Returns false when nothing was
+// missing or nothing resolved.
+func (y *ytmSource) resolveMissingLikedCovers() bool {
+	if y.svc == nil || y.svc.art == nil || y.store == nil {
+		return false
+	}
+	states, err := y.store.RemoteTrackCovers(y.id)
+	if err != nil || len(states) == 0 {
+		return false
+	}
+	lm, ok, err := y.store.PlaylistByRemoteID(y.id, ytmLikedPlaylistRemoteID)
+	if err != nil || !ok {
+		return false
+	}
+	refs, err := likedMusicRefs(y.store, lm.ID)
+	if err != nil || len(refs) == 0 {
+		return false
+	}
+	distinct := make([]string, 0, len(refs))
+	seenURL := make(map[string]bool)
+	byNative := make(map[string]string, len(refs))
+	for _, ref := range refs {
+		native := ytmID(ref)
+		st, has := states[native]
+		if !has || st.ThumbnailURL == "" {
+			continue
+		}
+		if st.CoverID != "" && y.svc.art.Has(st.CoverID) {
+			continue
+		}
+		byNative[native] = st.ThumbnailURL
+		if !seenURL[st.ThumbnailURL] {
+			seenURL[st.ThumbnailURL] = true
+			distinct = append(distinct, st.ThumbnailURL)
+		}
+	}
+	if len(byNative) == 0 {
+		return false
+	}
+	known := y.svc.knownCoversByURL(y.id, distinct)
+	covers := y.svc.fetchMissingCovers(distinct, known)
+	byURL := make(map[string]string, len(distinct))
+	for i, url := range distinct {
+		if covers[i] != "" {
+			byURL[url] = covers[i]
+		}
+	}
+	changed := false
+	for _, ref := range refs {
+		url := byNative[ytmID(ref)]
+		cid := byURL[url]
+		if cid == "" {
+			continue
+		}
+		if err := y.store.SetTrackCover(ref, cid); err == nil {
+			changed = true
+		}
+		if y.svc.ytm != nil {
+			y.svc.ytm.put(ytmTrack{ID: ytmID(ref), CoverID: cid, ThumbnailURL: url})
+		}
+	}
+	return changed
+}
+
+func likedMusicRefs(store *sqlite.Store, playlistID string) ([]string, error) {
+	total, err := store.PlaylistTrackCount(playlistID)
+	if err != nil || total == 0 {
+		return nil, err
+	}
+	tracks, err := store.PlaylistTracks(playlistID, total, 0)
+	if err != nil {
+		return nil, err
+	}
+	refs := make([]string, 0, len(tracks))
+	for _, t := range tracks {
+		if t.Ref != "" {
+			refs = append(refs, t.Ref)
+		}
+	}
+	return refs, nil
 }
 
 func (y *ytmSource) hydratePlaylistNow(ctx context.Context, pl library.Playlist) error {

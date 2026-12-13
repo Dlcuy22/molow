@@ -1192,6 +1192,34 @@ func (s *Store) BackfillTrackRemoteMeta(ref, thumbnailURL, artistID, album strin
 	return err
 }
 
+// SetTrackCover records a resolved cover id on the catalogued row matching
+// ref. Row matching follows ParseRemoteRef, so an unscoped ref still lands on
+// the row that owns the native id.
+func (s *Store) SetTrackCover(ref, coverID string) error {
+	if coverID == "" {
+		return nil
+	}
+	if kind, libID, native, ok := library.ParseRemoteRef(ref); ok {
+		if libID != "" {
+			_, err := s.db.Exec(
+				"UPDATE track SET cover_id = ?, updated_at = ? WHERE library_id = ? AND kind = ? AND native_id = ?",
+				coverID, time.Now().Unix(), libID, string(kind), native,
+			)
+			return err
+		}
+		_, err := s.db.Exec(
+			"UPDATE track SET cover_id = ?, updated_at = ? WHERE kind = ? AND native_id = ?",
+			coverID, time.Now().Unix(), string(kind), native,
+		)
+		return err
+	}
+	_, err := s.db.Exec(
+		"UPDATE track SET cover_id = ?, updated_at = ? WHERE native_id = ?",
+		coverID, time.Now().Unix(), ref,
+	)
+	return err
+}
+
 // BackfillTrackMediaKind records resolved media_kind ('song' or 'video') on
 // catalogued rows matching ref when currently empty.
 func (s *Store) BackfillTrackMediaKind(ref, mediaKind string) error {

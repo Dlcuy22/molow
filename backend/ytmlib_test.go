@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1062,3 +1063,109 @@ func TestYTMAddToPlaylistSyncsUnscopedRefAndReportsDuplicates(t *testing.T) {
 		t.Fatalf("duplicate AddToPlaylist = %v, want already in error", err)
 	}
 }
+
+
+
+// Stage 1 must not download Liked Music artwork. The rows keep their thumbnail
+// URLs, and the first open of Liked Music resolves the missing covers.
+func TestYTMLikedMusicCoversResolveOnOpen(t *testing.T) {
+	svc, store := newYTMTestService(t)
+	creds := &Credentials{CookieHeader: "SAPISID=s; SID=id", ChannelID: "UCcover", Name: "Covers"}
+
+	coverBytes := testCoverBytes(t)
+	wantCover, err := svc.art.Put(coverBytes)
+	if err != nil || wantCover == "" {
+		t.Fatalf("art.Put = (%q, %v)", wantCover, err)
+	}
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write(coverBytes)
+	}))
+	t.Cleanup(srv.Close)
+	thumbA := srv.URL + "/a.jpg"
+	thumbB := srv.URL + "/b.jpg"
+
+	svc.ytmOpsOverride = func(ops *ytmAccountOps) {
+		ops.loadLikedPlaylist = func(context.Context) ([]YTMResult, bool, error) {
+			return []YTMResult{
+				{VideoID: "vidA", Title: "A", Artist: "Art", Thumbnail: thumbA, Kind: "Song", Playable: true},
+				{VideoID: "vidB", Title: "B", Artist: "Art", Thumbnail: thumbB, Kind: "Song", Playable: true},
+				{VideoID: "vidC", Title: "C", Artist: "Art", Thumbnail: thumbA, Kind: "Song", Playable: true},
+			}, true, nil
+		}
+		ops.getLibraryPlaylists = func(context.Context) ([]ytm.Playlist, *ytm.BuiltInContinuation, error) {
+			return []ytm.Playlist{{ID: "LM", Name: "Liked Music"}}, nil, nil
+		}
+	}
+
+	libID, err := svc.ensureYTMLibrary(creds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := svc.libs[libID].(*ytmSource)
+
+	if _, err := src.syncStage1(context.Background()); err != nil {
+		t.Fatalf("syncStage1: %v", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("stage 1 fetched %d covers, want 0", hits.Load())
+	}
+	lm, ok, err := store.PlaylistByRemoteID(libID, "LM")
+	if err != nil || !ok {
+		t.Fatalf("PlaylistByRemoteID(LM) = (%+v, %v, %v)", lm, ok, err)
+	}
+	tracks, err := store.PlaylistTracks(lm.ID, 10, 0)
+	if err != nil || len(tracks) != 3 {
+		t.Fatalf("PlaylistTracks = (%+v, %v), want 3 tracks", tracks, err)
+	}
+	for _, tr := range tracks {
+		if tr.CoverID != "" {
+			t.Fatalf("track %s CoverID = %q after stage 1, want empty", tr.NativeID, tr.CoverID)
+		}
+	}
+	states, _ := store.RemoteTrackCovers(libID)
+	if states["vidA"].ThumbnailURL != thumbA || states["vidB"].ThumbnailURL != thumbB {
+		t.Fatalf("thumbnail URLs after stage 1 = %+v, want stored URLs", states)
+	}
+
+	page, err := src.Feed(context.Background(), "playlist:"+lm.ID, "", 50)
+	if err != nil {
+		t.Fatalf("Feed(LM): %v", err)
+	}
+	if len(page.Shelves) != 1 || len(page.Shelves[0].Items) != 3 {
+		t.Fatalf("Feed(LM) page = %+v, want 3 items", page)
+	}
+	// Feed stays off the network for covers. The single-flight resolver runs
+	// in the background and the assertions below wait for it.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		rows, err := store.PlaylistTracks(lm.ID, 10, 0)
+		if err == nil && len(rows) == 3 && rows[0].CoverID == wantCover && rows[1].CoverID == wantCover {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	rows, err := store.PlaylistTracks(lm.ID, 10, 0)
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("PlaylistTracks after open = (%+v, %v)", rows, err)
+	}
+	for _, tr := range rows {
+		if tr.CoverID != wantCover {
+			t.Fatalf("track %s CoverID after open = %q, want %q", tr.NativeID, tr.CoverID, wantCover)
+		}
+	}
+	// Two distinct URLs over HTTP, each fetched once. The resolver dedups by
+	// URL, so a second open must not fetch again.
+	if hits.Load() != 2 {
+		t.Fatalf("cover fetches after open = %d, want 2 distinct URLs", hits.Load())
+	}
+	if _, err := src.Feed(context.Background(), "playlist:"+lm.ID, "", 50); err != nil {
+		t.Fatalf("Feed(LM) second open: %v", err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if hits.Load() != 2 {
+		t.Fatalf("cover fetches after second open = %d, want still 2", hits.Load())
+	}
+}
+

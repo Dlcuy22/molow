@@ -37,8 +37,10 @@ const lyricsJoinWait = lyrics.ChainBudget + 2*time.Second
 // left worth waiting for.
 var lyricsHTTP = &http.Client{Timeout: lyrics.ChainBudget + 2*time.Second}
 
-// queuePreprocessLookahead caps how many upcoming queue tracks are
-// pre-fetched and translated ahead of playback.
+// queuePreprocessLookahead is how many tracks ahead of the playing track
+// are pre-fetched and translated. The window is anchored to the playback
+// position: only the next queuePreprocessLookahead tracks are ever queued,
+// and the window moves only when playback moves.
 const queuePreprocessLookahead = 3
 
 type queuePreprocessTarget struct {
@@ -319,7 +321,8 @@ func (s *PlayerService) syncQueuePreprocess(snap Snapshot) {
 	defer s.lyrics.mu.Unlock()
 
 	var targets []queuePreprocessTarget
-	for i := start; i < len(snap.Queue) && len(targets) < queuePreprocessLookahead; i++ {
+	end := min(start+queuePreprocessLookahead, len(snap.Queue))
+	for i := start; i < end; i++ {
 		row := snap.Queue[i]
 		if row.Path == "" || row.Path == snap.Path {
 			continue

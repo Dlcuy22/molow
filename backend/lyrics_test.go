@@ -826,6 +826,35 @@ func TestProbeMetaSkipsIncompleteMetadata(t *testing.T) {
 	}
 }
 
+// TestSyncQueuePreprocessStaysWithinLookaheadWindow pins the anchored
+// window: with the next three tracks already done, no further tracks are
+// queued, however long the queue behind them is.
+func TestSyncQueuePreprocessStaysWithinLookaheadWindow(t *testing.T) {
+	svc := newPlayerService()
+
+	rows := make([]QueueRow, 10)
+	for i := range rows {
+		rows[i] = QueueRow{Index: i, Path: fmt.Sprintf("ytm:win-%d", i), Title: "Song"}
+	}
+	svc.lyrics.preDone = map[string]string{
+		"ytm:win-1": "en\x00auto",
+		"ytm:win-2": "en\x00auto",
+		"ytm:win-3": "en\x00auto",
+	}
+
+	svc.syncQueuePreprocess(Snapshot{
+		Path: rows[0].Path, Title: "Song", Duration: 120000, QueueIdx: 0, Queue: rows,
+	})
+
+	svc.lyrics.mu.Lock()
+	queued := len(svc.lyrics.preQueue)
+	running := svc.lyrics.preRunning
+	svc.lyrics.mu.Unlock()
+	if queued != 0 || running {
+		t.Fatalf("preQueue = %d running = %v, want the window to stay at the playing track", queued, running)
+	}
+}
+
 func TestClearLyricsCacheCancelsAndFencesInFlightWork(t *testing.T) {
 	isolateConfig(t)
 

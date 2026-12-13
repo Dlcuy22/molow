@@ -50,11 +50,13 @@ import (
 	"hash/fnv"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dlcuy22/molo/core"
@@ -467,6 +469,15 @@ type ytmProvider struct {
 	loadSong         func(context.Context, string) (*ytm.Song, error)
 	lyrics           func(context.Context, string) (*ytm.Lyrics, error)
 
+	// retrying marks a resolve between connectivity retries, for the play button spinner.
+	retrying atomic.Bool
+
+	// retrySleep is a field so tests can record waits instead of sitting through them.
+	retrySleep func(ctx context.Context, d time.Duration) error
+
+	// onConnectionFailed fires once when retries exhaust on a connectivity error.
+	onConnectionFailed func()
+
 	// rotate replaces the anonymous session the client is using. YouTube refuses
 	// a media URL by the visitor that asked for it, so a fresh visitor is what
 	// an app restart gives and what a refused stream needs. It is a field so a
@@ -645,6 +656,8 @@ func (p *ytmProvider) calls() ytmCalls {
 	if base.resolve == nil && client != nil {
 		base = callsFromClient(client, log)
 	}
+	base.resolve = p.withRetryResolve(base.resolve)
+	base.resolveVideo = p.withRetryResolveVideo(base.resolveVideo)
 	return overlayCalls(base, over)
 }
 
@@ -664,10 +677,95 @@ func (p *ytmProvider) callsFor(ref string) (ytmCalls, error) {
 			return ytmCalls{}, err
 		}
 		if resolved != nil {
-			return overlayCalls(callsWithPublicSurface(resolved, client, log), over), nil
+			base := callsWithPublicSurface(resolved, client, log)
+			base.resolve = p.withRetryResolve(base.resolve)
+			base.resolveVideo = p.withRetryResolveVideo(base.resolveVideo)
+			return overlayCalls(base, over), nil
 		}
 	}
 	return p.calls(), nil
+}
+
+// ytmResolveMaxRetries bounds how many times a failed connection is
+// retried before the user is told the library is unreachable.
+const ytmResolveMaxRetries = 3
+
+var ytmResolveRetryWaits = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}
+
+// isConnectivityError reports network failure (DNS, dial, timeout) rather
+// than a bad answer from the service. Only those are worth retrying.
+func isConnectivityError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return true
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+func (p *ytmProvider) sleepRetry(ctx context.Context, d time.Duration) error {
+	if p.retrySleep != nil {
+		return p.retrySleep(ctx, d)
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// retryStreams retries connectivity failures with backoff. Exhaustion on
+// a connectivity error fires onConnectionFailed once.
+func (p *ytmProvider) retryStreams(ctx context.Context, attempt func() (*ytm.Streams, error)) (*ytm.Streams, error) {
+	streams, err := attempt()
+	for retry := 0; err != nil && isConnectivityError(err) && retry < ytmResolveMaxRetries; retry++ {
+		p.retrying.Store(true)
+		p.logger().Debug("ytm: connection failed, retrying resolve", "attempt", retry+2, "wait", ytmResolveRetryWaits[retry], "error", err)
+		if werr := p.sleepRetry(ctx, ytmResolveRetryWaits[retry]); werr != nil {
+			p.retrying.Store(false)
+			return nil, werr
+		}
+		streams, err = attempt()
+	}
+	wasRetrying := p.retrying.Swap(false)
+	if err != nil && wasRetrying && isConnectivityError(err) {
+		p.logger().Warn("ytm: connection failed after retries", "error", err)
+		if p.onConnectionFailed != nil {
+			p.onConnectionFailed()
+		}
+	}
+
+	return streams, err
+}
+
+func (p *ytmProvider) withRetryResolve(call func(context.Context, string) (*ytm.Streams, error)) func(context.Context, string) (*ytm.Streams, error) {
+	if call == nil {
+		return nil
+	}
+
+	return func(ctx context.Context, id string) (*ytm.Streams, error) {
+		return p.retryStreams(ctx, func() (*ytm.Streams, error) { return call(ctx, id) })
+	}
+}
+
+func (p *ytmProvider) withRetryResolveVideo(call func(context.Context, string, ytm.StreamOptions) (*ytm.Streams, error)) func(context.Context, string, ytm.StreamOptions) (*ytm.Streams, error) {
+	if call == nil {
+		return nil
+	}
+
+	return func(ctx context.Context, id string, opts ytm.StreamOptions) (*ytm.Streams, error) {
+		return p.retryStreams(ctx, func() (*ytm.Streams, error) { return call(ctx, id, opts) })
+	}
 }
 
 // ytmClient builds the client every network call goes through. The library logs

@@ -342,6 +342,7 @@ export interface PlaybackSnapshot {
     "preview": PreviewState;
     "autoMixDisabled": boolean;
     "autoMixLoading": boolean;
+    "retrying": boolean;
     "hasVideo": boolean;
     "seekLoading": boolean;
     "seekTargetMs": number;
@@ -496,6 +497,7 @@ export interface Snapshot {
     "upNext": QueueRow[] | null;
     "autoMixDisabled": boolean;
     "autoMixLoading": boolean;
+    "retrying": boolean;
     "hasVideo": boolean;
     "seekLoading": boolean;
     "seekTargetMs": number;

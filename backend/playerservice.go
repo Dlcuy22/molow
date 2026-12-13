@@ -30,12 +30,13 @@ import (
 // Wails event channels subscribed to by the frontend.
 const (
 	// Emitted on state changes and at 4 Hz, kept compact under Wails' 8 KB inline limit.
-	eventPlayback        = "molo:playback"
-	eventQueue           = "molo:queue"
-	eventFrame           = "molo:spectrum"
-	eventEffectMeters    = "molo:effect-meters" // Runs on effectMeterInterval for smooth needle motion.
-	eventSettings        = "molo:settings"
-	eventWindowMinimized = "molo:window-minimized" // Lets the UI pause video decode and animations while hidden.
+	eventPlayback         = "molo:playback"
+	eventConnectionFailed = "molo:connection-failed"
+	eventQueue            = "molo:queue"
+	eventFrame            = "molo:spectrum"
+	eventEffectMeters     = "molo:effect-meters" // Runs on effectMeterInterval for smooth needle motion.
+	eventSettings         = "molo:settings"
+	eventWindowMinimized  = "molo:window-minimized" // Lets the UI pause video decode and animations while hidden.
 )
 
 // Poll interval for playback position because engine events only fire on discrete changes.
@@ -244,6 +245,7 @@ func newPlayerService() *PlayerService {
 	s.ytmProv.catalogTrack = s.catalogYTMTrack
 	s.ytmProv.saveRemoteMeta = s.backfillYTMTrackMeta
 	s.ytmProv.saveRemoteMediaKind = s.backfillYTMTrackMediaKind
+	s.ytmProv.onConnectionFailed = func() { s.emit(eventConnectionFailed, nil) }
 	s.ensureSourceRouter()
 
 	return s
@@ -844,6 +846,7 @@ func (s *PlayerService) Snapshot() Snapshot {
 	rows := s.queueRows(queue, snap.QueueIndex)
 	title, artist, album, coverID := s.snapshotMeta(snap, rows)
 	upNext, autoMixDisabled, autoMixLoading := s.autoMix.snapshot()
+	retrying := s.ytmProv != nil && s.ytmProv.retrying.Load()
 	seekLoading, seekTargetMs, streamDownloadedBytes, streamTotalBytes := s.seekProgressForSnapshot(snap)
 
 	return Snapshot{
@@ -874,6 +877,7 @@ func (s *PlayerService) Snapshot() Snapshot {
 		UpNext:                upNext,
 		AutoMixDisabled:       autoMixDisabled,
 		AutoMixLoading:        autoMixLoading,
+		Retrying:              retrying,
 		HasVideo:              s.trackHasVideo(snap.Path),
 		SeekLoading:           seekLoading,
 		SeekTargetMs:          seekTargetMs,
@@ -1980,6 +1984,7 @@ type Snapshot struct {
 	UpNext                []QueueRow `json:"upNext"`
 	AutoMixDisabled       bool       `json:"autoMixDisabled"`
 	AutoMixLoading        bool       `json:"autoMixLoading"`
+	Retrying              bool       `json:"retrying"`
 	HasVideo              bool       `json:"hasVideo"`
 	SeekLoading           bool       `json:"seekLoading"`
 	SeekTargetMs          int64      `json:"seekTargetMs"`
@@ -2014,6 +2019,7 @@ type PlaybackSnapshot struct {
 	Preview               PreviewState `json:"preview"`
 	AutoMixDisabled       bool         `json:"autoMixDisabled"`
 	AutoMixLoading        bool         `json:"autoMixLoading"`
+	Retrying              bool         `json:"retrying"`
 	HasVideo              bool         `json:"hasVideo"`
 	SeekLoading           bool         `json:"seekLoading"`
 	SeekTargetMs          int64        `json:"seekTargetMs"`
@@ -2282,6 +2288,7 @@ func playbackSnapshot(snap Snapshot) PlaybackSnapshot {
 		Preview:               snap.Preview,
 		AutoMixDisabled:       snap.AutoMixDisabled,
 		AutoMixLoading:        snap.AutoMixLoading,
+		Retrying:              snap.Retrying,
 		HasVideo:              snap.HasVideo,
 		SeekLoading:           snap.SeekLoading,
 		SeekTargetMs:          snap.SeekTargetMs,

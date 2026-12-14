@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 While the major version stays at 0, a minor release may break the settings file
 without a deprecation cycle.
 
+## [0.8.0] - 2026-12-15
+
+Note: Welp, definitely not too many features since 0.7... (I can't help myself). I have this habit of holding version number.
+
+### Added
+
+- Cached Tracks auto playlist per library, with a metadata pair stored per cached track.
+- Accelerated volume stepping while volume keys are held, with volume step, acceleration toggle, and ramp settings.
+- Automatic retry with backoff when YouTube Music cannot be reached, plus a centered modal explaining the failure.
+- Up Next queue UI with auto mix controls, context menus, and fullscreen video. Album player video streams over an HTTP range proxy, with an error modal when YouTube flags the IP address.
+- Lyrics switcher and provider presets.
+- Virtualized tracks view with adaptive grid and overlay scroll, YouTube Music artist avatars in the Artists tab, and scroll position remembered per library and tab.
+- Anonymous YouTube Music search setting.
+- Playlist creation from the sidebar.
+- Seek buffering spinner and download progress, and a copyable track title in the player and dock.
+- Shortcuts modal on Ctrl+/ with expanded shortcuts, unified repeat shortcut, and toasts for repeat and shuffle toggles.
+- Tray mode that destroys the main window, and a setting to minimize to tray or exit on close.
+- Settings About tab with nightly update controls, a staged Simple UI updater, and the Windows Simple UI subprocess bundled in the NSIS installer and nightly zip.
+- Watch-mem timeline tool, and nightly builds published as per-build dev releases.
+
+### Changed
+
+- Hydration and sync cost: stage 1 tick TTL gate, stored cover reuse with lazy Liked Music cover resolution, batched catalogue reads and writes, an index on playlist entries by track, orphan pruning once per pass instead of per playlist, and one ready event per batch pass instead of per playlist.
+- Spectrum frames now stream over a binary loopback websocket.
+- Playback and playlist caches bounded with LRU eviction, cover URLs deduplicated across path queries, playback and queue snapshots split so UI ticks stay inline, video chunks no longer cached, and hidden video pipelines released when not shown.
+- Dependencies: Wails v3.1.0, molo v1.5.0, and ytm-go v1.9.2.
+- CI: one combined test and build job per platform, Linux image and build artifact caching, and nightly version minting with binary stamping.
+
+### Fixed
+
+- Lyrics queue prefetch anchored to the next three tracks instead of walking the whole queue, cancelled lyric chains fenced, and empty-title lookups guarded.
+- Queue drag initiation, arrow keys reordering the queue, drag scroll anchoring and post-open autoscroll, row key stability, and the queue toggle staying clickable while the queue is open.
+- Navidrome sync progress ordering and redundant cover downloads.
+- Catalogue order preserved across syncs.
+- Discord Rich Presence race on presence and cover upload.
+- Context menu submenu clicks and translucent styles.
+- Seekbar focus no longer steals volume key input, and the video fullscreen toggle is guarded against key repeat.
+- Linux WebKitGTK video proxy and sync workarounds.
+- Stale tray icons left by killed instances swept on startup.
+- Cached track download timestamps strictly increasing, and missing album covers downloaded for cached tracks.
+
 ## [0.7.0] 2026-12-1
 
 Note: Well, I've done it again. I shipped too many features in one release. Nevertheless, the project has become more usable than before. Thanks a lot to all of my beta testers and contributors for the feedback and contributions, I really appreciate it.

@@ -945,6 +945,69 @@ func (s *Store) UpsertRemoteTrack(libraryID string, kind library.Kind, t TrackRo
 	return id, err
 }
 
+// UpsertRemoteTracks upserts items in one transaction. Rows whose stored
+// values already match are left untouched, so repeat syncs do not rewrite
+// unchanged tracks.
+func (s *Store) UpsertRemoteTracks(libraryID string, kind library.Kind, items []TrackRow) error {
+	if len(items) == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	now := time.Now().Unix()
+	upsertStmt, err := tx.Prepare(
+		"INSERT INTO track " +
+			"(library_id, kind, native_id, title, artist, album, album_artist, genre, " +
+			"year, track_no, disc_no, duration_ms, cover_id, thumbnail_url, artist_id, " +
+			"media_kind, added_at, updated_at) " +
+			"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+			"ON CONFLICT(library_id, native_id) DO UPDATE SET " +
+			"kind = excluded.kind, title = excluded.title, artist = excluded.artist, " +
+			"album = COALESCE(NULLIF(excluded.album, ''), track.album), " +
+			"album_artist = excluded.album_artist, genre = excluded.genre, year = excluded.year, " +
+			"track_no = excluded.track_no, disc_no = excluded.disc_no, duration_ms = excluded.duration_ms, " +
+			"cover_id = COALESCE(NULLIF(excluded.cover_id, ''), track.cover_id), " +
+			"thumbnail_url = COALESCE(NULLIF(excluded.thumbnail_url, ''), track.thumbnail_url), " +
+			"artist_id = COALESCE(NULLIF(excluded.artist_id, ''), track.artist_id), " +
+			"media_kind = COALESCE(NULLIF(excluded.media_kind, ''), track.media_kind), " +
+			"updated_at = excluded.updated_at " +
+			"WHERE track.kind <> excluded.kind " +
+			"OR track.title <> excluded.title " +
+			"OR track.artist <> excluded.artist " +
+			"OR (excluded.album <> '' AND track.album <> excluded.album) " +
+			"OR track.album_artist <> excluded.album_artist " +
+			"OR track.genre <> excluded.genre " +
+			"OR track.year <> excluded.year " +
+			"OR track.track_no <> excluded.track_no " +
+			"OR track.disc_no <> excluded.disc_no " +
+			"OR track.duration_ms <> excluded.duration_ms " +
+			"OR (excluded.cover_id <> '' AND track.cover_id <> excluded.cover_id) " +
+			"OR (excluded.thumbnail_url <> '' AND track.thumbnail_url <> excluded.thumbnail_url) " +
+			"OR (excluded.artist_id <> '' AND track.artist_id <> excluded.artist_id) " +
+			"OR (excluded.media_kind <> '' AND track.media_kind <> excluded.media_kind)",
+	)
+	if err != nil {
+		return err
+	}
+	defer upsertStmt.Close()
+
+	kindStr := string(kind)
+	for _, t := range items {
+		if _, err := upsertStmt.Exec(
+			libraryID, kindStr, t.NativeID, t.Title, t.Artist, t.Album,
+			t.AlbumArtist, t.Genre, t.Year, t.TrackNo, t.DiscNo, t.DurationMs,
+			t.CoverID, t.ThumbnailURL, t.ArtistID, t.MediaKind, now, now,
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // RemoteCoverState holds the locally persisted cover artwork keys for a remote track.
 type RemoteCoverState struct {
 	CoverID      string
@@ -973,6 +1036,61 @@ func (s *Store) RemoteTrackCovers(libraryID string) (map[string]RemoteCoverState
 	}
 
 	return out, rows.Err()
+}
+
+// RemoteTracksByNativeIDs returns stored YTM catalogue rows keyed by native
+// ID. When a video is catalogued in more than one library the local-library
+// row wins, matching TrackByRef on an unscoped ref.
+func (s *Store) RemoteTracksByNativeIDs(nativeIDs []string) (map[string]TrackRow, error) {
+	out := make(map[string]TrackRow, len(nativeIDs))
+	ids := make([]string, 0, len(nativeIDs))
+	seen := make(map[string]bool, len(nativeIDs))
+	for _, id := range nativeIDs {
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	const chunkSize = 500
+	for start := 0; start < len(ids); start += chunkSize {
+		end := min(start+chunkSize, len(ids))
+		batch := ids[start:end]
+		placeholders := strings.TrimSuffix(strings.Repeat("?, ", len(batch)), ", ")
+		args := make([]any, 0, len(batch)+1)
+		args = append(args, string(library.KindYTM))
+		for _, id := range batch {
+			args = append(args, id)
+		}
+		rows, err := s.db.Query(
+			"SELECT t.native_id, t.title, t.artist, t.album, t.album_artist, t.genre, t.year, t.track_no, t.disc_no, t.duration_ms, t.cover_id, t.thumbnail_url, t.artist_id, t.media_kind "+
+				"FROM track t JOIN library lib ON lib.id = t.library_id "+
+				"WHERE t.kind = ? AND t.native_id IN ("+placeholders+") "+
+				"ORDER BY (CASE WHEN lib.kind = 'local' THEN 0 ELSE 1 END), t.id",
+			args...,
+		)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var row TrackRow
+			if err := rows.Scan(&row.NativeID, &row.Title, &row.Artist, &row.Album, &row.AlbumArtist, &row.Genre, &row.Year, &row.TrackNo, &row.DiscNo, &row.DurationMs, &row.CoverID, &row.ThumbnailURL, &row.ArtistID, &row.MediaKind); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if _, dup := out[row.NativeID]; !dup {
+				out[row.NativeID] = row
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // RemoteTrackSync pairs a remote track row with its liked flag for batch sync.

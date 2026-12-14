@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/dlcuy22/molow/internal/library"
+	"github.com/dlcuy22/molow/internal/library/sqlite"
 	ytm "github.com/dlcuy22/ytm-go"
 )
 
@@ -139,5 +140,53 @@ func TestImportYTMPlaylistHydratesMissingAlbumsAndArtists(t *testing.T) {
 	artists, totalArtists, err := store.Artists(defaultLibraryID, 10, 0)
 	if err != nil || totalArtists != 2 || len(artists) != 2 {
 		t.Fatalf("artists = %+v (total=%d), err=%v", artists, totalArtists, err)
+	}
+}
+
+func TestEnrichYTMResultsReusesCataloguedTrack(t *testing.T) {
+	svc, store := newTestLibraries(t, t.TempDir())
+	if _, err := store.UpsertRemoteTrack(defaultLibraryID, library.KindYTM, sqlite.TrackRow{
+		NativeID:     "vidKnown",
+		Title:        "Known Song",
+		Artist:       "Known Artist",
+		Album:        "Known Album",
+		DurationMs:   200_000,
+		ThumbnailURL: "https://example.com/known.jpg",
+		ArtistID:     "UCknown",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	calls := 0
+	prov := &ytmProvider{}
+	prov.loadSong = func(_ context.Context, id string) (*ytm.Song, error) {
+		calls++
+		return &ytm.Song{
+			ID:         id,
+			Name:       "Loaded " + id,
+			Artists:    []ytm.Artist{{ID: "UCloaded", Name: "Loaded Artist"}},
+			Album:      &ytm.Playlist{ID: "MPREloaded", Name: "Loaded Album"},
+			DurationMs: 111_000,
+			Thumbnail:  ytm.NewThumbnailProviderFromURL("https://example.com/loaded.jpg"),
+		}, nil
+	}
+	svc.ytmProv = prov
+
+	rows := []YTMResult{
+		{VideoID: "vidKnown", Title: "Known Song", Artist: "Known Artist"},
+		{VideoID: "vidFresh", Title: "Fresh Song"},
+	}
+	svc.enrichYTMResults(context.Background(), rows)
+
+	if calls != 1 {
+		t.Fatalf("loadSong calls = %d, want 1", calls)
+	}
+	known := rows[0]
+	if known.Album != "Known Album" || known.ArtistID != "UCknown" || known.Thumbnail != "https://example.com/known.jpg" || known.DurationMs != 200_000 {
+		t.Fatalf("known row = %+v", known)
+	}
+	fresh := rows[1]
+	if fresh.Album != "Loaded Album" || fresh.Artist != "Loaded Artist" || fresh.ArtistID != "UCloaded" || fresh.Thumbnail != "https://example.com/loaded.jpg" || fresh.DurationMs != 111_000 {
+		t.Fatalf("fresh row = %+v", fresh)
 	}
 }

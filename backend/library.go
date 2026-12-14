@@ -992,6 +992,43 @@ func (s *PlayerService) enrichYTMResults(ctx context.Context, rows []YTMResult) 
 		return
 	}
 
+	// Stored enrichment is reused, so repeat hydration does not re-pay the
+	// LoadSong calls below for tracks already in the catalogue. One batch
+	// query replaces a catalogue scan per track.
+	if store, ok := s.libraryStore(); ok {
+		seen := make(map[string]bool)
+		var ids []string
+		for i := range rows {
+			r := &rows[i]
+			if r.VideoID == "" || seen[r.VideoID] {
+				continue
+			}
+			if r.Album != "" && r.Artist != "" && r.ArtistID != "" && r.Thumbnail != "" && r.DurationMs != 0 {
+				continue
+			}
+			seen[r.VideoID] = true
+			ids = append(ids, ytmID(ytmRef(r.VideoID)))
+		}
+		if len(ids) > 0 {
+			if byNative, err := store.RemoteTracksByNativeIDs(ids); err == nil {
+				for i := range rows {
+					cat, ok := byNative[ytmID(ytmRef(rows[i].VideoID))]
+					if !ok {
+						continue
+					}
+					r := &rows[i]
+					r.Album = firstNonEmpty(r.Album, cat.Album)
+					r.Artist = firstNonEmpty(r.Artist, cat.Artist)
+					r.ArtistID = firstNonEmpty(r.ArtistID, cat.ArtistID)
+					r.Thumbnail = firstNonEmpty(r.Thumbnail, cat.ThumbnailURL)
+					if r.DurationMs == 0 {
+						r.DurationMs = cat.DurationMs
+					}
+				}
+			}
+		}
+	}
+
 	var need []int
 	for i := range rows {
 		r := &rows[i]
@@ -1172,8 +1209,6 @@ func (s *PlayerService) fetchMissingCovers(distinct []string, known map[string]s
 	wg.Wait()
 	return covers
 }
-
-
 
 // catalogYTM writes one search or playlist row into a library and returns its ref.
 func (s *PlayerService) catalogYTM(dst *local.Local, row YTMResult, coverID string) (string, error) {

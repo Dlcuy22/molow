@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dlcuy22/molow/internal/library"
@@ -1080,7 +1081,9 @@ func ytmSongToResult(s ytm.Song) YTMResult {
 	}
 }
 
-func (y *ytmSource) upsertYTMTrack(row YTMResult, coverID string) (string, error) {
+// ytmTrackRow converts a browse result to its catalogue row and mirrors it
+// into the in-memory track cache.
+func (y *ytmSource) ytmTrackRow(row YTMResult, coverID string) sqlite.TrackRow {
 	mediaKind := row.mediaKind
 	if mediaKind == ytmMediaUnknown && strings.EqualFold(row.Kind, "Video") {
 		mediaKind = ytmMediaVideo
@@ -1098,7 +1101,7 @@ func (y *ytmSource) upsertYTMTrack(row YTMResult, coverID string) (string, error
 			MediaKind:    mediaKind,
 		})
 	}
-	if _, err := y.store.UpsertRemoteTrack(y.id, library.KindYTM, sqlite.TrackRow{
+	return sqlite.TrackRow{
 		NativeID:     row.VideoID,
 		Title:        row.Title,
 		Artist:       row.Artist,
@@ -1108,7 +1111,11 @@ func (y *ytmSource) upsertYTMTrack(row YTMResult, coverID string) (string, error
 		ThumbnailURL: row.Thumbnail,
 		ArtistID:     row.ArtistID,
 		MediaKind:    mediaKind,
-	}); err != nil {
+	}
+}
+
+func (y *ytmSource) upsertYTMTrack(row YTMResult, coverID string) (string, error) {
+	if _, err := y.store.UpsertRemoteTrack(y.id, library.KindYTM, y.ytmTrackRow(row, coverID)); err != nil {
 		return "", err
 	}
 	return library.ScopedRemoteRef(library.KindYTM, y.id, row.VideoID), nil
@@ -1351,6 +1358,10 @@ func (y *ytmSource) hydrateRemainingPlaylists(ctx context.Context, playlists []l
 		})
 	}
 
+	// completed counts successful playlists so the pass emits one ready event
+	// at the end, not one per playlist (each ready reloads the whole feed).
+	var completed atomic.Int32
+
 	work := make(chan library.Playlist)
 	var wg sync.WaitGroup
 	workers := ytmHydrateWorkers
@@ -1383,7 +1394,7 @@ func (y *ytmSource) hydrateRemainingPlaylists(ctx context.Context, playlists []l
 						Detail:    "Synced",
 						State:     "done",
 					})
-					y.svc.emit(eventLibrary, LibraryProgress{LibraryID: y.id, State: "ready"})
+					completed.Add(1)
 				case ctx.Err() != nil:
 					y.svc.emitActivity(ActivityEvent{
 						ID:        actID,
@@ -1412,11 +1423,21 @@ func (y *ytmSource) hydrateRemainingPlaylists(ctx context.Context, playlists []l
 		case <-ctx.Done():
 			close(work)
 			wg.Wait()
+			_ = y.store.PruneOrphanedRemoteTracks(y.id)
+			if completed.Load() > 0 {
+				y.svc.emit(eventLibrary, LibraryProgress{LibraryID: y.id, State: "ready"})
+			}
 			return
 		}
 	}
 	close(work)
 	wg.Wait()
+	// One prune per pass: per-playlist pruning repeated a full-library scan
+	// for every playlist hydrated.
+	_ = y.store.PruneOrphanedRemoteTracks(y.id)
+	if completed.Load() > 0 {
+		y.svc.emit(eventLibrary, LibraryProgress{LibraryID: y.id, State: "ready"})
+	}
 }
 
 func (y *ytmSource) ensurePlaylistHydrated(ctx context.Context, playlistID string) error {
@@ -1445,7 +1466,6 @@ func (y *ytmSource) ensurePlaylistHydrated(ctx context.Context, playlistID strin
 	}
 	return y.hydratePlaylistNow(y.syncCtx(ctx), pl)
 }
-
 
 // resolveLikedCoversAsync downloads missing Liked Music covers on open, off the
 // Feed path, single-flight per playlist. Stage 1 stores thumbnail URLs only, so
@@ -1569,7 +1589,11 @@ func (y *ytmSource) hydratePlaylistNow(ctx context.Context, pl library.Playlist)
 		}
 		return y.syncLikedSongs(ctx, ops)
 	}
-	return y.hydratePlaylist(ctx, pl)
+	if err := y.hydratePlaylist(ctx, pl); err != nil {
+		return err
+	}
+	_ = y.store.PruneOrphanedRemoteTracks(y.id)
+	return nil
 }
 
 // refreshPlaylistAsync revalidates a cached playlist off the caller path so
@@ -1648,21 +1672,23 @@ func (y *ytmSource) hydratePlaylist(ctx context.Context, pl library.Playlist) er
 
 	y.svc.enrichYTMResults(ctx, rows)
 	covers := y.svc.storeYTMCovers(rows)
-	refs := make([]string, 0, len(rows))
+	items := make([]sqlite.TrackRow, 0, len(rows))
 	for i, row := range rows {
 		if row.VideoID == "" {
 			continue
 		}
-		ref, err := y.upsertYTMTrack(row, covers[i])
-		if err != nil {
-			return err
-		}
-		refs = append(refs, ref)
+		items = append(items, y.ytmTrackRow(row, covers[i]))
+	}
+	if err := y.store.UpsertRemoteTracks(y.id, library.KindYTM, items); err != nil {
+		return err
+	}
+	refs := make([]string, 0, len(items))
+	for _, item := range items {
+		refs = append(refs, library.ScopedRemoteRef(library.KindYTM, y.id, item.NativeID))
 	}
 	if err := y.store.ReplacePlaylistEntries(pl.ID, refs); err != nil {
 		return err
 	}
-	_ = y.store.PruneOrphanedRemoteTracks(y.id)
 	if pl.CoverID == "" {
 		y.svc.refreshPlaylistCover(pl.ID)
 	}

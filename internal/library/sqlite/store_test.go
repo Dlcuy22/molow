@@ -1315,6 +1315,45 @@ func TestReconcileLibraryLikesAndPruneOrphanedRemoteTracks(t *testing.T) {
 	}
 }
 
+func TestUpsertRemoteTracksBatchAndByNativeIDs(t *testing.T) {
+	s := newTestStore(t)
+	if _, err := s.AddLibrary(library.Library{ID: "ytm_batch", Kind: library.KindYTM, Name: "Batch"}); err != nil {
+		t.Fatal(err)
+	}
+	items := []TrackRow{
+		{NativeID: "v1", Title: "One", Artist: "Art", Album: "Alb", DurationMs: 100, ThumbnailURL: "thumb1", ArtistID: "UC1"},
+		{NativeID: "v2", Title: "Two", Artist: "Art", Album: "Alb"},
+	}
+	if err := s.UpsertRemoteTracks("ytm_batch", library.KindYTM, items); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertRemoteTracks("ytm_batch", library.KindYTM, items); err != nil {
+		t.Fatalf("repeat upsert: %v", err)
+	}
+	byNative, err := s.RemoteTracksByNativeIDs([]string{"v1", "v2", "vMissing", "v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byNative) != 2 {
+		t.Fatalf("byNative len = %d, want 2: %+v", len(byNative), byNative)
+	}
+	v1 := byNative["v1"]
+	if v1.Album != "Alb" || v1.ThumbnailURL != "thumb1" || v1.ArtistID != "UC1" || v1.DurationMs != 100 {
+		t.Fatalf("v1 = %+v, want stored enrich fields", v1)
+	}
+	items[0].Album = "Alb2"
+	if err := s.UpsertRemoteTracks("ytm_batch", library.KindYTM, items[:1]); err != nil {
+		t.Fatal(err)
+	}
+	byNative, err = s.RemoteTracksByNativeIDs([]string{"v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := byNative["v1"].Album; got != "Alb2" {
+		t.Fatalf("updated album = %q, want Alb2", got)
+	}
+}
+
 func TestSyncPreservesUnchangedPlaylistOrder(t *testing.T) {
 	s := newTestStore(t)
 	if _, err := s.AddLibrary(library.Library{ID: "ytm_order", Kind: library.KindYTM, Name: "YTM"}); err != nil {

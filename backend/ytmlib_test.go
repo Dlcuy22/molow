@@ -828,6 +828,57 @@ func TestYTMSyncLikedMusicOrderLikesReconcileAndOrphanAlbumPrune(t *testing.T) {
 	}
 }
 
+// TestHydratePlaylistsEmitsReadyOncePerPass pins the batch pass: one ready
+// event for the whole pass, not one per playlist.
+func TestHydratePlaylistsEmitsReadyOncePerPass(t *testing.T) {
+	svc, _ := newYTMTestService(t)
+	creds := &Credentials{CookieHeader: "SAPISID=s; SID=id", ChannelID: "UCreadyonce", Name: "Ready Once"}
+
+	svc.ytmOpsOverride = func(ops *ytmAccountOps) {
+		ops.loadLikedPlaylist = func(context.Context) ([]YTMResult, bool, error) {
+			return nil, true, nil
+		}
+		ops.getLikedSongs = func(context.Context) ([]ytm.Song, *ytm.BuiltInContinuation, error) {
+			return nil, nil, nil
+		}
+		ops.getLibraryPlaylists = func(context.Context) ([]ytm.Playlist, *ytm.BuiltInContinuation, error) {
+			return []ytm.Playlist{
+				{ID: "PLone", Name: "One", OwnerID: "UCreadyonce"},
+				{ID: "PLtwo", Name: "Two", OwnerID: "UCreadyonce"},
+			}, nil, nil
+		}
+		ops.loadPlaylist = func(_ context.Context, id string) ([]YTMResult, string, error) {
+			return []YTMResult{
+				{VideoID: "vid" + id, Title: "Song", Artist: "Art", Album: "Album", Kind: "Song", Playable: true},
+			}, id, nil
+		}
+	}
+
+	libID, err := svc.ensureYTMLibrary(creds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := svc.libs[libID].(*ytmSource)
+	pls, err := src.syncStage1(context.Background())
+	if err != nil || len(pls) != 2 {
+		t.Fatalf("syncStage1 = (%+v, %v), want 2 playlists", pls, err)
+	}
+
+	var readyCount atomic.Int32
+	svc.emitHook = func(name string, data any) {
+		if name != eventLibrary {
+			return
+		}
+		if p, ok := data.(LibraryProgress); ok && p.LibraryID == libID && p.State == "ready" {
+			readyCount.Add(1)
+		}
+	}
+	src.hydrateRemainingPlaylists(context.Background(), pls)
+	if got := readyCount.Load(); got != 1 {
+		t.Fatalf("ready events for one batch pass = %d, want 1", got)
+	}
+}
+
 // TestYTMSyncLikedMusicTrustsCompleteLM pins the v1.9.1 wiring: a complete
 // LM response is the full list on its own, and the liked-videos browse
 // endpoint only fills in when LM reports incomplete.
@@ -1064,8 +1115,6 @@ func TestYTMAddToPlaylistSyncsUnscopedRefAndReportsDuplicates(t *testing.T) {
 	}
 }
 
-
-
 // Stage 1 must not download Liked Music artwork. The rows keep their thumbnail
 // URLs, and the first open of Liked Music resolves the missing covers.
 func TestYTMLikedMusicCoversResolveOnOpen(t *testing.T) {
@@ -1168,4 +1217,3 @@ func TestYTMLikedMusicCoversResolveOnOpen(t *testing.T) {
 		t.Fatalf("cover fetches after second open = %d, want still 2", hits.Load())
 	}
 }
-

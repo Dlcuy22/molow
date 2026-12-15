@@ -421,7 +421,7 @@
       </div>
     {:else}
       <div
-        class="flex shrink-0 gap-4 will-change-transform"
+        class="flex shrink-0 gap-4"
         style:transform={overscrollX !== 0 || subPixelX !== 0
           ? `translate3d(${(overscrollX + subPixelX).toFixed(3)}px, 0, 0)`
           : undefined}

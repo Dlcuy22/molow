@@ -16,6 +16,7 @@
   import HorizontalShelf from "../lib/ui/HorizontalShelf.svelte";
   import LoadingSpinner from "../lib/ui/LoadingSpinner.svelte";
   import OverlayScrollbar from "../lib/ui/OverlayScrollbar.svelte";
+  import { SmoothScroll } from "../lib/ui/smooth-scroll";
   import PlayButton from "../lib/ui/PlayButton.svelte";
   import SpeedTile from "../lib/ui/SpeedTile.svelte";
   import TrackTile from "../lib/ui/TrackTile.svelte";
@@ -106,8 +107,7 @@
       const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
       if (maxScroll >= saved || attempts >= 60) {
         scrollRestored = true;
-        stopHomeGlide();
-        el.scrollTop = saved;
+        smoothScroll.restore(saved);
         return;
       }
       rafId = requestAnimationFrame(tryRestore);
@@ -132,66 +132,17 @@
     }
   }
 
-  // Notched wheels jump natively, so they glide toward an accumulated target instead. Trackpad pixel deltas keep the native direct path.
-  let glideTarget = 0;
-  let glideCurrent = 0;
-  let glideRaf = 0;
-  let glideLast = 0;
-
-  function stopHomeGlide() {
-    if (glideRaf !== 0) {
-      cancelAnimationFrame(glideRaf);
-      glideRaf = 0;
-    }
-    glideLast = 0;
-  }
-
-  function stepHomeGlide(now: number) {
-    const el = scrollerEl;
-    glideRaf = 0;
-    if (!el) return;
-    const dt = glideLast === 0 ? 1 / 60 : Math.min(0.05, Math.max(0.001, (now - glideLast) / 1000));
-    glideLast = now;
-    glideCurrent += (glideTarget - glideCurrent) * (1 - Math.exp(-18 * dt));
-    if (Math.abs(glideTarget - glideCurrent) < 0.05) {
-      glideCurrent = glideTarget;
-      el.scrollTop = glideCurrent;
-      glideLast = 0;
-      return;
-    }
-    el.scrollTop = glideCurrent;
-    glideRaf = requestAnimationFrame(stepHomeGlide);
-  }
-
-  function onHomeWheel(e: WheelEvent) {
-    const el = scrollerEl;
-    if (!el || e.deltaMode === 0) return;
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    e.preventDefault();
-    if (glideRaf === 0) {
-      glideCurrent = el.scrollTop;
-      glideTarget = el.scrollTop;
-    }
-    const unit = e.deltaMode === 1 ? 48 : el.clientHeight;
-    const max = Math.max(0, el.scrollHeight - el.clientHeight);
-    glideTarget = Math.min(max, Math.max(0, glideTarget + e.deltaY * unit));
-    if (glideRaf === 0) {
-      glideLast = 0;
-      glideRaf = requestAnimationFrame(stepHomeGlide);
-    }
-  }
+  const smoothScroll = new SmoothScroll();
+  let smoothInnerEl: HTMLDivElement | null = null;
 
   $effect(() => {
     const el = scrollerEl;
     if (!el) return;
-    el.addEventListener("wheel", onHomeWheel, { passive: false });
-    return () => {
-      el.removeEventListener("wheel", onHomeWheel);
-      stopHomeGlide();
-    };
+    smoothScroll.attach(el, smoothInnerEl);
+    return () => smoothScroll.destroy();
   });
 
-  function refsOf(tracks: Track[]): string[] {
+function refsOf(tracks: Track[]): string[] {
     return tracks.map((t) => t.ref).filter((r) => r !== "");
   }
 
@@ -222,27 +173,26 @@
 {/snippet}
 
 {#snippet heroCard(track: Track)}
-  <div class="w-[176px] shrink-0 @max-[900px]:w-full">
     <button
       type="button"
-      class="group relative block w-full cursor-pointer overflow-hidden rounded-lg bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus @max-[900px]:h-[160px]"
       aria-label="Play {track.title}"
       onclick={() => onplay(track)}
       oncontextmenu={(e) => openTrackMenu(e, track)}
     >
-      <Cover
-        id={track.coverId}
-        src={track.imageUrl ?? ""}
+      <img
         alt=""
-        size={224}
-        fill
-        radius={8}
-        class="aspect-square w-full @max-[900px]:absolute @max-[900px]:inset-0 @max-[900px]:size-full @max-[900px]:object-cover"
+        loading="lazy"
+        decoding="async"
+        draggable="false"
+        class="absolute inset-0 size-full object-cover transition-opacity group-hover:opacity-90"
+        onerror={(e) => {
+          (e.currentTarget as HTMLImageElement).style.display = "none";
+        }}
       />
       <CardPlayButton onplay={() => onplay(track)} />
-      <span class="pointer-events-none absolute inset-x-0 bottom-0 block bg-gradient-to-t from-black/70 to-transparent p-3 pr-14">
-        <span class="block truncate font-display text-[16px] font-bold leading-tight text-white">{track.title}</span>
-        <span class="block truncate text-[12px] leading-tight text-white/80">{track.artist}</span>
+      <span class="pointer-events-none absolute inset-x-0 top-0 block bg-gradient-to-b from-black/70 to-transparent p-3 pr-14">
+        <span class="block truncate font-display text-[18px] font-bold leading-tight text-white">{track.title}</span>
+        <span class="block truncate text-[13px] leading-tight text-white/80">{track.artist}</span>
       </span>
     </button>
   </div>
@@ -253,15 +203,16 @@
     <LoadingSpinner label="Building your homepage ../\/\/\...." />
   </div>
 {:else}
-  <div class="relative h-full" onpointerdown={stopHomeGlide}>
+  <div class="relative h-full" onpointerdown={() => smoothScroll.stop()}>
   <div
     id="home-page-list"
     bind:this={scrollerEl}
     onscroll={saveScroll}
-    onpointerdown={stopHomeGlide}
-    ontouchstart={stopHomeGlide}
+    onpointerdown={() => smoothScroll.stop()}
+    ontouchstart={() => smoothScroll.stop()}
     class="scroll-none @container flex h-full flex-col overflow-y-auto px-6 pb-10 pt-6"
   >
+  <div bind:this={smoothInnerEl} class="w-full shrink-0 will-change-transform">
     <div class="flex items-center justify-between gap-4">
       <h1 class="min-w-0 truncate font-display text-[40px] font-bold leading-none tracking-tight text-fg">{greeting}</h1>
       <div class="flex shrink-0 items-center gap-2">
@@ -350,8 +301,6 @@
     {:else}
       {#if heroShelf && heroTrack}
         {#snippet lead()}{@render heroCard(heroTrack)}{/snippet}
-        <div class="home-shelf mt-4">
-          <HorizontalShelf title={greeting} rows={4} hideHeader leading={lead} oncontrols={(c) => (heroControls = c)}>
             {#each heroTiles as track (track.ref)}
               <TrackTile {track} fluid onplay={onplay} onopenArtist={onopenTrackArtist} />
             {/each}
@@ -395,7 +344,7 @@
             </HorizontalShelf>
           </div>
         {:else if shelf.kind === "videos" && shelf.videos.length > 0}
-          <div class="home-shelf mt-9">
+          <div class="home-shelf home-shelf-video mt-9">
             <HorizontalShelf title={shelf.title}>
               {#each shelf.videos as video (video.id)}
                 <VideoCard {video} onplay={onplayVideo} />
@@ -405,6 +354,7 @@
         {/if}
       {/each}
     {/if}
+  </div>
   </div>
 
   <OverlayScrollbar
@@ -417,3 +367,9 @@
   />
   </div>
 {/if}
+
+<style>
+  /* Home track tiles match the Library tracks row hover at fg/4% instead of the stronger hover token. */
+    background-color: color-mix(in srgb, var(--color-fg) 4%, transparent);
+  }
+</style>

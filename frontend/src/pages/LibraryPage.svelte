@@ -34,6 +34,7 @@
   import LibraryActivity from "../lib/ui/LibraryActivity.svelte";
   import LoadingSpinner from "../lib/ui/LoadingSpinner.svelte";
   import OverlayScrollbar from "../lib/ui/OverlayScrollbar.svelte";
+  import { SmoothScroll } from "../lib/ui/smooth-scroll";
   import type { LibraryAuthStatus } from "../lib/auth";
   import PlaylistCard from "../lib/ui/PlaylistCard.svelte";
   import PlaylistView from "../lib/ui/PlaylistView.svelte";
@@ -325,6 +326,15 @@
   let sortBy = $state("Recently added");
   let sortOpen = $state(false);
   let scroller = $state<HTMLDivElement | null>(null);
+  const smoothScroll = new SmoothScroll();
+  let smoothInnerEl: HTMLDivElement | null = null;
+
+  $effect(() => {
+    const el = scroller;
+    if (!el) return;
+    smoothScroll.attach(el, smoothInnerEl);
+    return () => smoothScroll.destroy();
+  });
   let tracksHeaderEl = $state<HTMLDivElement | null>(null);
   let tracksScrollTop = $state(0);
   let tracksViewportHeight = $state(600);
@@ -389,7 +399,7 @@
         lastTrackQuery = "";
       }
       if (scroller) {
-        scroller.scrollTop = 0;
+        smoothScroll.restore(0);
       }
     }
   });
@@ -438,7 +448,7 @@
       lastTrackQuery = q;
       tracksScrollTop = 0;
       if (scroller) {
-        scroller.scrollTop = 0;
+        smoothScroll.restore(0);
       }
     }
   });
@@ -612,7 +622,7 @@
       if (maxScroll >= saved || attempts >= 60) {
         scrollRestored = true;
         tracksScrollTop = saved;
-        el.scrollTop = saved;
+        smoothScroll.restore(saved);
         return;
       }
       rafId = requestAnimationFrame(tryRestore);
@@ -968,7 +978,10 @@
       bind:this={scroller}
       class="scroll-none h-full overflow-y-auto px-6 pb-6"
       onscroll={handleScrollerScroll}
+      onpointerdown={() => smoothScroll.stop()}
+      ontouchstart={() => smoothScroll.stop()}
     >
+    <div bind:this={smoothInnerEl} class="w-full shrink-0 will-change-transform">
     {#if showSpinner}
       <div
         class="flex h-full min-h-[240px] items-center justify-center transition-opacity duration-[180ms] ease-out"
@@ -1292,6 +1305,7 @@
         </div>
       {/key}
     {/if}
+    </div>
     </div>
 
     <OverlayScrollbar

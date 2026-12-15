@@ -300,10 +300,16 @@ body {
   contain-intrinsic-size: auto 280px;
 }
 .home-shelf-tracks {
-  contain-intrinsic-size: auto 180px;
+  contain-intrinsic-size: auto 140px;
 }
 .home-shelf-speed {
-  contain-intrinsic-size: auto 420px;
+  contain-intrinsic-size: auto 395px;
+}
+.home-shelf-hero {
+  contain-intrinsic-size: auto 230px;
+}
+.home-shelf-video {
+  contain-intrinsic-size: auto 230px;
 }
 @supports not (scrollbar-color: auto) {
   .scroll-thin::-webkit-scrollbar {

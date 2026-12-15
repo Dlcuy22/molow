@@ -23,6 +23,7 @@
   import VideoCard from "../lib/ui/VideoCard.svelte";
   import { openContextMenu } from "../lib/ui/context-menu.svelte";
   import { defaultShelfAction, playTracksAction, type ShelfQueueAction } from "../lib/library";
+  import CaretDoubleRightIcon from "phosphor-svelte/lib/CaretDoubleRight"
 
   let {
     hasLibraries = true,
@@ -68,17 +69,26 @@
   let scrollRestored = $state(false);
   let prevFailed = $state(false);
   let prevLibraryId = $state("");
+  let loadEverStarted = $state(false);
 
   const heroShelf = $derived(shelves.find((s) => s.layout === "hero"));
   const heroTrack = $derived(heroShelf?.items[0]);
   const heroTiles = $derived(heroShelf?.items.slice(1) ?? []);
   const otherShelves = $derived(shelves.filter((s) => s.layout !== "hero"));
+  const settledHome = $derived(loadEverStarted && !loading);
+  const showHomeLoading = $derived(
+    hasLibraries && (loading || (!settledHome && shelves.length === 0)),
+  );
 
   $effect(() => {
     if (libraryId !== prevLibraryId) {
       prevLibraryId = libraryId;
       scrollRestored = false;
       bannerDismissed = false;
+      loadEverStarted = false;
+    }
+    if (loading) {
+      loadEverStarted = true;
     }
     if (failed && !prevFailed) {
       bannerDismissed = false;
@@ -161,6 +171,35 @@ function refsOf(tracks: Track[]): string[] {
   }
 </script>
 
+{#snippet freshEmpty()}
+  <div class="flex flex-1 flex-col items-center justify-center px-6 py-16 text-center">
+    <h2 class="font-display text-[28px] font-bold leading-tight text-fg">Welcome to MoLow</h2>
+    <p class="mt-3 max-w-[420px] text-[12px] leading-relaxed ">
+     Create a library to store your albums, playlists and tracks from Navidrome/Subsonic, Youtube Music or local folder.
+    </p>
+    <button
+      type="button"
+      class="mt-4 flex h-8 items-center gap-1.5 rounded-md bg-fg px-3 text-[12px] font-bold text-bg-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+      onclick={oncreateLibrary}
+    >
+      Let's GO <CaretDoubleRightIcon size="15" weight="bold" />
+    </button>
+  </div>
+{/snippet}
+
+{#snippet centeredEmpty(text: string, cta: string, onclick: () => void)}
+  <div class="flex flex-1 flex-col items-center justify-center px-6 py-16 text-center">
+    <p class="max-w-[420px] text-[12px] leading-relaxed text-muted">{text}</p>
+    <button
+      type="button"
+      class="mt-4 h-8 rounded-md bg-fg px-3 text-[12px] font-medium text-bg-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+      onclick={onclick}
+    >
+      {cta}
+    </button>
+  </div>
+{/snippet}
+
 {#snippet shelfPlayAll(refs: string[])}
   <PlayButton
     label="Play all"
@@ -201,7 +240,7 @@ function refsOf(tracks: Track[]): string[] {
   </div>
 {/snippet}
 
-{#if loading && hasLibraries}
+{#if showHomeLoading}
   <div class="flex h-full items-center justify-center">
     <LoadingSpinner label="Building your homepage ../\/\/\...." />
   </div>
@@ -215,7 +254,7 @@ function refsOf(tracks: Track[]): string[] {
     ontouchstart={() => smoothScroll.stop()}
     class="scroll-none @container flex h-full flex-col overflow-y-auto px-6 pb-10 pt-6"
   >
-  <div bind:this={smoothInnerEl} class="w-full shrink-0 will-change-transform">
+  <div bind:this={smoothInnerEl} class="flex min-h-full w-full shrink-0 flex-col will-change-transform">
     <div class="flex items-center justify-between gap-4">
       <h1 class="min-w-0 truncate font-display text-[40px] font-bold leading-none tracking-tight text-fg">{greeting}</h1>
       <div class="flex shrink-0 items-center gap-2">
@@ -276,31 +315,13 @@ function refsOf(tracks: Track[]): string[] {
     {/if}
 
     {#if !hasLibraries}
-      <div class="mt-10 max-w-[420px]">
-        <p class="text-[12px] leading-relaxed text-muted">
-          No libraries yet. Create a library to store your albums, folders with songs, or YouTube Music playlists.
-        </p>
-        <button
-          type="button"
-          class="mt-4 h-8 rounded-md bg-fg px-3 text-[12px] font-medium text-bg-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-          onclick={oncreateLibrary}
-        >
-          Create a library
-        </button>
-      </div>
+      {@render freshEmpty()}
     {:else if shelves.length === 0}
-      <div class="mt-10 max-w-[420px]">
-        <p class="text-[12px] leading-relaxed text-muted">
-          Nothing in this library yet. Import a folder from your computer and its albums, tracks, and playlists will appear here.
-        </p>
-        <button
-          type="button"
-          class="mt-4 h-8 rounded-md bg-fg px-3 text-[12px] font-medium text-bg-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-          onclick={onadd}
-        >
-          Import from computer
-        </button>
-      </div>
+      {@render centeredEmpty(
+        "Nothing in this library yet. Import a folder from your computer and its albums, tracks, and playlists will appear here.",
+        "Import from computer",
+        onadd,
+      )}
     {:else}
       {#if heroShelf && heroTrack}
         {#snippet lead()}{@render heroCard(heroTrack)}{/snippet}

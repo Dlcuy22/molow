@@ -375,6 +375,7 @@ function refsOf(tracks: Track[]): string[] {
 
 <style>
   /* Home track tiles match the Library tracks row hover at fg/4% instead of the stronger hover token. */
+  #home-page-list :global(.shelf-scroll button.flex:hover) {
     background-color: color-mix(in srgb, var(--color-fg) 4%, transparent);
   }
 </style>

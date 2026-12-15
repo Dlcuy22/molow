@@ -7,6 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 While the major version stays at 0, a minor release may break the settings file
 without a deprecation cycle.
 
+## [0.9.0] - 2026-12-16
+
+Note: The YouTube Music home overhaul lands in this release. Navidrome and
+local libraries still build their home from the catalogue for now; the
+direct treatment follows.
+
+### Added
+
+- HomePage overhaul for YouTube Music: the home feed is fetched directly
+  from YTM and laid out by the backend into shelves (hero mix, Speed dial,
+  Albums for you, Music videos for you, and Forgotten favorites when
+  present), cached per session and library with an explicit refresh and a
+  dismissible fallback banner when the fetch fails.
+- Split Play all button with queue actions (Play, Add to next, Add to
+  Queue, Clear current queue and play) on Home shelves and in the
+  playlist view.
+- Smooth wheel scrolling: spring-based smoothing unified on Home and
+  Library, extended to the playlist track list and the YTM artist view.
+- First-open loading gate and centered empty states on Home, plus a
+  dedicated fresh-install welcome view when there are no libraries yet.
+- Filled sidebar icons for the active page, sized by one shared constant
+  that holds at minimum sidebar width.
+
+### Changed
+
+- Scrollbars unified on the shared ScrollBar component on every vertical
+  scroller: it appears on hover, lingers 4s after leaving, fades when the
+  mouse is idle, and only goes wide when hovering the scrollbar itself.
+  The lyrics column intentionally keeps no visible scrollbar.
+- UI sans-serif typeface changed from Inter to Figtree (400/500/600/700);
+  DESIGN.md updated to match.
+- Card play buttons on albums and videos now use PlayButton's rounded
+  play glyph.
+- Dependencies: ytm-go v1.11.0 (speed-dial lockup parsing and home feed
+  shelf metadata).
+
+### Fixed
+
+- Queue rows built from Home now carry title, artist, and cover
+  immediately instead of staying blank until the track plays.
+- YTM artist names no longer show the "- Topic" suffix in the dock,
+  queue, and home tiles; the trim happens in the backend so existing
+  catalogue rows heal without a migration.
+- Hero shelf drags no longer snap backwards at the ends.
+- Playlist track list scrollbar no longer overlays the duration column.
+
 ## [0.8.0] - 2026-12-15
 
 Note: Welp, definitely not too many features since 0.7... (I can't help myself). I have this habit of holding version number.

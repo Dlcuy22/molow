@@ -13,6 +13,8 @@
   import LoadingSpinner from "./LoadingSpinner.svelte";
   import VideoCard from "./VideoCard.svelte";
   import { openContextMenu } from "./context-menu.svelte";
+  import ScrollBar from "./ScrollBar.svelte";
+  import { SmoothScroll } from "./smooth-scroll";
 
   const TOP_SONGS_PREVIEW = 5;
 
@@ -58,6 +60,9 @@
 
   let showAllSongs = $state(false);
   let bannerFailed = $state(false);
+  let scrollEl = $state<HTMLDivElement | null>(null);
+  const smoothScroll = new SmoothScroll();
+  let smoothInnerEl: HTMLDivElement | null = null;
 
   const bannerSrc = $derived(
     artist?.bannerUrl ||
@@ -81,6 +86,13 @@
     bannerFailed = false;
   });
 
+  $effect(() => {
+    const el = scrollEl;
+    if (!el) return;
+    smoothScroll.attach(el, smoothInnerEl);
+    return () => smoothScroll.destroy();
+  });
+
   function openTrackMenu(e: MouseEvent, track: Track) {
     openContextMenu(e, {
       kind: "track",
@@ -92,7 +104,15 @@
   }
 </script>
 
-<div class="scroll-thin flex h-full min-h-0 flex-col overflow-y-auto bg-bg-dark pb-10">
+<div class="relative h-full bg-bg-dark" onpointerdown={() => smoothScroll.stop()}>
+<div
+  id="ytm-artist-scroll"
+  bind:this={scrollEl}
+  class="scroll-none flex h-full min-h-0 flex-col overflow-y-auto pb-10"
+  onpointerdown={() => smoothScroll.stop()}
+  ontouchstart={() => smoothScroll.stop()}
+>
+  <div bind:this={smoothInnerEl} class="flex min-h-full w-full shrink-0 flex-col will-change-transform">
   {#if loading && !artist}
     <div class="px-[50px] pt-6">
       <button
@@ -375,4 +395,12 @@
       {/if}
     </div>
   {/if}
+  </div>
+</div>
+<ScrollBar
+  target={scrollEl ?? undefined}
+  controlsId="ytm-artist-scroll"
+  label="Artist scroll"
+  contentKey={(artist?.id ?? "") + ":" + loading + ":" + topSongs.length}
+/>
 </div>

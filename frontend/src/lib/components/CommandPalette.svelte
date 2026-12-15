@@ -9,6 +9,7 @@
   import { importYTM, libraries, libraryId } from "../library";
   import { matchQueue, hasTags, isPlaylistKind, playlistIDFromQuery, ytmKindLabel, ytmPlaylistResult, ytmResultRow, ytmSubtitle } from "../search";
   import { formatTime, isRemoteRef, subtitle } from "../format";
+  import ScrollBar from "../ui/ScrollBar.svelte";
   import type {
     PreviewConfig,
     PreviewState,
@@ -861,10 +862,11 @@
           No track matches “{query}”.
         </p>
       {:else}
+        <div class="relative flex min-h-0 flex-1 flex-col">
         <ul
           bind:this={listEl}
           id="palette-results"
-          class="scroll-thin min-h-0 flex-1 overflow-y-auto py-1"
+          class="scroll-none min-h-0 flex-1 overflow-y-auto py-1"
           role="listbox"
         >
           {#each matches as row, i (isYTM ? `ytm-${row.ytm?.videoId || i}` : `${row.path}-${row.index}`)}
@@ -969,6 +971,13 @@
             </li>
           {/each}
         </ul>
+        <ScrollBar
+          target={listEl ?? undefined}
+          controlsId="palette-results"
+          label="Results scroll"
+          contentKey={query + ":" + matches.length + ":" + cursor}
+        />
+        </div>
       {/if}
 
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-3 py-2 text-[11px] text-muted">

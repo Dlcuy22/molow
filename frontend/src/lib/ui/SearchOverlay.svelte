@@ -3,6 +3,7 @@
   import { fly } from "svelte/transition";
   import { cubicInOut } from "svelte/easing";
   import Cover from "./Cover.svelte";
+  import ScrollBar from "./ScrollBar.svelte";
   import { openContextMenu } from "./context-menu.svelte";
   import { searchLibrary, searchPage } from "../library";
   import { formatTime } from "../format";
@@ -23,6 +24,7 @@
   let query = $state("");
   let selected = $state(0);
   let input: HTMLInputElement | undefined = $state();
+  let scrollEl = $state<HTMLDivElement | null>(null);
 
   const results = $derived($searchPage.shelves.flatMap((s) => s.items));
 
@@ -89,7 +91,12 @@
 
   <div class="h-px bg-line"></div>
 
-  <div class="scroll-thin h-[254px] overflow-y-auto p-2">
+  <div class="relative">
+  <div
+    id="search-results-scroll"
+    bind:this={scrollEl}
+    class="scroll-none h-[254px] overflow-y-auto p-2"
+  >
     {#if query.trim() === ""}
       <p class="px-2 py-2 text-[11px] text-muted">Songs, albums and artists in this library.</p>
     {:else if results.length === 0}
@@ -148,6 +155,13 @@
         </button>
       {/each}
     {/if}
+  </div>
+  <ScrollBar
+    target={scrollEl ?? undefined}
+    controlsId="search-results-scroll"
+    label="Search results scroll"
+    contentKey={query + ":" + results.length}
+  />
   </div>
 
   <div class="h-px bg-line"></div>

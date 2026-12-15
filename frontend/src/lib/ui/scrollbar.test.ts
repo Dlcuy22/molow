@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { render } from "svelte/server";
-import OverlayScrollbar from "./OverlayScrollbar.svelte";
+import ScrollBar from "./ScrollBar.svelte";
 import {
   computeScrollbarMetrics,
   scrollTopFromDrag,
   scrollTopFromTrackClick,
   wheelDeltaPixels,
-} from "./overlay-scrollbar";
+} from "./scrollbar";
 
 describe("computeScrollbarMetrics", () => {
   it("reports non-scrollable when viewport fits content, matches, has <=1px rounding, or zero track", () => {
@@ -89,13 +89,13 @@ describe("wheelDeltaPixels", () => {
   });
 });
 
-describe("OverlayScrollbar SSR", () => {
+describe("ScrollBar SSR", () => {
   it("renders nothing when target is undefined", () => {
-    const { body } = render(OverlayScrollbar, {
+    const { body } = render(ScrollBar, {
       props: { target: undefined, label: "Queue scroll" },
     });
 
-    expect(body).not.toContain("overlay-scrollbar");
+    expect(body).not.toContain("scrollbar-track");
     expect(body).not.toContain('role="scrollbar"');
   });
 });

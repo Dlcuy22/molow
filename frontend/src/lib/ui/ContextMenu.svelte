@@ -13,6 +13,7 @@
     type MenuItem,
     type MenuTarget,
   } from "./context-menu.svelte";
+  import ScrollBar from "./ScrollBar.svelte";
 
   const DEFAULT_ICON_SIZE = 16;
   const SUBMENU_CLOSE_DELAY_MS = 140;
@@ -28,6 +29,8 @@
     iconSize?: number | string;
     iconWeight?: IconWeight;
   } = $props();
+
+  let scrollEl = $state<HTMLDivElement | null>(null);
 
   const translucent = $derived(target.variant === "translucent");
   const menuSurfaceClass = $derived(
@@ -473,7 +476,12 @@
       <div class="my-1 h-px {dividerClass}" role="separator"></div>
     {/if}
 
-    <div class="scroll-thin max-h-[240px] overflow-y-auto">
+    <div class="relative">
+    <div
+      id="context-submenu-scroll"
+      bind:this={scrollEl}
+      class="scroll-none max-h-[240px] overflow-y-auto"
+    >
       {#if filteredSubmenuItems.length === 0}
         <p class="px-2 py-2 text-xs {translucent ? 'text-fg/65' : 'text-muted'}">
           {submenuQuery.trim() ? (activeSubmenu.emptyLabel ?? "No matches") : "No playlists yet"}
@@ -508,6 +516,13 @@
           </button>
         {/each}
       {/if}
+    </div>
+    <ScrollBar
+      target={scrollEl ?? undefined}
+      controlsId="context-submenu-scroll"
+      label="Submenu scroll"
+      contentKey={filteredSubmenuItems.length}
+    />
     </div>
   </div>
 {/if}

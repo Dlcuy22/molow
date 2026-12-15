@@ -5,6 +5,7 @@
   import MagnifyingGlassIcon from "phosphor-svelte/lib/MagnifyingGlassIcon";
   import { dialogOut, scrimOut } from "../motion";
   import type { Playlist } from "../types";
+  import ScrollBar from "./ScrollBar.svelte";
 
   let {
     playlists = [],
@@ -31,6 +32,7 @@
   let privacy = $state("private");
   let nameInput = $state<HTMLInputElement | null>(null);
   let searchInput = $state<HTMLInputElement | null>(null);
+  let scrollEl = $state<HTMLDivElement | null>(null);
 
   onMount(() => {
     privacy = initialPrivacy;
@@ -166,7 +168,12 @@
             />
           </div>
 
-          <div class="scroll-thin max-h-48 space-y-0.5 overflow-y-auto rounded-[6px] border border-line bg-bg/40 p-1">
+          <div class="relative">
+          <div
+            id="queue-playlist-scroll"
+            bind:this={scrollEl}
+            class="scroll-none max-h-48 space-y-0.5 overflow-y-auto rounded-[6px] border border-line bg-bg/40 p-1"
+          >
             {#if filteredPlaylists.length === 0}
               <p class="px-2 py-3 text-center text-xs text-muted">No playlists found</p>
             {:else}
@@ -192,6 +199,13 @@
                 </button>
               {/each}
             {/if}
+          </div>
+          <ScrollBar
+            target={scrollEl ?? undefined}
+            controlsId="queue-playlist-scroll"
+            label="Playlists scroll"
+            contentKey={playlists.length + ":" + query}
+          />
           </div>
         {/if}
       </div>

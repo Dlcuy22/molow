@@ -33,7 +33,7 @@
   import Cover from "../lib/ui/Cover.svelte";
   import LibraryActivity from "../lib/ui/LibraryActivity.svelte";
   import LoadingSpinner from "../lib/ui/LoadingSpinner.svelte";
-  import OverlayScrollbar from "../lib/ui/OverlayScrollbar.svelte";
+  import ScrollBar from "../lib/ui/ScrollBar.svelte";
   import { SmoothScroll } from "../lib/ui/smooth-scroll";
   import type { LibraryAuthStatus } from "../lib/auth";
   import PlaylistCard from "../lib/ui/PlaylistCard.svelte";
@@ -1308,7 +1308,7 @@
     </div>
     </div>
 
-    <OverlayScrollbar
+    <ScrollBar
       target={scroller ?? undefined}
       controlsId="library-page-list"
       label="Library scroll"

@@ -6,6 +6,7 @@
   import EffectPanel from "./effects/EffectPanel.svelte";
   import EffectSidebar from "./effects/EffectSidebar.svelte";
   import EffectRegistry from "./effects/EffectRegistry.svelte";
+  import ScrollBar from "../ui/ScrollBar.svelte";
 
   // The effect window's shell. The chain lives in the sidebar, top to bottom in
   // processing order, because that order is the signal path the audio takes.
@@ -15,6 +16,8 @@
 
   type Tab = "controls" | "registry" | "script";
   let tab = $state<Tab>("controls");
+  let chainScrollEl = $state<HTMLDivElement | null>(null);
+  let mainScrollEl = $state<HTMLElement | null>(null);
   let selectedId = $state("");
 
   const stages = $derived($effectChain);
@@ -160,7 +163,12 @@
           <Plus size="14" aria-hidden="true" />
         </button>
       </div>
-      <div class="scroll-thin min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+      <div class="relative flex min-h-0 flex-1 flex-col">
+      <div
+        id="effect-chain-scroll"
+        bind:this={chainScrollEl}
+        class="scroll-none min-h-0 flex-1 overflow-y-auto px-2 pb-2"
+      >
         <EffectSidebar
           {stages}
           {selectedId}
@@ -172,9 +180,21 @@
           onremove={(id) => commands.removeEffect(id)}
         />
       </div>
+      <ScrollBar
+        target={chainScrollEl ?? undefined}
+        controlsId="effect-chain-scroll"
+        label="Effect chain scroll"
+        contentKey={stages.length + ":" + selectedId}
+      />
+      </div>
     </aside>
 
-    <main class="scroll-thin min-h-0 flex-1 overflow-y-auto p-4">
+    <div class="relative flex min-h-0 flex-1 flex-col">
+    <main
+      id="effect-main-scroll"
+      bind:this={mainScrollEl}
+      class="scroll-none min-h-0 flex-1 overflow-y-auto p-4"
+    >
       {#if tab === "registry"}
         <EffectRegistry {kinds} onadd={add} onimport={commands.importPreset} />
       {:else if tab === "script"}
@@ -233,6 +253,13 @@
         </div>
       {/if}
     </main>
+    <ScrollBar
+      target={mainScrollEl ?? undefined}
+      controlsId="effect-main-scroll"
+      label="Effects scroll"
+      contentKey={tab + ":" + kinds.length + ":" + scripted.length}
+    />
+    </div>
   </div>
 </div>
 

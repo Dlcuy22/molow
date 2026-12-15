@@ -28,6 +28,7 @@
   import { clearLyricsProbeCache, resolveLyricsProviderPreset } from "../../library";
   import { visualizerBars } from "../../visualizer";
   import DiscordCard from "../DiscordCard.svelte";
+  import ScrollBar from "../../ui/ScrollBar.svelte";
   import Switch from "./Switch.svelte";
   import Slider from "./Slider.svelte";
   import Picker from "./Picker.svelte";
@@ -55,6 +56,7 @@
 
   type Tab = "general" | "playback" | "integration" | "stream" | "about";
   let tab = $state<Tab>("general");
+  let scrollEl = $state<HTMLDivElement | null>(null);
   let panelEl = $state<HTMLDivElement | null>(null);
 
   const crossfade = $derived($appSettings.playback.crossfade);
@@ -782,9 +784,11 @@
         {/each}
       </div>
 
+      <div class="relative flex min-h-0 flex-1 flex-col">
       <div
         id="settings-panel-body"
-        class="scroll-thin min-h-0 flex-1 overflow-y-auto px-[clamp(0.5rem,1.6vw,1.25rem)] py-[clamp(0.5rem,1.2vh,1rem)]"
+        bind:this={scrollEl}
+        class="scroll-none min-h-0 flex-1 overflow-y-auto px-[clamp(0.5rem,1.6vw,1.25rem)] py-[clamp(0.5rem,1.2vh,1rem)]"
         role="tabpanel"
       >
         {#if tab === "playback"}
@@ -1819,6 +1823,13 @@
             </SettingGroup>
           </div>
         {/if}
+      </div>
+      <ScrollBar
+        target={scrollEl ?? undefined}
+        controlsId="settings-panel-body"
+        label="Settings scroll"
+        contentKey={tab}
+      />
       </div>
 
       <div class="scrub-chrome flex shrink-0 items-center gap-3 border-t border-line px-[clamp(0.5rem,1.6vw,1.25rem)] py-[clamp(0.375rem,1vh,0.75rem)] text-[11px] text-muted">

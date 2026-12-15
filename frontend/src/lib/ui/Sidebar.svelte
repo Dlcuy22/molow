@@ -11,6 +11,7 @@
   import Plus from "phosphor-svelte/lib/Plus";
   import type { Playlist } from "../types";
   import Cover from "./Cover.svelte";
+  import ScrollBar from "./ScrollBar.svelte";
   import { contextMenu, openContextMenu } from "./context-menu.svelte";
 
   export interface LibraryCard {
@@ -59,6 +60,8 @@
     onsettings?: () => void;
     onwidthcommit?: (width: number) => void;
   } = $props();
+
+  const SIDEBAR_ICON_SIZE = 20;
 
   const collapsed = $derived(width < 100);
   const currentLibrary = $derived(
@@ -129,6 +132,8 @@
 
   const SWITCHER_ANIM_MS = 250;
 
+  let playlistListEl = $state<HTMLDivElement | null>(null);
+  let switcherScrollEl = $state<HTMLDivElement | null>(null);
   let switcherOpen = $state(false);
   let switcherMounted = $state(false);
   let switcherClosing = $state(false);
@@ -403,7 +408,7 @@
         data-search={item.id === "search" ? true : undefined}
         onclick={() => (item.id === "search" ? onsearch() : onnav(item.id))}
       >
-        <item.icon size="18" />
+        <item.icon size={SIDEBAR_ICON_SIZE} weight={isCurrent ? "fill" : "regular"} class="shrink-0" />
         {#if !collapsed}<span class="truncate">{item.label}</span>{/if}
       </button>
     {/each}
@@ -433,63 +438,75 @@
         </button>
       </div>
     {/if}
-    <div class="scroll-thin mt-2 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-3">
-      {#if playlistsLoading && playlists.length === 0}
-        {#if !collapsed}
-          <p class="px-1 text-[11px] text-muted">Loading playlists...</p>
-        {/if}
-      {:else if playlists.length === 0}
-        {#if !collapsed && currentLibrary}
-          <p class="px-1 text-[11px] text-muted">No playlists yet.</p>
-        {/if}
-      {:else}
-        {#each playlists as list (list.id)}
-          {@const coverId = playlistCoverId(list)}
-          {@const selected = list.id === activePlaylistId}
-          <button
-            type="button"
-            class="flex h-9 shrink-0 items-center gap-2.5 rounded-md text-left text-[12px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {selected
-              ? 'bg-selected text-fg'
-              : 'text-fg hover:bg-hover'}"
-            class:justify-center={collapsed}
-            class:px-1={collapsed}
-            class:px-1.5={!collapsed}
-            title={list.name}
-            aria-current={selected ? "page" : undefined}
-            onclick={() => onopenplaylist(list)}
-            oncontextmenu={(e) => {
-              openContextMenu(e, {
-                kind: "playlist",
-                id: list.id,
-                label: list.name || "this playlist",
-                libraryId: list.libraryId,
-                playlist: list,
-              });
-            }}
-          >
-            <span
-              class="relative shrink-0 overflow-hidden rounded-[4px] bg-surface"
-              style="width:{collapsed ? 28 : 30}px;height:{collapsed ? 28 : 30}px"
+    <div class="relative mt-2 flex min-h-0 flex-1 flex-col">
+      <div
+        id="sidebar-playlist-list"
+        bind:this={playlistListEl}
+        class="scroll-none flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-3"
+      >
+        {#if playlistsLoading && playlists.length === 0}
+          {#if !collapsed}
+            <p class="px-1 text-[11px] text-muted">Loading playlists...</p>
+          {/if}
+        {:else if playlists.length === 0}
+          {#if !collapsed && currentLibrary}
+            <p class="px-1 text-[11px] text-muted">No playlists yet.</p>
+          {/if}
+        {:else}
+          {#each playlists as list (list.id)}
+            {@const coverId = playlistCoverId(list)}
+            {@const selected = list.id === activePlaylistId}
+            <button
+              type="button"
+              class="flex h-9 shrink-0 items-center gap-2.5 rounded-md text-left text-[12px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {selected
+                ? 'bg-selected text-fg'
+                : 'text-fg hover:bg-hover'}"
+              class:justify-center={collapsed}
+              class:px-1={collapsed}
+              class:px-1.5={!collapsed}
+              title={list.name}
+              aria-current={selected ? "page" : undefined}
+              onclick={() => onopenplaylist(list)}
+              oncontextmenu={(e) => {
+                openContextMenu(e, {
+                  kind: "playlist",
+                  id: list.id,
+                  label: list.name || "this playlist",
+                  libraryId: list.libraryId,
+                  playlist: list,
+                });
+              }}
             >
-              {#if coverId}
-                <Cover
-                  id={coverId}
-                  size={collapsed ? 28 : 30}
-                  radius={4}
-                  class="absolute inset-0"
-                />
-              {:else}
-                <span class="grid size-full place-items-center text-muted">
-                  <MusicNotes size="14" />
-                </span>
+              <span
+                class="relative shrink-0 overflow-hidden rounded-[4px] bg-surface"
+                style="width:{collapsed ? 28 : 30}px;height:{collapsed ? 28 : 30}px"
+              >
+                {#if coverId}
+                  <Cover
+                    id={coverId}
+                    size={collapsed ? 28 : 30}
+                    radius={4}
+                    class="absolute inset-0"
+                  />
+                {:else}
+                  <span class="grid size-full place-items-center text-muted">
+                    <MusicNotes size="14" />
+                  </span>
+                {/if}
+              </span>
+              {#if !collapsed}
+                <span class="min-w-0 flex-1 truncate">{list.name}</span>
               {/if}
-            </span>
-            {#if !collapsed}
-              <span class="min-w-0 flex-1 truncate">{list.name}</span>
-            {/if}
-          </button>
-        {/each}
-      {/if}
+            </button>
+          {/each}
+        {/if}
+      </div>
+      <ScrollBar
+        target={playlistListEl ?? undefined}
+        controlsId="sidebar-playlist-list"
+        label="Playlists scroll"
+        contentKey={activeLibrary + ":" + playlistsLoading + ":" + playlists.length}
+      />
     </div>
   </div>
 
@@ -505,7 +522,7 @@
         aria-label="Effects"
         onclick={oneffects}
       >
-        <Faders size="18" />
+        <Faders size={SIDEBAR_ICON_SIZE} class="shrink-0" />
         {#if !collapsed}<span>Effects</span>{/if}
       </button>
       <button
@@ -518,7 +535,7 @@
         aria-label="Settings"
         onclick={onsettings}
       >
-        <GearSix size="18" />
+        <GearSix size={SIDEBAR_ICON_SIZE} class="shrink-0" />
         {#if !collapsed}<span>Settings</span>{/if}
       </button>
     </div>
@@ -567,7 +584,12 @@
     }}
   >
     <div class="px-2 py-1 text-[10px] font-medium text-muted">Libraries</div>
-    <div class="scroll-thin flex max-h-[260px] flex-col gap-0.5 overflow-y-auto">
+    <div class="relative">
+    <div
+      id="library-switcher-scroll"
+      bind:this={switcherScrollEl}
+      class="scroll-none flex max-h-[260px] flex-col gap-0.5 overflow-y-auto"
+    >
       {#each libraries as lib (lib.id)}
         {@const isActive = lib.id === activeLibrary}
         <button
@@ -607,6 +629,13 @@
           {/if}
         </button>
       {/each}
+    </div>
+    <ScrollBar
+      target={switcherScrollEl ?? undefined}
+      controlsId="library-switcher-scroll"
+      label="Libraries scroll"
+      contentKey={activeLibrary + ":" + libraries.length}
+    />
     </div>
     <div class="my-1.5 h-px bg-line"></div>
     <button

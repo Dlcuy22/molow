@@ -4,6 +4,7 @@
   import Check from "phosphor-svelte/lib/Check";
   import { commands } from "../../store";
   import type { EffectPreset, EffectStage } from "../../effect-types";
+  import ScrollBar from "../../ui/ScrollBar.svelte";
 
   // The preset chooser beside the band count. Built-ins and user files share
   // one list but stay in separate sections, because only a user preset can be
@@ -37,6 +38,7 @@
   let trigger = $state<HTMLButtonElement | null>(null);
   let root = $state<HTMLDivElement | null>(null);
   let nameInput = $state<HTMLInputElement | null>(null);
+  let scrollEl = $state<HTMLDivElement | null>(null);
 
   const builtins = $derived(presets.filter((p) => p.source === "builtin"));
   const userPresets = $derived(presets.filter((p) => p.source === "user"));
@@ -256,7 +258,12 @@
           </div>
         </div>
       {:else}
-        <div class="scroll-thin max-h-72 overflow-y-auto">
+        <div class="relative">
+        <div
+          id="preset-list-scroll"
+          bind:this={scrollEl}
+          class="scroll-none max-h-72 overflow-y-auto"
+        >
           {#if builtins.length > 0}
             <p class="px-3 pb-1 pt-1 text-[10px] uppercase tracking-wide text-muted">Built-in</p>
             {#each builtins as p (p.name)}
@@ -290,6 +297,13 @@
           {:else}
             <p class="px-3 pb-1 text-[10px] text-muted">No saved presets yet.</p>
           {/if}
+        </div>
+        <ScrollBar
+          target={scrollEl ?? undefined}
+          controlsId="preset-list-scroll"
+          label="Presets scroll"
+          contentKey={mode + ":" + presets.length}
+        />
         </div>
 
         {#if error}

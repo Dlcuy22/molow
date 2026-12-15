@@ -5,7 +5,7 @@
   import Cover from "./Cover.svelte";
   import CoverBars from "./CoverBars.svelte";
   import Marquee from "./Marquee.svelte";
-  import OverlayScrollbar from "./OverlayScrollbar.svelte";
+  import ScrollBar from "./ScrollBar.svelte";
   import { rowScrollTopForCenter } from "./album-player-queue";
   import { contextMenu, openContextMenu } from "./context-menu.svelte";
   import { isLiked } from "../library";
@@ -556,7 +556,7 @@
         {/if}
       </div>
 
-      <OverlayScrollbar
+      <ScrollBar
         target={listEl}
         controlsId="queue-window-list"
         label="Queue scroll"

@@ -1529,7 +1529,7 @@ import { showShuffleToast } from "../lib/shuffle";
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
       bind:this={viewport}
-      class="lyrics-scroll h-full overflow-y-auto overscroll-contain"
+      class="scroll-none h-full overflow-y-auto overscroll-contain [overflow-anchor:none]"
       style={visualizerFull ? lyricsFade : ""}
       role="region"
       aria-label="Lyrics"

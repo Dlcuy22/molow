@@ -27,6 +27,8 @@
   import LoadingSpinner from "./LoadingSpinner.svelte";
   import PlayButton from "./PlayButton.svelte";
   import { openContextMenu } from "./context-menu.svelte";
+  import ScrollBar from "./ScrollBar.svelte";
+  import { SmoothScroll } from "./smooth-scroll";
 
   let {
     playlist,
@@ -78,6 +80,8 @@
   // 2px gap. computeVirtualRange defaults to the queue step, which matches.
   const ROW_STEP = 54;
   let listEl: HTMLDivElement | undefined = $state();
+  const smoothScroll = new SmoothScroll();
+  let smoothInnerEl: HTMLDivElement | null = null;
   let range = $state<VirtualRange>(computeVirtualRange(untrack(() => tracks.length), 0, 0, ROW_STEP));
   let lastSort: PlaylistSort | undefined = undefined;
   let centeredPath = $state("");
@@ -207,6 +211,13 @@
     };
   });
 
+  $effect(() => {
+    const el = listEl;
+    if (!el) return;
+    smoothScroll.attach(el, smoothInnerEl);
+    return () => smoothScroll.destroy();
+  });
+
   // A sort change reorders rows, so the old scroll offset no longer points at
   // the same track. Jump back to the top instead of leaving a blank window.
   $effect(() => {
@@ -217,6 +228,7 @@
     if (lastSort !== sortBy) {
       lastSort = sortBy;
       if (listEl) {
+        smoothScroll.stop();
         listEl.scrollTop = 0;
       }
       syncRange(sortedTracks.length);
@@ -241,6 +253,7 @@
       return;
     }
     const top = rowScrollTopForCenter(idx, sortedTracks.length, list.clientHeight, ROW_STEP, ROW_STEP - 2);
+    smoothScroll.stop();
     list.scrollTop = top;
     syncRange(sortedTracks.length);
   });
@@ -386,7 +399,15 @@
         {/if}
       </div>
 
-      <div bind:this={listEl} class="scroll-thin min-h-0 flex-1 overflow-y-auto pb-6 pr-1 @max-[680px]:overflow-visible">
+      <div class="relative flex min-h-0 flex-1 flex-col">
+      <div
+        id="playlist-tracks-scroll"
+        bind:this={listEl}
+        class="scroll-none min-h-0 flex-1 overflow-y-auto pb-6 pr-[22px] @max-[680px]:overflow-visible"
+        onpointerdown={() => smoothScroll.stop()}
+        ontouchstart={() => smoothScroll.stop()}
+      >
+        <div bind:this={smoothInnerEl} class="min-h-full w-full will-change-transform">
         {#if loading && tracks.length === 0}
           <div class="flex h-full min-h-[200px] items-center justify-center">
             <LoadingSpinner label="Sit back while it loads..." />
@@ -517,6 +538,14 @@
             {/each}
           </ul>
         {/if}
+        </div>
+      </div>
+      <ScrollBar
+        target={listEl ?? undefined}
+        controlsId="playlist-tracks-scroll"
+        label="Playlist tracks scroll"
+        contentKey={playlist.id + ":" + sortedTracks.length + ":" + loading}
+      />
       </div>
     </section>
   </div>

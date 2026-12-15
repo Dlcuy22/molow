@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import X from "phosphor-svelte/lib/X";
   import { dialogOut, scrimOut } from "../motion";
+  import ScrollBar from "./ScrollBar.svelte";
 
   let {
     isMac = false,
@@ -12,6 +13,7 @@
   } = $props();
 
   let closeBtn = $state<HTMLButtonElement | null>(null);
+  let scrollEl = $state<HTMLDivElement | null>(null);
   onMount(() => closeBtn?.focus());
 
   const mod = $derived(isMac ? "⌘" : "Ctrl");
@@ -198,7 +200,12 @@
       </button>
     </div>
 
-    <div class="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-2">
+    <div class="relative flex min-h-0 flex-1 flex-col">
+    <div
+      id="shortcuts-scroll"
+      bind:this={scrollEl}
+      class="scroll-none min-h-0 flex-1 overflow-y-auto px-4 py-2"
+    >
       <table class="w-full border-collapse text-left text-[13px]">
         <thead>
           <tr class="border-b border-line text-xs font-medium text-muted">
@@ -219,6 +226,13 @@
           {/each}
         </tbody>
       </table>
+    </div>
+    <ScrollBar
+      target={scrollEl ?? undefined}
+      controlsId="shortcuts-scroll"
+      label="Shortcuts scroll"
+      contentKey={rows.length}
+    />
     </div>
   </div>
 </div>

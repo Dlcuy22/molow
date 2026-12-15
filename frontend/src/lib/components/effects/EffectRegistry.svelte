@@ -3,6 +3,7 @@
   import Plus from "phosphor-svelte/lib/Plus";
   import type { EffectKind } from "../../effect-types";
   import type { PresetImportResult } from "../../../../bindings/github.com/dlcuy22/molow/backend/models";
+  import ScrollBar from "../../ui/ScrollBar.svelte";
 
   // The catalogue of effects that can be added. It is not the chain: adding one
   // emits the kind and impl and lets the caller place it.
@@ -22,6 +23,7 @@
   // carries its own busy flag and its own result, separate from the catalogue.
   let importing = $state(false);
   let imported = $state<PresetImportResult | null>(null);
+  let scrollEl = $state<HTMLDivElement | null>(null);
 
   async function runImport() {
     importing = true;
@@ -106,7 +108,12 @@
     {#if filtered.length === 0}
       <p class="px-3 py-6 text-sm text-muted">No effect matches “{query}”.</p>
     {:else}
-      <div class="scroll-thin min-h-0 flex-1 overflow-y-auto">
+      <div class="relative flex min-h-0 flex-1 flex-col">
+      <div
+        id="effect-catalogue-scroll"
+        bind:this={scrollEl}
+        class="scroll-none min-h-0 flex-1 overflow-y-auto"
+      >
         {#each filtered as k (k.kind + k.impl)}
           <div class="flex items-center gap-2 rounded-[4px] px-2 py-1 hover:bg-hover">
             <div class="flex min-w-0 flex-1 flex-col">
@@ -127,6 +134,13 @@
             </button>
           </div>
         {/each}
+      </div>
+      <ScrollBar
+        target={scrollEl ?? undefined}
+        controlsId="effect-catalogue-scroll"
+        label="Effects catalogue scroll"
+        contentKey={query + ":" + filtered.length}
+      />
       </div>
     {/if}
   {/if}

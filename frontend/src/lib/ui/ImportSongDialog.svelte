@@ -14,6 +14,7 @@
     ytmAddTargets,
   } from "../library";
   import { dialogOut, scrimOut } from "../motion";
+  import ScrollBar from "./ScrollBar.svelte";
 
   const modal = $derived($importSongModal);
 
@@ -25,6 +26,7 @@
   let newPrivacy = $state("private");
   let duplicatePrompt = $state<{ playlistId: string; name: string } | null>(null);
   let likeBtn = $state<HTMLButtonElement | null>(null);
+  let scrollEl = $state<HTMLDivElement | null>(null);
 
   const VISIBILITY_OPTIONS = [
     { value: "private", label: "Private" },
@@ -218,7 +220,12 @@
               <MusicNotesPlus size="14" />
               <span>Save to a playlist</span>
             </div>
-            <div class="max-h-44 space-y-1 overflow-y-auto rounded-[6px] border border-line bg-bg/40 p-1.5">
+            <div class="relative">
+            <div
+              id="import-playlist-scroll"
+              bind:this={scrollEl}
+              class="scroll-none max-h-44 space-y-1 overflow-y-auto rounded-[6px] border border-line bg-bg/40 p-1.5"
+            >
               {#if loading}
                 <p class="px-2 py-3 text-center text-[12px] text-muted">Loading playlists…</p>
               {:else if targets.length === 0}
@@ -247,6 +254,13 @@
                   </button>
                 {/each}
               {/if}
+            </div>
+            <ScrollBar
+              target={scrollEl ?? undefined}
+              controlsId="import-playlist-scroll"
+              label="Playlists scroll"
+              contentKey={String(loading) + ":" + targets.length}
+            />
             </div>
           </div>
 

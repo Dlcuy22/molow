@@ -2,6 +2,7 @@
   import MusicNote from "phosphor-svelte/lib/MusicNote";
   import { commands } from "../store";
   import { baseName, isRemoteRef } from "../format";
+  import ScrollBar from "../ui/ScrollBar.svelte";
   import type { QueueRow } from "../../../bindings/github.com/dlcuy22/molow/backend/models";
 
   let { queue, queueIdx }: { queue: QueueRow[]; queueIdx: number } = $props();
@@ -11,7 +12,7 @@
   // Snapshots arrive several times a second with a fresh queue array each
   // time, so the scroll only happens when the followed track actually
   // changes; otherwise it would yank the list back while the user browses.
-  let listEl: HTMLDivElement;
+  let listEl = $state<HTMLDivElement | null>(null);
   const followKey = $derived(`${queueIdx}|${queue.length}|${queue[queueIdx]?.path ?? ""}`);
   let followedKey = "";
   $effect(() => {
@@ -31,7 +32,8 @@
   accent text, the only place the accent appears in the list, so "where am I"
   is answerable at a glance without a second colour.
 -->
-<div bind:this={listEl} class="scroll-thin h-full overflow-y-auto">
+<div class="relative h-full">
+<div id="dock-queue-scroll" bind:this={listEl} class="scroll-none h-full overflow-y-auto">
   {#if queue.length === 0}
     <p class="px-3 py-6 text-sm text-muted">
       No tracks queued yet. Add files or a folder to build a queue.
@@ -73,4 +75,11 @@
       {/each}
     </ul>
   {/if}
+</div>
+<ScrollBar
+  target={listEl ?? undefined}
+  controlsId="dock-queue-scroll"
+  label="Queue scroll"
+  contentKey={followKey}
+/>
 </div>

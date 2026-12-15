@@ -111,6 +111,7 @@ export class SmoothScroll {
     const el = this.el;
     if (!el) return;
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    if (getComputedStyle(el).overflowY === "visible") return;
     e.preventDefault();
     if (this.raf === 0) {
       this.sync();

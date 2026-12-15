@@ -15,7 +15,7 @@
   import CardPlayButton from "../lib/ui/CardPlayButton.svelte";
   import HorizontalShelf from "../lib/ui/HorizontalShelf.svelte";
   import LoadingSpinner from "../lib/ui/LoadingSpinner.svelte";
-  import OverlayScrollbar from "../lib/ui/OverlayScrollbar.svelte";
+  import ScrollBar from "../lib/ui/ScrollBar.svelte";
   import { SmoothScroll } from "../lib/ui/smooth-scroll";
   import PlayButton from "../lib/ui/PlayButton.svelte";
   import SpeedTile from "../lib/ui/SpeedTile.svelte";
@@ -383,7 +383,7 @@ function refsOf(tracks: Track[]): string[] {
   </div>
   </div>
 
-  <OverlayScrollbar
+  <ScrollBar
     target={scrollerEl ?? undefined}
     controlsId="home-page-list"
     label="Home scroll"

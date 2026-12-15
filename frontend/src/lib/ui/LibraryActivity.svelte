@@ -13,6 +13,7 @@
     spinnerStepMs,
   } from "../activity";
   import LoadingSpinner from "./LoadingSpinner.svelte";
+  import ScrollBar from "./ScrollBar.svelte";
 
   let { libraryId }: { libraryId: string } = $props();
 
@@ -20,6 +21,7 @@
   let pinned = $state(false);
   let expanded = $state(false);
   let lingerVisible = $state(false);
+  let scrollEl = $state<HTMLUListElement | null>(null);
 
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
   let lingerTimer: ReturnType<typeof setTimeout> | undefined;
@@ -243,7 +245,12 @@
           </span>
         </div>
 
-        <ul class="{expanded ? 'max-h-[380px] overflow-y-auto scroll-thin' : ''} divide-y divide-line/30">
+        <div class="relative">
+        <ul
+          id="library-activity-scroll"
+          bind:this={scrollEl}
+          class="{expanded ? 'scroll-none max-h-[380px] overflow-y-auto' : ''} divide-y divide-line/30"
+        >
           {#each visibleItems as item (item.id)}
             {@const total = item.total ?? 0}
             {@const done = item.done ?? 0}
@@ -338,6 +345,13 @@
             </li>
           {/each}
         </ul>
+        <ScrollBar
+          target={scrollEl ?? undefined}
+          controlsId="library-activity-scroll"
+          label="Activity scroll"
+          contentKey={String(expanded) + ":" + items.length}
+        />
+        </div>
 
         {#if hiddenCount > 0 || finishedCount > 0}
           <div class="flex items-center justify-between border-t border-line/60 px-2 py-1.5">

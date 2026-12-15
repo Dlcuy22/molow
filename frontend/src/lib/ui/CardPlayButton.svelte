@@ -16,5 +16,17 @@
     onplay();
   }}
 >
-  <span class="ml-[3px] size-0 border-y-[7px] border-l-[12px] border-y-transparent border-l-fg"></span>
+  <svg
+    width="22"
+    height="22"
+    viewBox="0 0 24 24"
+    fill="currentColor"
+    stroke="currentColor"
+    stroke-width="2"
+    stroke-linejoin="round"
+    class="translate-x-[1px]"
+    aria-hidden="true"
+  >
+    <path d="M7 4.8v14.4c0 .8.9 1.3 1.5.9l10.7-7.2c.6-.4.6-1.4 0-1.8L8.5 3.9c-.6-.4-1.5.1-1.5.9Z" />
+  </svg>
 </span>

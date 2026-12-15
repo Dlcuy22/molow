@@ -4,9 +4,10 @@
 /* The four faces ship with the app: a desktop player cannot depend on a font
  * being installed, and the CJK face decides the lyric line box. Only the
  * subsets the UI can actually print are bundled. */
-@import "@fontsource/inter/latin-400.css";
-@import "@fontsource/inter/latin-500.css";
-@import "@fontsource/inter/latin-600.css";
+@import "@fontsource/figtree/latin-400.css";
+@import "@fontsource/figtree/latin-500.css";
+@import "@fontsource/figtree/latin-600.css";
+@import "@fontsource/figtree/latin-700.css";
 @import "@fontsource/work-sans/latin-600.css";
 @import "@fontsource/work-sans/latin-700.css";
 @import "@fontsource/noto-sans/latin-400.css";
@@ -35,10 +36,10 @@
   --color-meter-yellow: hsl(46.5 75.7% 59.6%);
   --color-meter-red: hsl(0 65.1% 57.3%);
 
-  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto,
+  --font-sans: "Figtree", system-ui, -apple-system, "Segoe UI", Roboto,
     "Helvetica Neue", Arial, sans-serif;
-  --font-display: "Work Sans", "Inter", system-ui, sans-serif;
-  --font-content: "Noto Sans", "Inter", system-ui, sans-serif;
+  --font-display: "Work Sans", "Figtree", system-ui, sans-serif;
+  --font-content: "Noto Sans", "Figtree", system-ui, sans-serif;
   --font-jp: "Noto Sans JP", "Noto Sans CJK JP", "Noto Sans", sans-serif;
 
   /* Four radii, each with one meaning: thumbnail, control, panel, float. */

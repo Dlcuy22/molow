@@ -46,3 +46,46 @@ func TestQueueRowsFillsMetaPastMediaKindStub(t *testing.T) {
 		t.Fatalf("row = %+v, want meta filled from trackcache pair past the stub", rows[0])
 	}
 }
+
+// Same stub on an upcoming row: adding a whole home shelf queues many refs
+// at once, and rows past the active one must fill their meta too.
+func TestQueueRowsFillsUpcomingRowPastMediaKindStub(t *testing.T) {
+	dir := t.TempDir()
+	store, err := trackcache.Open(dir, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed := func(id, title string) {
+		tmpAudio := filepath.Join(dir, id+".tmp")
+		if err := os.WriteFile(tmpAudio, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		committed, err := store.CommitFileExtMeta(id, ".webm", tmpAudio, &trackcache.Meta{
+			Ref:      "ytm:lib1:" + id,
+			NativeID: id,
+			Title:    title,
+			Artist:   "Artist " + id,
+			Album:    "Album " + id,
+			CoverID:  "cover-" + id,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !committed {
+			t.Fatalf("seed commit for %s did not store the pair", id)
+		}
+	}
+	seed("vidA", "Song A")
+	seed("vidB", "Song B")
+
+	svc := &PlayerService{ytm: newYTMIndex(), tracks: store}
+	svc.ytm.setMediaKind("ytm:lib1:vidB", "song")
+
+	rows := svc.queueRows([]string{"ytm:lib1:vidA", "ytm:lib1:vidB"}, 0)
+	if len(rows) != 2 {
+		t.Fatalf("rows = %d, want 2", len(rows))
+	}
+	if rows[1].Title != "Song B" || rows[1].Artist != "Artist vidB" || rows[1].Album != "Album vidB" || rows[1].CoverID != "cover-vidB" {
+		t.Fatalf("upcoming row = %+v, want meta filled from trackcache pair past the stub", rows[1])
+	}
+}

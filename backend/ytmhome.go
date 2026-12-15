@@ -574,6 +574,26 @@ func (y *ytmSource) homeTrack(song ytm.Song, known map[string]knownHomeTrack) li
 	if tr.CoverID == "" {
 		tr.ImageURL = thumb
 	}
+	tr.Artist = trimArtistTopic(tr.Artist)
+	// Seed the in-memory index (no DB write): queue actions send refs
+	// only, so upcoming queue rows take title, artist, and cover from here.
+	if y.svc != nil && y.svc.ytm != nil && id != "" {
+		kind := ytmMediaUnknown
+		if song.Type == ytm.SongTypeVideo || (song.Type == "" && isYTMVideoThumb(thumb)) {
+			kind = ytmMediaVideo
+		}
+		y.svc.ytm.put(ytmTrack{
+			ID:           id,
+			Title:        tr.Title,
+			Artist:       tr.Artist,
+			Album:        tr.Album,
+			DurationMs:   tr.DurationMs,
+			CoverID:      tr.CoverID,
+			ThumbnailURL: thumb,
+			ArtistID:     ytmFirstArtistID(song.Artists),
+			MediaKind:    kind,
+		})
+	}
 	return tr
 }
 

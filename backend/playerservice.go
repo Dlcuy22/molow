@@ -2398,9 +2398,9 @@ func (s *PlayerService) queueRows(paths []string, active int) []QueueRow {
 	rows := make([]QueueRow, len(paths))
 	for i, p := range paths {
 		if isYTMRef(p) {
-			// A title-less stub (e.g. media-kind) must not block the fill for
-			// the active row; upcoming rows fill on enqueue and on activation.
-			if t, ok := s.ytm.lookup(p); !ok || (t.Title == "" && i == active) {
+			// A title-less stub (e.g. media-kind) must not block the fill.
+			// A successful fill is cached in the index, so the cost is once per track.
+			if t, ok := s.ytm.lookup(p); !ok || t.Title == "" {
 				if cat, found := s.catalogYTMTrack(p); found {
 					s.ytm.put(cat)
 				}

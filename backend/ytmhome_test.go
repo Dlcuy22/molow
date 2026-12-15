@@ -136,3 +136,22 @@ func TestMapHomeLayoutsSpeedDialFromHeaderlessShelf(t *testing.T) {
 		t.Fatalf("speed tile 3 = %+v, want Replay Mix playlist tile", shelves[1].SpeedItems[3])
 	}
 }
+
+func TestHomeTrackSeedsIndexForQueueRows(t *testing.T) {
+	svc := &PlayerService{ytm: newYTMIndex()}
+	src := &ytmSource{id: "lib1", svc: svc}
+	tr := src.homeTrack(ytm.Song{
+		ID:         "vid9",
+		Name:       "Song Nine",
+		Artists:    []ytm.Artist{{Name: "Sān-Z - Topic", ID: "UC1"}},
+		Thumbnail:  ytm.NewThumbnailProviderFromURL("https://example.com/cover.jpg"),
+		DurationMs: 180000,
+	}, nil)
+	if tr.Artist != "Sān-Z" {
+		t.Fatalf("track artist = %q, want %q", tr.Artist, "Sān-Z")
+	}
+	got, ok := svc.ytm.lookup(tr.Ref)
+	if !ok || got.Title != "Song Nine" || got.Artist != "Sān-Z" || got.ArtistID != "UC1" || got.ThumbnailURL == "" || got.coverID() == "" {
+		t.Fatalf("seeded index entry = %+v (ok=%v), want title/artist/thumbnail for queue rows", got, ok)
+	}
+}

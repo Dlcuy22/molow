@@ -9,10 +9,10 @@
   import CaretRight from "phosphor-svelte/lib/CaretRight";
   import X from "phosphor-svelte/lib/X";
   import type { Album, Artist, Playlist, Shelf, Track, YtmVideo } from "../lib/types";
+  import { artUrl, resizeRemoteArtUrl } from "../lib/artwork";
   import AlbumCard from "../lib/ui/AlbumCard.svelte";
   import BigArtistCard from "../lib/ui/BigArtistCard.svelte";
   import CardPlayButton from "../lib/ui/CardPlayButton.svelte";
-  import Cover from "../lib/ui/Cover.svelte";
   import HorizontalShelf from "../lib/ui/HorizontalShelf.svelte";
   import LoadingSpinner from "../lib/ui/LoadingSpinner.svelte";
   import OverlayScrollbar from "../lib/ui/OverlayScrollbar.svelte";
@@ -173,13 +173,16 @@ function refsOf(tracks: Track[]): string[] {
 {/snippet}
 
 {#snippet heroCard(track: Track)}
+  <div class="w-[400px] shrink-0 @max-[900px]:w-full">
     <button
       type="button"
+      class="group relative block aspect-video w-full cursor-pointer overflow-hidden rounded-xl bg-surface text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus @max-[900px]:h-[160px]"
       aria-label="Play {track.title}"
       onclick={() => onplay(track)}
       oncontextmenu={(e) => openTrackMenu(e, track)}
     >
       <img
+        src={track.imageUrl ? resizeRemoteArtUrl(track.imageUrl, 480) : artUrl(track.coverId, 480)}
         alt=""
         loading="lazy"
         decoding="async"
@@ -189,11 +192,11 @@ function refsOf(tracks: Track[]): string[] {
           (e.currentTarget as HTMLImageElement).style.display = "none";
         }}
       />
-      <CardPlayButton onplay={() => onplay(track)} />
       <span class="pointer-events-none absolute inset-x-0 top-0 block bg-gradient-to-b from-black/70 to-transparent p-3 pr-14">
         <span class="block truncate font-display text-[18px] font-bold leading-tight text-white">{track.title}</span>
         <span class="block truncate text-[13px] leading-tight text-white/80">{track.artist}</span>
       </span>
+      <CardPlayButton onplay={() => onplay(track)} />
     </button>
   </div>
 {/snippet}
@@ -301,6 +304,8 @@ function refsOf(tracks: Track[]): string[] {
     {:else}
       {#if heroShelf && heroTrack}
         {#snippet lead()}{@render heroCard(heroTrack)}{/snippet}
+        <div class="home-shelf home-shelf-hero mt-4">
+          <HorizontalShelf title={greeting} rows={5} hideHeader leading={lead} oncontrols={(c) => (heroControls = c)}>
             {#each heroTiles as track (track.ref)}
               <TrackTile {track} fluid onplay={onplay} onopenArtist={onopenTrackArtist} />
             {/each}

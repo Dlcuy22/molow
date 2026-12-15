@@ -408,11 +408,15 @@
   >
     {#if rows > 1}
       <div
-        class="grid w-max content-start grid-flow-col will-change-transform {squareTiles
+        class="grid w-max content-start grid-flow-col {squareTiles
           ? 'gap-2 [grid-auto-columns:168px]'
-          : 'gap-x-2 [grid-auto-columns:200px] [&>button]:h-[44px]'} {rows >= 4
-          ? 'grid-rows-[repeat(4,auto)] @max-[900px]:grid-rows-[repeat(2,auto)]'
-          : 'grid-rows-[repeat(2,auto)]'}"
+          : 'gap-x-2 [grid-auto-columns:200px] [&>button]:h-[44px]'} {rows >= 6
+          ? 'grid-rows-[repeat(6,auto)] @max-[900px]:grid-rows-[repeat(3,auto)]'
+          : rows >= 5
+            ? 'grid-rows-[repeat(5,auto)] @max-[900px]:grid-rows-[repeat(3,auto)]'
+            : rows >= 4
+              ? 'grid-rows-[repeat(4,auto)] @max-[900px]:grid-rows-[repeat(2,auto)]'
+              : 'grid-rows-[repeat(2,auto)]'}"
         style:transform={overscrollX !== 0 || subPixelX !== 0
           ? `translate3d(${(overscrollX + subPixelX).toFixed(3)}px, 0, 0)`
           : undefined}

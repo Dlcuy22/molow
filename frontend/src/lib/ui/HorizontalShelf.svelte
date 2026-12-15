@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import type { Snippet } from "svelte";
   import CaretLeft from "phosphor-svelte/lib/CaretLeft";
   import CaretRight from "phosphor-svelte/lib/CaretRight";
@@ -26,6 +27,7 @@
   } = $props();
 
   let scroller = $state<HTMLDivElement | null>(null);
+  let contentEl = $state<HTMLDivElement | null>(null);
   let canPrev = $state(false);
   let canNext = $state(false);
   let isDragging = $state(false);
@@ -61,7 +63,10 @@
     if (!scroller) {
       return 0;
     }
-    return Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+    // offsetWidth is the layout width: the transform on the content
+    // (overscroll/sub-pixel compensation) must not move this bound.
+    const width = contentEl ? contentEl.offsetWidth : scroller.scrollWidth;
+    return Math.max(0, width - scroller.clientWidth);
   }
 
   function clampScroll(value: number): number {
@@ -198,7 +203,7 @@
 
       return;
     }
-    const max = scroller.scrollWidth - scroller.clientWidth;
+    const max = maxScrollLeft();
     canPrev = scroller.scrollLeft > 2;
     canNext = max - scroller.scrollLeft > 2;
     oncontrols?.({
@@ -230,7 +235,7 @@
     if (!el) {
       return;
     }
-    syncBounds();
+    untrack(() => syncBounds());
     el.addEventListener("wheel", handleWheel, { passive: false });
     if (typeof ResizeObserver === "undefined") {
       return () => {
@@ -261,7 +266,7 @@
     if (e.button !== 0 || e.pointerType === "touch" || !scroller) {
       return;
     }
-    if (scroller.scrollWidth <= scroller.clientWidth) {
+    if (maxScrollLeft() <= 0) {
       return;
     }
 
@@ -407,7 +412,7 @@
     class:is-dragging={isDragging}
   >
     {#if rows > 1}
-      <div
+      <div bind:this={contentEl}
         class="grid w-max content-start grid-flow-col {squareTiles
           ? 'gap-2 [grid-auto-columns:168px]'
           : 'gap-x-2 [grid-auto-columns:200px] [&>button]:h-[44px]'} {rows >= 6
@@ -424,7 +429,7 @@
         {@render children()}
       </div>
     {:else}
-      <div
+      <div bind:this={contentEl}
         class="flex shrink-0 gap-4"
         style:transform={overscrollX !== 0 || subPixelX !== 0
           ? `translate3d(${(overscrollX + subPixelX).toFixed(3)}px, 0, 0)`

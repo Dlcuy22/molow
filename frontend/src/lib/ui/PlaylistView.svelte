@@ -25,7 +25,7 @@
   import Cover from "./Cover.svelte";
   import { computeVirtualRange, rowScrollTopForCenter, type VirtualRange } from "./album-player-queue";
   import LoadingSpinner from "./LoadingSpinner.svelte";
-  import PlayAllButton from "./PlayAllButton.svelte";
+  import PlayButton from "./PlayButton.svelte";
   import { openContextMenu } from "./context-menu.svelte";
 
   let {
@@ -323,7 +323,8 @@
           </button>
         {/if}
 
-        <PlayAllButton
+        <PlayButton
+          circular
           size="lg"
           label={isPlaying ? `Pause ${kindNoun}` : isActiveQueue ? `Resume ${kindNoun}` : `Play ${kindNoun}`}
           icon={isPlaying ? "pause" : "play"}

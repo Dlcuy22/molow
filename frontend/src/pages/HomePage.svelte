@@ -16,7 +16,7 @@
   import HorizontalShelf from "../lib/ui/HorizontalShelf.svelte";
   import LoadingSpinner from "../lib/ui/LoadingSpinner.svelte";
   import OverlayScrollbar from "../lib/ui/OverlayScrollbar.svelte";
-  import PlayAllButton from "../lib/ui/PlayAllButton.svelte";
+  import PlayButton from "../lib/ui/PlayButton.svelte";
   import SpeedTile from "../lib/ui/SpeedTile.svelte";
   import TrackTile from "../lib/ui/TrackTile.svelte";
   import VideoCard from "../lib/ui/VideoCard.svelte";
@@ -211,7 +211,7 @@
 </script>
 
 {#snippet shelfPlayAll(refs: string[])}
-  <PlayAllButton
+  <PlayButton
     label="Play all"
     disabled={refs.length === 0}
     onmain={() => runShelfAction(refs, defaultShelfAction(refs))}

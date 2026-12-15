@@ -233,9 +233,9 @@ func (s *Source) home(limit int) (library.Page, error) {
 	}
 
 	return library.Page{Shelves: []library.Shelf{
-		{ID: "recent", Title: "Recently added", Layout: "grid", Kind: "tracks", Items: tracks},
-		{ID: "albums", Title: "Albums", Layout: "grid", Kind: "albums", Albums: albums},
-		{ID: "artists", Title: "Artists", Layout: "grid", Kind: "artists", Artists: artists},
+		{ID: "recent", Title: "Recently added", Layout: "grid2", Kind: "tracks", Items: tracks},
+		{ID: "albums", Title: "Albums", Layout: "row", Kind: "albums", Albums: albums},
+		{ID: "artists", Title: "Artists", Layout: "row", Kind: "artists", Artists: artists},
 	}}, nil
 }
 

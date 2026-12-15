@@ -667,6 +667,14 @@ export function RefreshLibraryAuth(libraryID: string): $CancellablePromise<$mode
 }
 
 /**
+ * Explicit home refresh binding. A failed refresh clears the cache and
+ * returns the catalogue fallback marked DirectFailed.
+ */
+export function RefreshLibraryHome(id: string): $CancellablePromise<library$0.Page> {
+    return $Call.ByID(2709429872, id);
+}
+
+/**
  * RemoveEffect drops the stage with id.
  */
 export function RemoveEffect(id: string): $CancellablePromise<void> {

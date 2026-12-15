@@ -294,6 +294,17 @@ body {
 .scroll-none::-webkit-scrollbar {
   display: none;
 }
+/* Offscreen home shelves skip layout and paint until scrolled near. The auto size keeps the last rendered height, so the scrollbar only guesses on the first pass. */
+.home-shelf {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 280px;
+}
+.home-shelf-tracks {
+  contain-intrinsic-size: auto 180px;
+}
+.home-shelf-speed {
+  contain-intrinsic-size: auto 420px;
+}
 @supports not (scrollbar-color: auto) {
   .scroll-thin::-webkit-scrollbar {
     width: 10px;

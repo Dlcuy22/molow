@@ -2398,20 +2398,25 @@ func (s *PlayerService) queueRows(paths []string, active int) []QueueRow {
 	rows := make([]QueueRow, len(paths))
 	for i, p := range paths {
 		if isYTMRef(p) {
-			if _, ok := s.ytm.lookup(p); !ok {
+			// A title-less stub (e.g. media-kind) must not block the fill for
+			// the active row; upcoming rows fill on enqueue and on activation.
+			if t, ok := s.ytm.lookup(p); !ok || (t.Title == "" && i == active) {
 				if cat, found := s.catalogYTMTrack(p); found {
 					s.ytm.put(cat)
-				} else if meta, found := s.cachedMeta(ytmID(p)); found {
-					s.ytm.put(ytmTrack{
-						ID:           meta.NativeID,
-						Title:        meta.Title,
-						Artist:       meta.Artist,
-						Album:        meta.Album,
-						DurationMs:   meta.DurationMs,
-						CoverID:      meta.CoverID,
-						ThumbnailURL: meta.ThumbnailURL,
-						MediaKind:    meta.MediaKind,
-					})
+				}
+				if cur, ok := s.ytm.lookup(p); !ok || cur.Title == "" {
+					if meta, found := s.cachedMeta(ytmID(p)); found {
+						s.ytm.put(ytmTrack{
+							ID:           meta.NativeID,
+							Title:        meta.Title,
+							Artist:       meta.Artist,
+							Album:        meta.Album,
+							DurationMs:   meta.DurationMs,
+							CoverID:      meta.CoverID,
+							ThumbnailURL: meta.ThumbnailURL,
+							MediaKind:    meta.MediaKind,
+						})
+					}
 				}
 			}
 			rows[i] = ytmQueueRow(i, p, active, s.ytm)

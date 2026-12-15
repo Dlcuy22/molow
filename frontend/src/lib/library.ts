@@ -22,10 +22,12 @@ import type {
   Playlist as GenPlaylist,
   Shelf as GenShelf,
   Track as GenTrack,
+  Video as GenVideo,
+  SpeedItem as GenSpeedItem,
 } from "../../bindings/github.com/dlcuy22/molow/internal/library/models";
-import type { Album, Artist, LibraryInfo, Lyrics, Page, Playlist, Shelf, Track } from "./types";
+import type { Album, Artist, LibraryInfo, Lyrics, Page, Playlist, Shelf, SpeedItem, Track, YtmVideo } from "./types";
 import { connectActivity, upsertActivity } from "./activity";
-import { appSettings, sessionState } from "./store";
+import { appSettings, player, sessionState } from "./store";
 import { showToast } from "./toast";
 
 export const libraries = writable<LibraryInfo[]>([]);
@@ -34,6 +36,7 @@ export const homePage = writable<Page>({ shelves: [], cursor: "" });
 export const libraryPage = writable<Page>({ shelves: [], cursor: "" });
 export const searchPage = writable<Page>({ shelves: [], cursor: "" });
 export const libraryLoading = writable(false);
+export const homeLoading = writable(false);
 export const libraryPlaylists = writable<Playlist[]>([]);
 export const libraryProgress = writable<{ done: number; total: number; state: string } | null>(
   null,
@@ -60,6 +63,9 @@ export function closeImportSongModal(): void {
 let currentLibraryTab = "all";
 let playlistSeq = 0;
 let librarySeq = 0;
+let homeSeq = 0;
+let homeLibraryId = "";
+let homeLoadedId = "";
 const TRACKS_PAGE_SIZE = 60;
 let desiredTracksMin = 0;
 let tracksMoreInFlight: Promise<void> | null = null;
@@ -120,6 +126,7 @@ function toTrack(t: GenTrack): Track {
     albumArtist: t.albumArtist ?? "",
     durationMs: t.durationMs,
     coverId: t.coverId ?? "",
+    imageUrl: t.imageUrl || undefined,
     liked: t.liked,
     flags: Number(t.flags ?? 0),
     trackNo: t.trackNo ?? 0,
@@ -134,6 +141,7 @@ function toAlbum(a: GenAlbum): Album {
     name: a.name,
     artist: a.artist,
     coverId: a.coverId ?? "",
+    imageUrl: a.imageUrl || undefined,
     songCount: a.songCount,
     durationMs: a.durationMs,
     year: a.year ?? 0,
@@ -171,24 +179,50 @@ function toPlaylist(p: GenPlaylist): Playlist {
   };
 }
 
+function toVideo(v: GenVideo): YtmVideo {
+  return {
+    id: v.id,
+    title: v.title,
+    subtitle: v.subtitle || undefined,
+    durationMs: v.durationMs,
+    coverId: v.coverId || undefined,
+    thumbnailUrl: v.thumbnailUrl || undefined,
+    track: v.track ? toTrack(v.track) : undefined,
+  };
+}
+
+function toSpeedItem(s: GenSpeedItem): SpeedItem {
+  return {
+    title: s.title,
+    imageUrl: s.imageUrl || undefined,
+    track: s.track ? toTrack(s.track) : undefined,
+    playlist: s.playlist ? toPlaylist(s.playlist) : undefined,
+  };
+}
+
+const shelfLayouts: Shelf["layout"][] = ["list", "grid", "hero", "grid2", "row", "speeddial"];
+
 function toShelf(s: GenShelf): Shelf {
   return {
     id: s.id,
     title: s.title,
     subtitle: s.subtitle ?? "",
-    layout: s.layout === "list" ? "list" : "grid",
+    layout: shelfLayouts.includes(s.layout as Shelf["layout"]) ? (s.layout as Shelf["layout"]) : "grid",
     kind: (s.kind || "tracks") as Shelf["kind"],
+    playAll: s.playAll ?? false,
     items: (s.items ?? []).map(toTrack),
     albums: (s.albums ?? []).map(toAlbum),
     artists: (s.artists ?? []).map(toArtist),
     playlists: (s.playlists ?? []).map(toPlaylist),
+    videos: (s.videos ?? []).map(toVideo),
+    speedItems: (s.speedItems ?? []).map(toSpeedItem),
     cursor: s.cursor ?? "",
     total: s.total ?? 0,
   };
 }
 
 function toPage(p: GenPage): Page {
-  return { shelves: (p.shelves ?? []).map(toShelf), cursor: p.cursor ?? "" };
+  return { shelves: (p.shelves ?? []).map(toShelf), cursor: p.cursor ?? "", directFailed: p.directFailed ?? false };
 }
 
 function toInfo(l: GenLibrary): LibraryInfo {
@@ -459,17 +493,73 @@ async function refreshActivePlaylistSilently(target: Playlist): Promise<void> {
   }
 }
 
-export async function loadHome(): Promise<void> {
+export async function loadHome(options: { showLoading?: boolean } = {}): Promise<void> {
   const id = get(libraryId);
   if (id === "") {
+    homeSeq++;
+    homeLibraryId = "";
+    homeLoadedId = "";
     homePage.set({ shelves: [], cursor: "" });
+    homeLoading.set(false);
 
     return;
   }
+  homeLibraryId = id;
+  const seq = ++homeSeq;
+  // Spinner only on cold open or forced retry; background reloads of the
+  // on-screen library stay silent.
+  const showLoading = options.showLoading ?? homeLoadedId !== id;
+  if (showLoading) {
+    homeLoading.set(true);
+  }
   try {
-    homePage.set(toPage(await PlayerService.LibraryFeed(id, "home", "", 9)));
+    const page = toPage(await PlayerService.LibraryFeed(id, "home", "", 9));
+    if (seq !== homeSeq) {
+      return;
+    }
+    homeLoadedId = id;
+    homePage.set(page);
   } catch {
+    if (seq !== homeSeq) {
+      return;
+    }
     homePage.set({ shelves: [], cursor: "" });
+  } finally {
+    if (seq === homeSeq) {
+      homeLoading.set(false);
+    }
+  }
+}
+
+/** Explicit home refresh: refetches the direct feed now (YTM) or reloads the
+ * catalogue home (other kinds), replacing the session-static page. */
+export async function refreshHome(): Promise<void> {
+  const id = get(libraryId);
+  if (id === "") {
+    return;
+  }
+  const seq = ++homeSeq;
+  homeLoading.set(true);
+  try {
+    const lib = get(libraries).find((l) => l.id === id);
+    const raw =
+      lib?.kind === "ytm"
+        ? await PlayerService.RefreshLibraryHome(id)
+        : await PlayerService.LibraryFeed(id, "home", "", 9);
+    if (seq !== homeSeq) {
+      return;
+    }
+    homeLoadedId = id;
+    homePage.set(toPage(raw));
+  } catch {
+    if (seq !== homeSeq) {
+      return;
+    }
+    homePage.set({ shelves: [], cursor: "" });
+  } finally {
+    if (seq === homeSeq) {
+      homeLoading.set(false);
+    }
   }
 }
 
@@ -1129,7 +1219,9 @@ export async function playTrack(track: Track): Promise<void> {
 }
 
 export async function albumRefs(album: Album): Promise<string[]> {
-  if (album.libraryId === "ytm") {
+  // Browse (MPRE) album ids go through the YTM playlist loader. Catalogue
+  // albums carry a name key and use the DB lookup below.
+  if (album.libraryId === "ytm" || album.id.startsWith("MPRE")) {
     if (album.id === "") {
       return [];
     }
@@ -1246,6 +1338,52 @@ export async function queueLast(refs: string[]): Promise<void> {
   } catch {
     // Surfaced by the snapshot error line.
   }
+}
+
+/** Appends refs to the queue end and jumps to the first appended track. */
+export async function queueAndPlayLast(refs: string[]): Promise<void> {
+  const usable = refs.filter((r) => r !== "");
+  if (usable.length === 0) {
+    return;
+  }
+  try {
+    const at = get(player).queue?.length ?? 0;
+    await PlayerService.QueueRefsLast(usable);
+    await PlayerService.PlayIndex(at);
+  } catch {
+    // Surfaced by the snapshot error line.
+  }
+}
+
+export type ShelfQueueAction = "next" | "queue" | "clear";
+
+/** Runs one whole-shelf queue action: insert-after-current, append-and-jump, or replace-and-play. */
+export async function playTracksAction(refs: string[], action: ShelfQueueAction): Promise<void> {
+  const usable = refs.filter((r) => r !== "");
+  if (usable.length === 0) {
+    return;
+  }
+  if (action === "next") {
+    await queueNext(usable);
+  } else if (action === "queue") {
+    await queueAndPlayLast(usable);
+  } else {
+    try {
+      await PlayerService.PlayRefs(usable);
+    } catch {
+      // Surfaced by the snapshot error line.
+    }
+  }
+}
+
+/** The shelf default action: the configured YTM track preference for YTM refs, replace-and-play otherwise. */
+export function defaultShelfAction(refs: string[]): ShelfQueueAction {
+  const firstYtm = refs.find((r) => r.startsWith("ytm:"));
+  if (firstYtm === undefined) {
+    return "clear";
+  }
+  const setting = get(appSettings).general.ytmTrackAction || "play";
+  return setting === "next" ? "next" : setting === "clear" ? "clear" : "queue";
 }
 
 /** Writes the explicit target state instead of toggling against stale store state. */

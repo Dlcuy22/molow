@@ -97,6 +97,7 @@ type Track struct {
 	DiscNo      int    `json:"discNo,omitempty"`
 	DurationMs  int64  `json:"durationMs"`
 	CoverID     string `json:"coverId,omitempty"`
+	ImageURL    string `json:"imageUrl,omitempty"`
 	Liked       bool   `json:"liked"`
 	Flags       Flags  `json:"flags"`
 }
@@ -109,6 +110,7 @@ type Album struct {
 	Name       string `json:"name"`
 	Artist     string `json:"artist"`
 	CoverID    string `json:"coverId,omitempty"`
+	ImageURL   string `json:"imageUrl,omitempty"`
 	SongCount  int    `json:"songCount"`
 	DurationMs int64  `json:"durationMs"`
 	Year       int    `json:"year,omitempty"`
@@ -205,27 +207,54 @@ func ParseRemoteRef(ref string) (kind Kind, libraryID, nativeID string, ok bool)
 	return Kind(kindStr), "", rest, true
 }
 
+// Video is one playable music-video entry on a shelf. ThumbnailURL is the
+// remote artwork; Track is the playable row when the source can build one.
+type Video struct {
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	Subtitle     string `json:"subtitle,omitempty"`
+	DurationMs   int64  `json:"durationMs"`
+	ThumbnailURL string `json:"thumbnailUrl"`
+	CoverID      string `json:"coverId,omitempty"`
+	Track        *Track `json:"track,omitempty"`
+}
+
+// SpeedItem is one tile on a speed dial shelf: either a playable track or
+// a playlist/mix/album tile, in server order.
+type SpeedItem struct {
+	Title    string    `json:"title"`
+	ImageURL string    `json:"imageUrl,omitempty"`
+	Track    *Track    `json:"track,omitempty"`
+	Playlist *Playlist `json:"playlist,omitempty"`
+}
+
 // Shelf is one horizontal row of a page. Layout says how to draw it; kind says
 // what the items are. Albums is additive to the plan's track-only shelf because
 // the design's home and library rows are album cards, not tracks.
+// Home layouts: "hero", "grid2", "row", "speeddial". Library tabs keep "list" | "grid".
 type Shelf struct {
-	ID        string     `json:"id"`
-	Title     string     `json:"title"`
-	Subtitle  string     `json:"subtitle,omitempty"`
-	Layout    string     `json:"layout"` // "list" | "grid"
-	Kind      string     `json:"kind"`   // "tracks" | "albums" | "artists" | "playlists"
-	Items     []Track    `json:"items,omitempty"`
-	Albums    []Album    `json:"albums,omitempty"`
-	Artists   []Artist   `json:"artists,omitempty"`
-	Playlists []Playlist `json:"playlists,omitempty"`
-	Cursor    string     `json:"cursor,omitempty"`
-	Total     int        `json:"total,omitempty"`
+	ID         string      `json:"id"`
+	Title      string      `json:"title"`
+	Subtitle   string      `json:"subtitle,omitempty"`
+	Layout     string      `json:"layout"` // "list" | "grid" | "hero" | "grid2" | "row" | "speeddial"
+	Kind       string      `json:"kind"`   // "tracks" | "albums" | "artists" | "playlists" | "videos" | "speeddial"
+	PlayAll    bool        `json:"playAll,omitempty"`
+	Items      []Track     `json:"items,omitempty"`
+	Albums     []Album     `json:"albums,omitempty"`
+	Artists    []Artist    `json:"artists,omitempty"`
+	Playlists  []Playlist  `json:"playlists,omitempty"`
+	Videos     []Video     `json:"videos,omitempty"`
+	SpeedItems []SpeedItem `json:"speedItems,omitempty"`
+	Cursor     string      `json:"cursor,omitempty"`
+	Total      int         `json:"total,omitempty"`
 }
 
-// Page is one response from a feed.
+// Page is one response from a feed. DirectFailed marks a home page that fell
+// back to catalogue shelves because the direct source could not be reached.
 type Page struct {
-	Shelves []Shelf `json:"shelves"`
-	Cursor  string  `json:"cursor,omitempty"`
+	Shelves      []Shelf `json:"shelves"`
+	Cursor       string  `json:"cursor,omitempty"`
+	DirectFailed bool    `json:"directFailed,omitempty"`
 }
 
 // Source is the browsing contract every library implements.

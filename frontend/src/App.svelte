@@ -22,6 +22,9 @@
   import {
     connectLibrary,
     homePage,
+    homeLoading,
+    loadHome,
+    refreshHome,
     libraryPage,
     libraryLoading,
     librarySyncRev,
@@ -50,6 +53,7 @@
     setLiked,
     queueNext,
     queueLast,
+    queueAndPlayLast,
     addToPlaylist,
     removeFromPlaylist,
     createPlaylistAndAdd,
@@ -1278,6 +1282,8 @@
             }
           }}
           onplayAll={(tracks) => playPlaylistTracks(tracks, 0)}
+          onaddNext={(tracks) => void queueNext(tracks.map((t) => t.ref))}
+          onaddQueue={(tracks) => void queueAndPlayLast(tracks.map((t) => t.ref))}
           ontogglePause={() => commands.togglePause()}
           onplayTrack={(_track, index, ordered) => playPlaylistTracks(ordered, index)}
           onlike={handleLikeTrack}
@@ -1289,8 +1295,39 @@
           hasLibraries={$libraries.length > 0}
           shelves={$homePage.shelves}
           {greeting}
+          loading={$homeLoading}
+          failed={$homePage.directFailed ?? false}
+          libraryId={$libraryId}
+          onretry={() => void loadHome({ showLoading: true })}
+          onrefresh={() => void refreshHome()}
           onplay={playLibraryTrack}
-          onopenAlbum={openAlbum}
+          onopenAlbum={(a) => {
+            if ($libraries.find((l) => l.id === a.libraryId)?.kind === "ytm" && a.id.startsWith("MPRE")) {
+              void openYtmAlbumView(a);
+            } else {
+              void openAlbum(a);
+            }
+          }}
+          onopenArtist={(a) => void openArtistView(a)}
+          onplayVideo={(video) => {
+            playlistPlayback = null;
+            if (video.track) {
+              void playTrack(video.track);
+            } else if (video.id) {
+              void commands.chooseYTM(video.id);
+            }
+          }}
+          onopenSpeedPlaylist={(p) =>
+            void openYtmAlbumView({
+              id: p.remoteId || p.id,
+              libraryId: "ytm",
+              name: p.name,
+              artist: p.creator ?? "",
+              coverId: p.coverId ?? "",
+              songCount: 0,
+              durationMs: 0,
+              year: 0,
+            })}
           onopenTrackArtist={(t) => openYtmArtistFromTrack(t.ref, t.artist)}
           onplayAlbum={(a) => {
             playlistPlayback = null;
@@ -1348,6 +1385,8 @@
             }
           }}
           onplayPlaylist={(tracks) => playPlaylistTracks(tracks, 0)}
+          onaddNextTracks={(tracks) => void queueNext(tracks.map((t) => t.ref))}
+          onaddQueueTracks={(tracks) => void queueAndPlayLast(tracks.map((t) => t.ref))}
           ontogglePlaylistPause={() => commands.togglePause()}
           onplayPlaylistTrack={(_track, index, ordered) => playPlaylistTracks(ordered, index)}
           onlikeTrack={handleLikeTrack}

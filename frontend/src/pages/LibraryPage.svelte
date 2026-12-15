@@ -85,6 +85,8 @@
     onclosePlaylist = () => {},
     onretryPlaylist = () => {},
     onplayPlaylist = (_tracks: Track[]) => {},
+    onaddNextTracks = (_tracks: Track[]) => {},
+    onaddQueueTracks = (_tracks: Track[]) => {},
     ontogglePlaylistPause = () => {},
     onplayPlaylistTrack = (_track: Track, _index: number, _ordered: Track[]) => {},
     onlikeTrack = (_track: Track, _liked: boolean) => {},
@@ -122,6 +124,8 @@
     onclosePlaylist?: () => void;
     onretryPlaylist?: () => void;
     onplayPlaylist?: (tracks: Track[]) => void;
+    onaddNextTracks?: (tracks: Track[]) => void;
+    onaddQueueTracks?: (tracks: Track[]) => void;
     ontogglePlaylistPause?: () => void;
     onplayPlaylistTrack?: (track: Track, index: number, ordered: Track[]) => void;
     onlikeTrack?: (track: Track, liked: boolean) => void;
@@ -760,6 +764,8 @@
     onback={onclosePlaylist}
     onretry={onretryPlaylist}
     onplayAll={onplayPlaylist}
+    onaddNext={onaddNextTracks}
+    onaddQueue={onaddQueueTracks}
     ontogglePause={ontogglePlaylistPause}
     onplayTrack={onplayPlaylistTrack}
     onlike={onlikeTrack}

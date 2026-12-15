@@ -91,8 +91,15 @@ export interface Playlist {
   artist?: Artist;
 }
 
-export type ShelfLayout = "list" | "grid";
-export type ShelfKind = "tracks" | "albums" | "artists" | "playlists";
+export type ShelfLayout = "list" | "grid" | "hero" | "grid2" | "row" | "speeddial";
+export type ShelfKind = "tracks" | "albums" | "artists" | "playlists" | "videos" | "speeddial";
+
+export interface SpeedItem {
+  title: string;
+  imageUrl?: string;
+  track?: Track;
+  playlist?: Playlist;
+}
 
 export interface Shelf {
   id: string;
@@ -100,10 +107,13 @@ export interface Shelf {
   subtitle: string;
   layout: ShelfLayout;
   kind: ShelfKind;
+  playAll?: boolean;
   items: Track[];
   albums: Album[];
   artists: Artist[];
   playlists: Playlist[];
+  videos: YtmVideo[];
+  speedItems: SpeedItem[];
   cursor?: string;
   total?: number;
 }
@@ -111,6 +121,7 @@ export interface Shelf {
 export interface Page {
   shelves: Shelf[];
   cursor: string;
+  directFailed?: boolean;
 }
 
 export interface LibraryInfo {

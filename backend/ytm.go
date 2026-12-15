@@ -1397,6 +1397,8 @@ func (p *ytmProvider) hydrateSongMeta(ctx context.Context, ref string) ytmTrack 
 		return t
 	}
 
+	t.Title = firstNonEmpty(t.Title, song.Name)
+	t.Artist = firstNonEmpty(t.Artist, ytmArtists(song.Artists))
 	t.ThumbnailURL = firstNonEmpty(t.ThumbnailURL, ytmThumb(song.Thumbnail))
 	t.ArtistID = firstNonEmpty(t.ArtistID, ytmFirstArtistID(song.Artists))
 	t.Album = firstNonEmpty(t.Album, ytmAlbum(song.Album))

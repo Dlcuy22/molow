@@ -25,6 +25,7 @@
   import Cover from "./Cover.svelte";
   import { computeVirtualRange, rowScrollTopForCenter, type VirtualRange } from "./album-player-queue";
   import LoadingSpinner from "./LoadingSpinner.svelte";
+  import PlayAllButton from "./PlayAllButton.svelte";
   import { openContextMenu } from "./context-menu.svelte";
 
   let {
@@ -40,6 +41,8 @@
     onback = () => {},
     onretry = () => {},
     onplayAll = (_tracks: Track[]) => {},
+    onaddNext = (_tracks: Track[]) => {},
+    onaddQueue = (_tracks: Track[]) => {},
     ontogglePause = () => {},
     onplayTrack = (_track: Track, _index: number, _ordered: Track[]) => {},
     onlike = (_track: Track, _liked: boolean) => {},
@@ -59,6 +62,8 @@
     onback?: () => void;
     onretry?: () => void;
     onplayAll?: (tracks: Track[]) => void;
+    onaddNext?: (tracks: Track[]) => void;
+    onaddQueue?: (tracks: Track[]) => void;
     ontogglePause?: () => void;
     onplayTrack?: (track: Track, index: number, ordered: Track[]) => void;
     onlike?: (track: Track, liked: boolean) => void;
@@ -318,20 +323,16 @@
           </button>
         {/if}
 
-        <button
-          class="dock-play grid size-12 place-items-center rounded-full bg-fg text-bg-dark focus-visible:ring-2 focus-visible:ring-focus disabled:bg-disabled"
-          aria-label={isPlaying ? `Pause ${kindNoun}` : isActiveQueue ? `Resume ${kindNoun}` : `Play ${kindNoun}`}
-          title={isPlaying ? `Pause ${kindNoun}` : isActiveQueue ? `Resume ${kindNoun}` : `Play ${kindNoun}`}
-          aria-pressed={isPlaying}
+        <PlayAllButton
+          size="lg"
+          label={isPlaying ? `Pause ${kindNoun}` : isActiveQueue ? `Resume ${kindNoun}` : `Play ${kindNoun}`}
+          icon={isPlaying ? "pause" : "play"}
           disabled={!isActiveQueue && sortedTracks.length === 0}
-          onclick={() => (isActiveQueue ? ontogglePause() : onplayAll(sortedTracks))}
-        >
-          {#if isPlaying}
-            <Pause size="20" weight="fill" />
-          {:else}
-            <Play size="20" weight="fill" />
-          {/if}
-        </button>
+          onmain={() => (isActiveQueue ? ontogglePause() : onplayAll(sortedTracks))}
+          onnext={() => onaddNext(sortedTracks)}
+          onqueue={() => onaddQueue(sortedTracks)}
+          onclear={() => onplayAll(sortedTracks)}
+        />
 
         {#if !isArtist}
           <button

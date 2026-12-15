@@ -129,6 +129,10 @@ type ytmSource struct {
 	hydrateMu  sync.Mutex
 	inFlight   map[string]chan struct{}
 	refreshing map[string]bool
+
+	homeMu      sync.Mutex
+	homeFetchMu sync.Mutex
+	homeCache   *ytmHomeCacheEntry
 }
 
 func newYTMSource(svc *PlayerService, store *sqlite.Store, id string) *ytmSource {
@@ -389,7 +393,7 @@ func (y *ytmSource) Feed(ctx context.Context, tab, cursor string, limit int) (li
 		return library.Page{Shelves: shelves}, nil
 
 	case tab == "" || tab == "home":
-		return y.home(limit)
+		return y.homePage(ctx, limit)
 
 	case tab == "tracks":
 		items, total, err := y.store.Tracks(y.id, limit, offset)
@@ -477,7 +481,7 @@ func (y *ytmSource) maybeRefreshIfStale() {
 	}
 }
 
-func (y *ytmSource) home(limit int) (library.Page, error) {
+func (y *ytmSource) homeDBFallback(limit int) (library.Page, error) {
 	if limit > 9 {
 		limit = 9
 	}
@@ -497,9 +501,9 @@ func (y *ytmSource) home(limit int) (library.Page, error) {
 		return library.Page{}, err
 	}
 	return library.Page{Shelves: []library.Shelf{
-		{ID: "recent", Title: "Recently added", Layout: "grid", Kind: "tracks", Items: tracks},
-		{ID: "albums", Title: "Albums", Layout: "grid", Kind: "albums", Albums: albums},
-		{ID: "artists", Title: "Artists", Layout: "grid", Kind: "artists", Artists: artists},
+		{ID: "recent", Title: "Recently added", Layout: "grid2", Kind: "tracks", Items: tracks},
+		{ID: "albums", Title: "Albums", Layout: "row", Kind: "albums", Albums: albums},
+		{ID: "artists", Title: "Artists", Layout: "row", Kind: "artists", Artists: artists},
 	}}, nil
 }
 

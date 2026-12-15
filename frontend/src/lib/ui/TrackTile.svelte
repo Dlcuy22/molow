@@ -32,7 +32,7 @@
   onclick={() => onplay(track)}
   oncontextmenu={menu}
 >
-  <Cover id={track.coverId} size={40} radius={8} class="shrink-0" />
+  <Cover id={track.coverId} src={track.imageUrl ?? ""} size={40} radius={4} class="shrink-0" />
   <span class="flex min-w-0 flex-col gap-[3px]">
     <span class="truncate font-display text-[12px] font-bold leading-none">{track.title}</span>
     {#if onopenArtist && track.ref.startsWith("ytm:") && track.artist}

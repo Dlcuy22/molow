@@ -4,10 +4,24 @@
   import CaretRight from "phosphor-svelte/lib/CaretRight";
 
   let {
-    title,
+    title = "",
+    titleSnippet,
+    headerAction,
+    leading,
+    rows = 1,
+    squareTiles = false,
+    hideHeader = false,
+    oncontrols,
     children,
   }: {
-    title: string;
+    title?: string;
+    titleSnippet?: Snippet;
+    headerAction?: Snippet;
+    leading?: Snippet;
+    rows?: number;
+    squareTiles?: boolean;
+    hideHeader?: boolean;
+    oncontrols?: (controls: { prev: () => void; next: () => void; canPrev: boolean; canNext: boolean }) => void;
     children: Snippet;
   } = $props();
 
@@ -34,6 +48,7 @@
   let targetScrollLeft = 0;
   let currentScrollLeft = 0;
   let coastVx = 0;
+  let wheelGliding = false;
   let samples: Array<{ x: number; t: number }> = [];
   let glideRaf = 0;
   let lastFrameTime = 0;
@@ -70,6 +85,7 @@
     }
     lastFrameTime = 0;
     coastVx = 0;
+    wheelGliding = false;
     targetOverscroll = 0;
     overscrollX = 0;
     subPixelX = 0;
@@ -116,6 +132,14 @@
         applyScrollPosition();
         overscrollX += (targetOverscroll - overscrollX) * alpha;
         overscrollVx = 0;
+      } else if (wheelGliding) {
+        const alpha = 1 - Math.exp(-DRAG_LERP_RATE * dt);
+        currentScrollLeft += (targetScrollLeft - currentScrollLeft) * alpha;
+        if (Math.abs(targetScrollLeft - currentScrollLeft) < 0.05) {
+          currentScrollLeft = targetScrollLeft;
+          wheelGliding = false;
+        }
+        applyScrollPosition();
       } else {
         if (Math.abs(coastVx) >= 2) {
           const decay = Math.exp(-COAST_DAMPING * dt);
@@ -154,7 +178,7 @@
         }
       }
 
-      const scrollSettled = coastVx === 0;
+      const scrollSettled = coastVx === 0 && !wheelGliding;
       const springSettled = overscrollX === 0 && overscrollVx === 0;
       if (!isDragging && scrollSettled && springSettled) {
         glideRaf = 0;
@@ -177,6 +201,28 @@
     const max = scroller.scrollWidth - scroller.clientWidth;
     canPrev = scroller.scrollLeft > 2;
     canNext = max - scroller.scrollLeft > 2;
+    oncontrols?.({
+      prev: () => scrollByPage(-1),
+      next: () => scrollByPage(1),
+      canPrev,
+      canNext,
+    });
+  }
+
+  // Notched wheels jump natively; glide toward an accumulated target like the drag path does. Trackpad pixel deltas keep the native direct path.
+  function handleWheel(e: WheelEvent) {
+    if (!scroller || e.deltaMode === 0 || prefersReducedMotion()) return;
+    const delta = e.deltaX !== 0 ? e.deltaX : e.shiftKey ? e.deltaY : 0;
+    if (delta === 0) return;
+    e.preventDefault();
+    if (glideRaf === 0) {
+      currentScrollLeft = scroller.scrollLeft;
+      targetScrollLeft = currentScrollLeft;
+    }
+    const unit = e.deltaMode === 1 ? 48 : scroller.clientWidth;
+    targetScrollLeft = clampScroll(targetScrollLeft + delta * unit);
+    wheelGliding = true;
+    startGlide();
   }
 
   $effect(() => {
@@ -185,13 +231,18 @@
       return;
     }
     syncBounds();
+    el.addEventListener("wheel", handleWheel, { passive: false });
     if (typeof ResizeObserver === "undefined") {
-      return () => stopGlide();
+      return () => {
+        el.removeEventListener("wheel", handleWheel);
+        stopGlide();
+      };
     }
     const observer = new ResizeObserver(syncBounds);
     observer.observe(el);
 
     return () => {
+      el.removeEventListener("wheel", handleWheel);
       observer.disconnect();
       stopGlide();
     };
@@ -297,10 +348,21 @@
 </script>
 
 <section class="flex flex-col gap-3.5" aria-label={title}>
+  {#if !hideHeader}
   <div class="flex items-center justify-between gap-4">
-    <h2 class="font-display text-[20px] font-bold leading-tight text-fg">
-      {title}
-    </h2>
+    {#if titleSnippet}
+      {@render titleSnippet()}
+    {:else if title}
+      <h2 class="font-display text-[20px] font-bold leading-tight text-fg">
+        {title}
+      </h2>
+    {:else}
+      <span></span>
+    {/if}
+    <div class="flex shrink-0 items-center gap-2">
+    {#if headerAction}
+      {@render headerAction()}
+    {/if}
     {#if canScroll}
       <div class="flex shrink-0 items-center gap-2">
         <button
@@ -323,8 +385,16 @@
         </button>
       </div>
     {/if}
+    </div>
   </div>
+  {/if}
 
+  <div class="flex gap-5 @max-[900px]:flex-col">
+  {#if leading}
+    <div class="shrink-0 @max-[900px]:w-full">
+      {@render leading()}
+    </div>
+  {/if}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     bind:this={scroller}
@@ -332,18 +402,34 @@
     onpointerdown={handlePointerDown}
     onclickcapture={handleClickCapture}
     ondragstart={(e) => e.preventDefault()}
-    class="scroll-none shelf-scroll flex select-none overflow-x-auto pb-2"
+    class="scroll-none shelf-scroll flex min-w-0 flex-1 select-none overflow-x-auto pb-2"
     class:can-scroll={canScroll}
     class:is-dragging={isDragging}
   >
-    <div
-      class="flex shrink-0 gap-4 will-change-transform"
-      style:transform={overscrollX !== 0 || subPixelX !== 0
-        ? `translate3d(${(overscrollX + subPixelX).toFixed(3)}px, 0, 0)`
-        : undefined}
-    >
-      {@render children()}
-    </div>
+    {#if rows > 1}
+      <div
+        class="grid w-max content-start grid-flow-col will-change-transform {squareTiles
+          ? 'gap-2 [grid-auto-columns:168px]'
+          : 'gap-x-2 [grid-auto-columns:200px] [&>button]:h-[44px]'} {rows >= 4
+          ? 'grid-rows-[repeat(4,auto)] @max-[900px]:grid-rows-[repeat(2,auto)]'
+          : 'grid-rows-[repeat(2,auto)]'}"
+        style:transform={overscrollX !== 0 || subPixelX !== 0
+          ? `translate3d(${(overscrollX + subPixelX).toFixed(3)}px, 0, 0)`
+          : undefined}
+      >
+        {@render children()}
+      </div>
+    {:else}
+      <div
+        class="flex shrink-0 gap-4 will-change-transform"
+        style:transform={overscrollX !== 0 || subPixelX !== 0
+          ? `translate3d(${(overscrollX + subPixelX).toFixed(3)}px, 0, 0)`
+          : undefined}
+      >
+        {@render children()}
+      </div>
+    {/if}
+  </div>
   </div>
 </section>
 

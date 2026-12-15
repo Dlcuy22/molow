@@ -15,5 +15,7 @@ export type {
     Page,
     Playlist,
     Shelf,
-    Track
+    SpeedItem,
+    Track,
+    Video
 } from "./models.js";

@@ -11,6 +11,7 @@ export interface Album {
     "name": string;
     "artist": string;
     "coverId"?: string;
+    "imageUrl"?: string;
     "songCount": number;
     "durationMs": number;
     "year"?: number;
@@ -115,11 +116,13 @@ export interface Library {
 }
 
 /**
- * Page is one response from a feed.
+ * Page is one response from a feed. DirectFailed marks a home page that fell
+ * back to catalogue shelves because the direct source could not be reached.
  */
 export interface Page {
     "shelves": Shelf[] | null;
     "cursor"?: string;
+    "directFailed"?: boolean;
 }
 
 /**
@@ -152,6 +155,7 @@ export interface Playlist {
  * Shelf is one horizontal row of a page. Layout says how to draw it; kind says
  * what the items are. Albums is additive to the plan's track-only shelf because
  * the design's home and library rows are album cards, not tracks.
+ * Home layouts: "hero", "grid2", "row", "speeddial". Library tabs keep "list" | "grid".
  */
 export interface Shelf {
     "id": string;
@@ -159,20 +163,34 @@ export interface Shelf {
     "subtitle"?: string;
 
     /**
-     * "list" | "grid"
+     * "list" | "grid" | "hero" | "grid2" | "row" | "speeddial"
      */
     "layout": string;
 
     /**
-     * "tracks" | "albums" | "artists" | "playlists"
+     * "tracks" | "albums" | "artists" | "playlists" | "videos" | "speeddial"
      */
     "kind": string;
+    "playAll"?: boolean;
     "items"?: Track[] | null;
     "albums"?: Album[] | null;
     "artists"?: Artist[] | null;
     "playlists"?: Playlist[] | null;
+    "videos"?: Video[] | null;
+    "speedItems"?: SpeedItem[] | null;
     "cursor"?: string;
     "total"?: number;
+}
+
+/**
+ * SpeedItem is one tile on a speed dial shelf: either a playable track or
+ * a playlist/mix/album tile, in server order.
+ */
+export interface SpeedItem {
+    "title": string;
+    "imageUrl"?: string;
+    "track"?: Track | null;
+    "playlist"?: Playlist | null;
 }
 
 /**
@@ -212,6 +230,21 @@ export interface Track {
     "discNo"?: number;
     "durationMs": number;
     "coverId"?: string;
+    "imageUrl"?: string;
     "liked": boolean;
     "flags": Flags;
+}
+
+/**
+ * Video is one playable music-video entry on a shelf. ThumbnailURL is the
+ * remote artwork; Track is the playable row when the source can build one.
+ */
+export interface Video {
+    "id": string;
+    "title": string;
+    "subtitle"?: string;
+    "durationMs": number;
+    "thumbnailUrl": string;
+    "coverId"?: string;
+    "track"?: Track | null;
 }

@@ -2,6 +2,8 @@
   import MusicNotes from "phosphor-svelte/lib/MusicNotes";
   import { artUrl, resizeRemoteArtUrl } from "../artwork";
 
+  // Source by provenance: id = recorded art-cache cover, src = ephemeral remote thumbnail,
+  // path = queue rows the art endpoint materializes on first request.
   let {
     id = "",
     path = "",

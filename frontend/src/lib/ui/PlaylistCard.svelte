@@ -6,6 +6,8 @@
   import Cover from "./Cover.svelte";
   import { openContextMenu } from "./context-menu.svelte";
   import { sessionState } from "../store";
+  import { ensurePlaylistCover } from "../library";
+  import { whenVisible } from "./visible-once";
   import { isPinned } from "../pins";
   import type { Pin } from "../pins";
 
@@ -29,6 +31,35 @@
 
   const pinned = $derived(isPinned(($sessionState.pins ?? []) as Pin[], list.libraryId, "playlist", list.id));
 
+  // A missing cover is downloaded and recorded server-side once the card
+  // scrolls into view.
+  let ensuredCoverId = $state("");
+  let ensureStartedFor = "";
+  let rootEl: HTMLButtonElement | undefined = $state();
+  $effect(() => {
+    const l = list;
+    if (ensureStartedFor === l.id || coverId) {
+      return;
+    }
+    const el = rootEl;
+    if (!el) {
+      return;
+    }
+    ensureStartedFor = l.id;
+    ensuredCoverId = "";
+    return whenVisible(el, () => {
+      if (ensureStartedFor !== l.id) {
+        return;
+      }
+      void ensurePlaylistCover(l).then((cid) => {
+        if (cid && ensureStartedFor === l.id) {
+          ensuredCoverId = cid;
+        }
+      });
+    });
+  });
+  const shownCoverId = $derived(ensuredCoverId || coverId);
+
   function menu(e: MouseEvent) {
     openContextMenu(e, {
       kind: "playlist",
@@ -41,13 +72,14 @@
 </script>
 
 <button
+  bind:this={rootEl}
   class="group {fluid ? 'w-full' : 'w-[166px]'} cursor-pointer rounded-lg text-left focus-visible:ring-2 focus-visible:ring-focus"
   onclick={() => onopen(list.id)}
   oncontextmenu={menu}
 >
   <span class="relative block {fluid ? 'w-full aspect-square' : 'size-[166px]'} overflow-hidden rounded-lg bg-surface">
-    {#if coverId}
-      <Cover id={coverId} size={fluid ? 240 : 166} fill={fluid} radius={0} class="block transition-opacity group-hover:opacity-90" />
+    {#if shownCoverId}
+      <Cover id={shownCoverId} size={fluid ? 240 : 166} fill={fluid} radius={0} class="block transition-opacity group-hover:opacity-90" />
     {:else}
       <span class="grid h-full w-full place-items-center text-muted transition-opacity group-hover:opacity-90">
         <MusicNotes size="36" />

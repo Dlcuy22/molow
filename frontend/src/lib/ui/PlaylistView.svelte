@@ -12,7 +12,7 @@
   import ThumbsDown from "phosphor-svelte/lib/ThumbsDown";
   import User from "phosphor-svelte/lib/User";
   import type { Playlist, Track } from "../types";
-  import { displayArtist, formatTime, subtitle } from "../format";
+  import { formatTime, subtitle } from "../format";
   import {
     PLAYLIST_SORTS,
     formatTotalDuration,
@@ -444,7 +444,7 @@
             {#each visibleTracks as track, localIdx (track.ref + ":" + (range.start + localIdx))}
               {@const i = range.start + localIdx}
               {@const active = currentPath !== "" && track.ref === currentPath}
-              {@const artistLabel = displayArtist(track.artist)}
+              {@const artistLabel = track.artist}
               {@const meta = subtitle(artistLabel, track.album)}
               {@const ytmArtistClickable = Boolean(onopenTrackArtist && track.ref.startsWith("ytm:") && artistLabel)}
               <li

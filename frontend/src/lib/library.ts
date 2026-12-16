@@ -71,6 +71,10 @@ let desiredTracksMin = 0;
 let tracksMoreInFlight: Promise<void> | null = null;
 const ARTISTS_PAGE_SIZE = 60;
 let artistsMoreInFlight: Promise<void> | null = null;
+const ALBUMS_PAGE_SIZE = 60;
+let albumsMoreInFlight: Promise<void> | null = null;
+const albumCoverInFlight = new Map<string, Promise<string>>();
+const playlistCoverInFlight = new Map<string, Promise<string>>();
 const LIBRARY_TAB_CACHE_MAX = 16;
 const LIBRARY_PLAYLISTS_CACHE_MAX = 8;
 const libraryTabCache = new Map<string, Page>();
@@ -843,6 +847,152 @@ export async function loadMoreLibraryArtists(): Promise<void> {
   })();
 
   artistsMoreInFlight = task;
+  return task;
+}
+
+/**
+ * Fetches the next slice of the Albums tab, appended in place, so opening the
+ * tab never loads the whole catalogue.
+ */
+export async function loadMoreLibraryAlbums(): Promise<void> {
+  const id = get(libraryId);
+  if (id === "" || currentLibraryTab !== "albums") {
+    return;
+  }
+  const initialShelf = get(libraryPage).shelves.find((s) => s.kind === "albums");
+  if (!initialShelf || !initialShelf.cursor) {
+    return;
+  }
+  if (albumsMoreInFlight) {
+    return albumsMoreInFlight;
+  }
+
+  const startSeq = librarySeq;
+  const startLibId = id;
+  const cursor = initialShelf.cursor;
+
+  let task: Promise<void> | null = null;
+  task = (async () => {
+    try {
+      const nextPage = toPage(
+        await PlayerService.LibraryFeed(startLibId, "albums", cursor, ALBUMS_PAGE_SIZE),
+      );
+      if (startSeq !== librarySeq || get(libraryId) !== startLibId || currentLibraryTab !== "albums") {
+        return;
+      }
+      const latestPage = get(libraryPage);
+      const latestShelf = latestPage.shelves.find((s) => s.kind === "albums");
+      if (!latestShelf || latestShelf.cursor !== cursor) {
+        return;
+      }
+      const nextShelf = nextPage.shelves.find((s) => s.kind === "albums") ?? nextPage.shelves[0];
+      if (!nextShelf || nextShelf.albums.length === 0) {
+        const finishedPage: Page = {
+          ...latestPage,
+          shelves: latestPage.shelves.map((s) =>
+            s.kind === "albums" ? { ...s, cursor: "" } : s,
+          ),
+        };
+        libraryPage.set(finishedPage);
+        setLRU(libraryTabCache, `${startLibId}:albums`, finishedPage, LIBRARY_TAB_CACHE_MAX);
+
+        return;
+      }
+      const seen = new Set(latestShelf.albums.map((a) => a.id));
+      const appended = nextShelf.albums.filter((a) => !seen.has(a.id));
+      const merged = appended.length > 0 ? [...latestShelf.albums, ...appended] : latestShelf.albums;
+      const nextCursor =
+        nextShelf.cursor && nextShelf.cursor !== cursor ? nextShelf.cursor : "";
+      const nextTotal = Math.max(merged.length, nextShelf.total ?? latestShelf.total ?? merged.length);
+      const updatedPage: Page = {
+        ...latestPage,
+        shelves: latestPage.shelves.map((s) =>
+          s.kind === "albums" ? { ...s, albums: merged, cursor: nextCursor, total: nextTotal } : s,
+        ),
+      };
+      libraryPage.set(updatedPage);
+      setLRU(libraryTabCache, `${startLibId}:albums`, updatedPage, LIBRARY_TAB_CACHE_MAX);
+    } catch {
+      // Transient fetch failures leave the currently loaded slice intact so the next scroll can retry.
+    } finally {
+      if (albumsMoreInFlight === task) {
+        albumsMoreInFlight = null;
+      }
+    }
+  })();
+
+  albumsMoreInFlight = task;
+  return task;
+}
+
+/**
+ * Resolves a visible album's missing cover server-side. Concurrent calls share
+ * one request, and the server remembers misses so remounts do not retry.
+ */
+export function ensureAlbumCover(
+  album: Pick<Album, "libraryId" | "name" | "artist" | "coverId" | "imageUrl">,
+): Promise<string> {
+  if (album.coverId) {
+    return Promise.resolve(album.coverId);
+  }
+  const key = `${album.libraryId}\0${album.name}\0${album.artist}`;
+  const existing = albumCoverInFlight.get(key);
+  if (existing) {
+    return existing;
+  }
+  let task: Promise<string> | null = null;
+  task = (async () => {
+    try {
+      return (
+        (await PlayerService.EnsureAlbumCover(
+          album.libraryId,
+          album.name,
+          album.artist,
+          album.imageUrl ?? "",
+        )) || ""
+      );
+    } catch {
+      return "";
+    } finally {
+      if (albumCoverInFlight.get(key) === task) {
+        albumCoverInFlight.delete(key);
+      }
+    }
+  })();
+  albumCoverInFlight.set(key, task);
+
+  return task;
+}
+
+/**
+ * Resolves a visible playlist's missing cover server-side. Concurrent calls share
+ * one request, and the server remembers misses so remounts do not retry.
+ */
+export function ensurePlaylistCover(
+  list: Pick<Playlist, "id" | "libraryId" | "coverId">,
+): Promise<string> {
+  if (list.coverId) {
+    return Promise.resolve(list.coverId);
+  }
+  const key = `${list.libraryId}\0${list.id}`;
+  const existing = playlistCoverInFlight.get(key);
+  if (existing) {
+    return existing;
+  }
+  let task: Promise<string> | null = null;
+  task = (async () => {
+    try {
+      return (await PlayerService.EnsurePlaylistCover(list.libraryId, list.id)) || "";
+    } catch {
+      return "";
+    } finally {
+      if (playlistCoverInFlight.get(key) === task) {
+        playlistCoverInFlight.delete(key);
+      }
+    }
+  })();
+  playlistCoverInFlight.set(key, task);
+
   return task;
 }
 

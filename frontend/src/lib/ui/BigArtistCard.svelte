@@ -3,6 +3,7 @@
   import { artUrl, resizeRemoteArtUrl } from "../artwork";
   import { commands } from "../store";
   import type { Artist } from "../types";
+  import { whenVisible } from "./visible-once";
 
   let {
     artist,
@@ -45,31 +46,21 @@
       return;
     }
     const el = rootEl;
-    if (!el || typeof IntersectionObserver === "undefined") {
+    if (!el) {
       return;
     }
-    const io = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((e) => e.isIntersecting)) {
-          return;
-        }
-        io.disconnect();
-        if (resolvedFor === browseId) {
-          return;
-        }
-        resolvedFor = browseId;
-        void commands.ytmArtistAvatarCover(browseId).then(
-          (id) => {
-            if (id) avatarCoverId = id;
-          },
-          () => {},
-        );
-      },
-      { rootMargin: "240px" },
-    );
-    io.observe(el);
-
-    return () => io.disconnect();
+    return whenVisible(el, () => {
+      if (resolvedFor === browseId) {
+        return;
+      }
+      resolvedFor = browseId;
+      void commands.ytmArtistAvatarCover(browseId).then(
+        (id) => {
+          if (id) avatarCoverId = id;
+        },
+        () => {},
+      );
+    });
   });
 </script>
 

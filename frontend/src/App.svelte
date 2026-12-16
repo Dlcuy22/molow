@@ -37,6 +37,7 @@
     activePlaylistError,
     loadLibrary,
     loadMoreLibraryTracks,
+    loadMoreLibraryAlbums,
     loadMoreLibraryArtists,
     searchLibraryTracks,
     selectLibrary,
@@ -1393,6 +1394,7 @@
           onrenamePlaylist={(list) => (renaming = list)}
           onloadMoreTracks={(minLoaded) => loadMoreLibraryTracks(minLoaded)}
           onloadMoreArtists={() => loadMoreLibraryArtists()}
+          onloadMoreAlbums={() => loadMoreLibraryAlbums()}
           onsearchTracks={(query) =>
             activeLibraryInfo ? searchLibraryTracks(activeLibraryInfo.id, query) : Promise.resolve([])
           }

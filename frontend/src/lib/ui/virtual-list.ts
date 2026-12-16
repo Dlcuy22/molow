@@ -55,6 +55,35 @@ export function computeVirtualWindow(input: VirtualWindowInput): VirtualWindow {
   };
 }
 
+export const ALBUM_GRID_MIN_WIDTH = 156;
+export const ALBUM_GRID_GAP_X = 16;
+export const ALBUM_GRID_GAP_Y = 20;
+export const ALBUM_CARD_TEXT_HEIGHT = 46;
+
+export interface AlbumGridMetrics {
+  columns: number;
+  columnWidth: number;
+  rowHeight: number;
+  rowCount: number;
+}
+
+/**
+ * Mirrors the auto-fill grid template at the measured width so the virtual
+ * window and the rendered columns stay in step.
+ */
+export function albumGridMetrics(contentWidth: number, totalCount: number): AlbumGridMetrics {
+  const width = Math.max(0, contentWidth);
+  const columns = Math.max(
+    1,
+    Math.floor((width + ALBUM_GRID_GAP_X) / (ALBUM_GRID_MIN_WIDTH + ALBUM_GRID_GAP_X)),
+  );
+  const columnWidth = (width - (columns - 1) * ALBUM_GRID_GAP_X) / columns;
+  const rowHeight = columnWidth + ALBUM_CARD_TEXT_HEIGHT + ALBUM_GRID_GAP_Y;
+  const rowCount = totalCount <= 0 ? 0 : Math.ceil(totalCount / columns);
+
+  return { columns, columnWidth, rowHeight, rowCount };
+}
+
 export interface LoadMoreInput {
   endIndex: number;
   loadedCount: number;

@@ -4,7 +4,7 @@
   import Cover from "../ui/Cover.svelte";
   import { avatarArtUrl } from "../artwork";
   import { discordStatus, player } from "../store";
-  import { displayArtist, displayTitle, formatTime, isRemoteRef, ytmVideoId } from "../format";
+  import { displayTitle, formatTime, isRemoteRef, ytmVideoId } from "../format";
 
   // The card mirrors what Discord draws from the activity: the verb and the
   // artist on the header line, the cover with the artist avatar as a small
@@ -15,7 +15,7 @@
 
   const title = $derived(displayTitle(snap.title, snap.path));
   const isRemote = $derived(isRemoteRef(snap.path));
-  const listeningTo = $derived(displayArtist(snap.artist) || "Unknown artist");
+  const listeningTo = $derived(snap.artist || "Unknown artist");
 
   // The listen link exists only for a remote track; a local file has no watch
   // page, so the button is not offered rather than pointing nowhere.

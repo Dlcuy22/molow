@@ -287,6 +287,22 @@ export function EffectWindowOpen(): $CancellablePromise<boolean> {
 }
 
 /**
+ * EnsureAlbumCover returns the album's art-cache cover id, downloading and recording it when
+ * missing. Misses are cached for the session so remounts do not retry.
+ */
+export function EnsureAlbumCover(libraryID: string, album: string, artist: string, thumbnailURL: string): $CancellablePromise<string> {
+    return $Call.ByID(2260491425, libraryID, album, artist, thumbnailURL);
+}
+
+/**
+ * EnsurePlaylistCover returns the playlist's art-cache cover id, downloading and recording a
+ * track thumbnail when missing. Misses are cached for the session so remounts do not retry.
+ */
+export function EnsurePlaylistCover(libraryID: string, playlistID: string): $CancellablePromise<string> {
+    return $Call.ByID(3865268232, libraryID, playlistID);
+}
+
+/**
  * GetNavidromeConfig returns the non-secret server URL and username for an
  * existing Navidrome library so the edit dialog can prefill them.
  */

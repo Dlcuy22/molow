@@ -5,6 +5,8 @@
   import type { Album } from "../types";
   import { openContextMenu } from "./context-menu.svelte";
   import { sessionState } from "../store";
+  import { ensureAlbumCover } from "../library";
+  import { whenVisible } from "./visible-once";
   import { isPinned } from "../pins";
   import type { Pin } from "../pins";
 
@@ -44,6 +46,34 @@
     variant === "library" && isPinned(($sessionState.pins ?? []) as Pin[], album.libraryId, "album", album.id),
   );
 
+  // A missing cover is downloaded and recorded server-side once the card
+  // scrolls into view.
+  let ensuredCoverId = $state("");
+  let ensureStartedFor = "";
+  let rootEl: HTMLDivElement | undefined = $state();
+  $effect(() => {
+    const a = album;
+    if (ensureStartedFor === a.id || a.coverId) {
+      return;
+    }
+    const el = rootEl;
+    if (!el) {
+      return;
+    }
+    ensureStartedFor = a.id;
+    ensuredCoverId = "";
+    return whenVisible(el, () => {
+      if (ensureStartedFor !== a.id) {
+        return;
+      }
+      void ensureAlbumCover(a).then((cid) => {
+        if (cid && ensureStartedFor === a.id) {
+          ensuredCoverId = cid;
+        }
+      });
+    });
+  });
+
   function menu(e: MouseEvent) {
     openContextMenu(e, {
       kind: "catalogue",
@@ -55,7 +85,7 @@
   }
 </script>
 
-<div class="group {fluid ? 'w-full' : 'w-[166px] shrink-0'}">
+<div bind:this={rootEl} class="group {fluid ? 'w-full' : 'w-[166px] shrink-0'}">
   <button
     class="relative block {fluid ? 'w-full aspect-square' : 'w-[166px]'} cursor-pointer overflow-hidden rounded-lg"
     style={fluid ? undefined : `height:${home ? 175 : 166}px`}
@@ -64,8 +94,7 @@
     oncontextmenu={menu}
   >
     <Cover
-      id={album.coverId}
-      src={album.imageUrl ?? ""}
+      id={album.coverId || ensuredCoverId}
       alt=""
       size={fluid ? 240 : 166}
       fill={fluid}

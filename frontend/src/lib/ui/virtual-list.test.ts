@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  albumGridMetrics,
   computeVirtualWindow,
   filterTracksByQuery,
   formatTrackYear,
@@ -178,5 +179,26 @@ describe("track search helpers", () => {
     expect(
       mergeTrackSearchResults([remote, sharedRemote], [sharedLocal, localOnly]).map((t) => t.nativeId),
     ).toEqual(["r", "s", "l"]);
+  });
+});
+
+describe("albumGridMetrics", () => {
+  it("derives columns and row height from the measured width", () => {
+    const m = albumGridMetrics(848, 12);
+    expect(m.columns).toBe(5);
+    expect(m.columnWidth).toBeCloseTo(156.8);
+    expect(m.rowHeight).toBeCloseTo(222.8);
+    expect(m.rowCount).toBe(3);
+  });
+
+  it("falls back to one column and reports no rows for empty lists", () => {
+    const narrow = albumGridMetrics(340, 0);
+    expect(narrow.columns).toBe(2);
+    expect(narrow.columnWidth).toBe(162);
+    expect(narrow.rowCount).toBe(0);
+
+    const zero = albumGridMetrics(0, 4);
+    expect(zero.columns).toBe(1);
+    expect(zero.rowCount).toBe(4);
   });
 });

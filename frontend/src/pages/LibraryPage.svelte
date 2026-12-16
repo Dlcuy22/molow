@@ -24,7 +24,7 @@
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
   import X from "phosphor-svelte/lib/X";
   import { activityStore } from "../lib/activity";
-  import { displayArtist, formatTime } from "../lib/format";
+  import { formatTime } from "../lib/format";
   import { showToast } from "../lib/toast";
   import type { Album, Artist, LibraryInfo, Playlist, Shelf, Track } from "../lib/types";
   import AlbumCard from "../lib/ui/AlbumCard.svelte";
@@ -41,6 +41,7 @@
   import TrackTile from "../lib/ui/TrackTile.svelte";
   import { openContextMenu } from "../lib/ui/context-menu.svelte";
   import {
+    albumGridMetrics,
     TRACK_OVERSCAN,
     TRACK_PREFETCH_AHEAD,
     TRACK_ROW_HEIGHT,
@@ -94,6 +95,7 @@
     onrenamePlaylist = (_list: Playlist) => {},
     onloadMoreTracks = (_minLoaded?: number) => {},
     onloadMoreArtists = () => {},
+    onloadMoreAlbums = () => {},
     onsearchTracks = async (_query: string) => [] as Track[],
   }: {
     library?: LibraryInfo | null;
@@ -133,6 +135,7 @@
     onrenamePlaylist?: (list: Playlist) => void;
     onloadMoreTracks?: (minLoaded?: number) => Promise<void> | void;
     onloadMoreArtists?: () => Promise<void> | void;
+    onloadMoreAlbums?: () => Promise<void> | void;
     onsearchTracks?: (query: string) => Promise<Track[]>;
   } = $props();
 
@@ -221,6 +224,8 @@
   let artistsTotal = $state(0);
   let artistsCursor = $state("");
   let loadingMoreArtists = $state(false);
+  let albumsTotal = $state(0);
+  let albumsCursor = $state("");
 
   let prevLibId = "";
   let prevFilter = "";
@@ -264,6 +269,9 @@
     const artistShelf = curShelves.find((s) => s.kind === "artists");
     const nextArtistsTotal = Math.max(nextArtists.length, artistShelf?.total ?? nextArtists.length);
     const nextArtistsCursor = artistShelf?.cursor ?? "";
+    const albumShelf = curShelves.find((s) => s.kind === "albums");
+    const nextAlbumsTotal = Math.max(nextAlbums.length, albumShelf?.total ?? nextAlbums.length);
+    const nextAlbumsCursor = albumShelf?.cursor ?? "";
 
     const contextChanged = curLibId !== prevLibId || curFilter !== prevFilter;
     if (contextChanged) {
@@ -272,6 +280,8 @@
       prevShelves = curShelves;
       stabilizeNextShelves = curRefreshing;
       albums = nextAlbums;
+      albumsTotal = nextAlbumsTotal;
+      albumsCursor = nextAlbumsCursor;
       artists = nextArtists;
       playlists = nextPlaylists;
       tracks = nextTracks;
@@ -293,6 +303,8 @@
 
       const al = stabilizeSyncedOrder(albumOrder, nextAlbums, (a) => a.id, preserve);
       albums = al.items;
+      albumsTotal = nextAlbumsTotal;
+      albumsCursor = nextAlbumsCursor;
       albumOrder = al.keys;
 
       const ar = stabilizeSyncedOrder(artistOrder, nextArtists, (a) => a.id, preserve);
@@ -390,6 +402,7 @@
       lastFilter = filter;
       lastScrollLibId = curLib;
       tracksScrollTop = 0;
+      albumsScrollTop = 0;
       if (leftTracksContext || switchedLibrary) {
         trackSearchSeq++;
         clearTimeout(trackSearchTimer);
@@ -501,12 +514,37 @@
     return () => ro.disconnect();
   });
 
+  // Albums measure the scroller like tracks: grid geometry derives from the
+  // content width.
+  $effect(() => {
+    const el = scroller;
+    if (!el || filter !== "albums") {
+      return;
+    }
+    const measure = () => {
+      albumsViewportHeight = el.clientHeight || 600;
+      albumsContentWidth = Math.max(0, el.clientWidth - 48);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      return;
+    }
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+
   const showTrackYear = $derived(hasTrackYears(displayedTracks));
   const trackRowCols = $derived(
     showTrackYear
       ? "grid-cols-[40px_minmax(0,2.2fr)_minmax(0,1.4fr)_56px]"
       : "grid-cols-[40px_minmax(0,2.2fr)_minmax(0,1.4fr)]",
   );
+
+  let albumsScrollTop = $state(0);
+  let albumsViewportHeight = $state(600);
+  let albumsContentWidth = $state(0);
+  let loadingMoreAlbums = $state(false);
 
   const virtualTracksWindow = $derived(
     filter === "tracks"
@@ -559,6 +597,34 @@
     }
   });
 
+  function maybeLoadMoreAlbums() {
+    if (filter !== "albums") {
+      return;
+    }
+    if (
+      !shouldLoadMoreTracks({
+        endIndex: albumsWindow.endIndex * Math.max(1, albumsGrid.columns),
+        loadedCount: albums.length,
+        totalCount: albumsTotal,
+        cursor: albumsCursor,
+        prefetch: 24,
+        loading: loadingMoreAlbums,
+      })
+    ) {
+      return;
+    }
+    loadingMoreAlbums = true;
+    void Promise.resolve(onloadMoreAlbums()).finally(() => {
+      loadingMoreAlbums = false;
+    });
+  }
+
+  $effect(() => {
+    if (filter === "albums" && !loading) {
+      maybeLoadMoreAlbums();
+    }
+  });
+
   // Teardown removes the scroller's content first. By the time a destroy
   // handler runs, scrollTop reads 0, so a save there would overwrite the
   // position the scroll events already saved.
@@ -573,6 +639,10 @@
   function handleScrollerScroll(e: Event) {
     const el = e.currentTarget as HTMLDivElement;
     rememberScroll(el.scrollTop);
+    if (filter === "albums") {
+      albumsScrollTop = el.scrollTop;
+      return;
+    }
     if (filter === "tracks") {
       tracksScrollTop = el.scrollTop;
       return;
@@ -622,6 +692,9 @@
       if (maxScroll >= saved || attempts >= 60) {
         scrollRestored = true;
         tracksScrollTop = saved;
+        if (filter === "albums") {
+          albumsScrollTop = saved;
+        }
         smoothScroll.restore(saved);
         return;
       }
@@ -706,6 +779,27 @@
       return a.artist.localeCompare(b.artist) || a.name.localeCompare(b.name);
     });
     return [...kept, ...sorted];
+  });
+
+  const albumsGrid = $derived(albumGridMetrics(albumsContentWidth, sortedAlbums.length));
+  const albumsWindow = $derived(
+    filter === "albums"
+      ? computeVirtualWindow({
+          scrollTop: albumsScrollTop,
+          viewportHeight: albumsViewportHeight,
+          itemHeight: albumsGrid.rowHeight,
+          totalCount: albumsGrid.rowCount,
+          overscan: 2,
+        })
+      : { startIndex: 0, endIndex: 0, offsetY: 0, totalHeight: 0 },
+  );
+  const visibleAlbumRows = $derived.by(() => {
+    const rows: Album[][] = [];
+    const cols = Math.max(1, albumsGrid.columns);
+    for (let r = albumsWindow.startIndex; r < albumsWindow.endIndex; r++) {
+      rows.push(sortedAlbums.slice(r * cols, (r + 1) * cols));
+    }
+    return rows;
   });
 
   type AllGridItem =
@@ -1129,7 +1223,7 @@
                       {@const track = displayedTracks[rowIndex]}
                       {#if track}
                         {@const active = currentPath !== "" && track.ref === currentPath}
-                        {@const artistLabel = displayArtist(track.artist)}
+                        {@const artistLabel = track.artist}
                         {@const ytmArtistClickable = Boolean(onopenTrackArtist && track.ref.startsWith("ytm:") && artistLabel)}
                         {@const yearText = formatTrackYear(track.year)}
                         <li
@@ -1291,15 +1385,19 @@
           {:else if albums.length === 0}
             <p class="text-[12px] text-muted">No albums in this library yet.</p>
           {:else}
-            <div class="relative grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-x-4 gap-y-5">
-              {#each sortedAlbums as album (album.id)}
-                <div
-                  animate:cardFlip
-                  out:cardExit
-                >
-                  <AlbumCard {album} variant="library" fluid onopen={onopenAlbum} onplay={onplayAlbum} />
-                </div>
-              {/each}
+            <div class="relative w-full" style="height: {albumsWindow.totalHeight}px;">
+              <div style="transform: translateY({albumsWindow.offsetY}px);">
+                {#each visibleAlbumRows as rowAlbums (rowAlbums[0]?.id ?? "")}
+                  <div
+                    class="grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-x-4"
+                    style="height: {albumsGrid.rowHeight}px;"
+                  >
+                    {#each rowAlbums as album (album.id)}
+                      <AlbumCard {album} variant="library" fluid onopen={onopenAlbum} onplay={onplayAlbum} />
+                    {/each}
+                  </div>
+                {/each}
+              </div>
             </div>
           {/if}
         </div>

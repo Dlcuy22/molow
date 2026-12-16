@@ -294,9 +294,6 @@ func (x *ytmIndex) put(t ytmTrack) {
 	if t.MediaKind == "" {
 		t.MediaKind = prev.MediaKind
 	}
-	// The index feeds the dock, queue rows, and stream tags, all shown
-	// as-is: keep auto-generated Topic channel suffixes out of it.
-	t.Artist = trimArtistTopic(t.Artist)
 	x.entries[ref] = t
 }
 
@@ -2182,7 +2179,7 @@ func ytmSongsToResults(items []ytm.Song, fallbackAlbum string) []YTMResult {
 func ytmArtists(artists []ytm.Artist) string {
 	names := make([]string, 0, len(artists))
 	for _, a := range artists {
-		if name := trimArtistTopic(a.Name); name != "" {
+		if name := strings.TrimSpace(a.Name); name != "" {
 			names = append(names, name)
 		}
 	}

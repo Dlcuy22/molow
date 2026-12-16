@@ -365,10 +365,8 @@ func (s *PlayerService) syncPresence(snap Snapshot) {
 	}()
 }
 
-// topicSuffix is the tag YouTube's auto-generated artist channels carry. yt-dlp
-// copies the channel name verbatim into the artist tag, so a local download of
-// a "Provided to YouTube by ..." track reads "kessoku band - Topic". The suffix
-// is noise to a listener, so it is trimmed for display.
+// topicSuffix is the tag YouTube's auto-generated artist channels carry. yt-dlp copies the
+// channel name verbatim into the artist tag, so it is trimmed once at snapshot assembly.
 const topicSuffix = " - Topic"
 
 // trimArtistTopic drops a trailing " - Topic" from an artist credit. The match
@@ -393,7 +391,7 @@ func trimArtistTopic(name string) string {
 // this snapshot was taken. It is a free function so the mapping is testable
 // without a service.
 func presenceTrack(snap Snapshot, largeImage, smallImage string) discordrpc.TrackInfo {
-	artist := trimArtistTopic(snap.Artist)
+	artist := snap.Artist
 	info := discordrpc.TrackInfo{
 		Title:        snap.Title,
 		Artist:       artist,

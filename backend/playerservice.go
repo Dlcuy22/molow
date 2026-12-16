@@ -101,6 +101,20 @@ type PlayerService struct {
 	videoKindInflight map[string]struct{}
 	videoKindChecked  map[string]struct{}
 
+	// queueHydrateDone remembers attempted refs: queueRows runs inside Snapshot on every
+	// emit, so an unremembered miss would retry the song lookup every tick.
+	queueHydrateMu       sync.Mutex
+	queueHydrateInflight map[string]struct{}
+	queueHydrateDone     map[string]struct{}
+
+	albumCoverMu       sync.Mutex
+	albumCoverInflight map[string]chan struct{}
+	albumCoverCache    map[string]string
+
+	playlistCoverMu       sync.Mutex
+	playlistCoverInflight map[string]chan struct{}
+	playlistCoverCache    map[string]string
+
 	// spectrumMu guards visualizer config, runner, gate flags, and last-frame deduplication.
 	spectrumMu  sync.Mutex
 	spectrumCfg spectrum.Config
@@ -955,7 +969,7 @@ func (s *PlayerService) snapshotMeta(snap molo.Snapshot, rows []QueueRow) (title
 	album = snap.Meta.Tags.Album
 	coverID = s.snapshotCoverID(snap)
 	if snap.Path == "" {
-		return title, artist, album, coverID
+		return title, trimArtistTopic(artist), album, coverID
 	}
 	if snap.QueueIndex >= 0 && snap.QueueIndex < len(rows) && rows[snap.QueueIndex].Path == snap.Path {
 		row := rows[snap.QueueIndex]
@@ -989,6 +1003,8 @@ func (s *PlayerService) snapshotMeta(snap molo.Snapshot, rows []QueueRow) (title
 		album = firstNonEmpty(album, tags.Album)
 		coverID = firstNonEmpty(coverID, tags.CoverID)
 	}
+
+	artist = trimArtistTopic(artist)
 
 	return title, artist, album, coverID
 }
@@ -2419,6 +2435,9 @@ func (s *PlayerService) queueRows(paths []string, active int) []QueueRow {
 					}
 				}
 			}
+			if t, ok := s.ytm.lookup(p); !ok || t.Title == "" {
+				s.hydrateQueueRef(p)
+			}
 			rows[i] = ytmQueueRow(i, p, active, s.ytm)
 			s.recordCoverHint(rows[i].CoverID, rows[i].Path)
 			continue
@@ -2454,7 +2473,57 @@ func (s *PlayerService) queueRows(paths []string, active int) []QueueRow {
 		s.recordCoverHint(rows[i].CoverID, rows[i].Path)
 	}
 
+	for i := range rows {
+		rows[i].Artist = trimArtistTopic(rows[i].Artist)
+	}
+
 	return rows
+}
+
+// hydrateQueueRef fills one title-less queue row in the background, once per ref.
+// queueRows runs inside Snapshot on every emit, so the lookup stays off that path.
+func (s *PlayerService) hydrateQueueRef(ref string) {
+	if s.ytmProv == nil {
+		return
+	}
+	key := canonicalYTMIndexKey(ref)
+	s.queueHydrateMu.Lock()
+	if s.queueHydrateInflight == nil {
+		s.queueHydrateInflight = make(map[string]struct{})
+	}
+	if s.queueHydrateDone == nil {
+		s.queueHydrateDone = make(map[string]struct{})
+	}
+	if _, ok := s.queueHydrateInflight[key]; ok {
+		s.queueHydrateMu.Unlock()
+		return
+	}
+	if _, ok := s.queueHydrateDone[key]; ok {
+		s.queueHydrateMu.Unlock()
+		return
+	}
+	s.queueHydrateInflight[key] = struct{}{}
+	s.queueHydrateMu.Unlock()
+
+	ctx := s.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		t := s.ytmProv.hydrateSongMeta(ctx, ref)
+		s.queueHydrateMu.Lock()
+		delete(s.queueHydrateInflight, key)
+		if len(s.queueHydrateDone) > 1024 {
+			s.queueHydrateDone = make(map[string]struct{})
+		}
+		s.queueHydrateDone[key] = struct{}{}
+		s.queueHydrateMu.Unlock()
+		if t.Title != "" && s.player != nil {
+			s.emitState(s.Snapshot())
+		}
+	}()
 }
 
 const maxCoverHints = 2048

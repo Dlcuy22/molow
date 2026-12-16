@@ -574,7 +574,6 @@ func (y *ytmSource) homeTrack(song ytm.Song, known map[string]knownHomeTrack) li
 	if tr.CoverID == "" {
 		tr.ImageURL = thumb
 	}
-	tr.Artist = trimArtistTopic(tr.Artist)
 	// Seed the in-memory index (no DB write): queue actions send refs
 	// only, so upcoming queue rows take title, artist, and cover from here.
 	if y.svc != nil && y.svc.ytm != nil && id != "" {

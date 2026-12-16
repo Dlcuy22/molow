@@ -1261,7 +1261,7 @@ func (s *PlayerService) catalogYTMTrack(ref string) (ytmTrack, bool) {
 	return ytmTrack{
 		ID:           tr.NativeID,
 		Title:        tr.Title,
-		Artist:       trimArtistTopic(tr.Artist),
+		Artist:       tr.Artist,
 		Album:        tr.Album,
 		DurationMs:   tr.DurationMs,
 		CoverID:      tr.CoverID,

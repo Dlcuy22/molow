@@ -26,6 +26,8 @@
   --color-muted: hsl(42.9 8.1% 66.3%);
   --color-line: hsl(240 2.1% 27.6%);
   --color-hover: hsl(240 3.3% 23.5%);
+  /* Track rows and tiles lighten by one step on hover, where small controls take the solid hover token. */
+  --color-row-hover: color-mix(in srgb, var(--color-fg) 4%, transparent);
   --color-selected: hsl(240 2.9% 27.1%);
   --color-accent: hsl(212.9 76.4% 55.1%);
   --color-focus: hsl(214.2 42.9% 57.5%);

@@ -450,7 +450,7 @@
               <li
                 class="group flex h-[52px] shrink-0 items-center gap-3 rounded-md px-2 py-1.5 transition-colors {active
                   ? 'bg-selected'
-                  : 'hover:bg-hover'}"
+                  : 'hover:bg-row-hover'}"
                 oncontextmenu={(e) => openTrackMenu(e, track)}
               >
                 <button

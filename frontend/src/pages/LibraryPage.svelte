@@ -1229,7 +1229,7 @@
                         <li
                           class="group flex items-center gap-3 px-2 transition-colors {active
                           ? 'bg-fg/[0.07]'
-                          : 'hover:bg-fg/[0.04]'}"
+                          : 'hover:bg-row-hover'}"
                           style="height: {TRACK_ROW_HEIGHT}px;"
                           oncontextmenu={(e) => openTrackMenu(e, track)}
                         >

@@ -75,14 +75,18 @@ func TestEnsurePlaylistCoverDownloadsAndRecords(t *testing.T) {
 	}
 }
 
-// A failed download is remembered, so remounted cards do not retry it every pass.
-func TestEnsurePlaylistCoverCachesMiss(t *testing.T) {
+// A miss is not cached, so the next call retries the download.
+func TestEnsurePlaylistCoverRetriesAfterMiss(t *testing.T) {
 	svc, store := albumCoverTestService(t)
 
 	var hits int32
+	img := seedPNG(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		atomic.AddInt32(&hits, 1)
-		w.WriteHeader(http.StatusInternalServerError)
+		if atomic.AddInt32(&hits, 1) == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write(img)
 	}))
 	defer srv.Close()
 
@@ -99,10 +103,14 @@ func TestEnsurePlaylistCoverCachesMiss(t *testing.T) {
 	if cid := svc.EnsurePlaylistCover(defaultLibraryID, pl.ID); cid != "" {
 		t.Fatalf("EnsurePlaylistCover = %q, want miss", cid)
 	}
-	if cid := svc.EnsurePlaylistCover(defaultLibraryID, pl.ID); cid != "" {
-		t.Fatalf("second call = %q, want miss", cid)
+	cid := svc.EnsurePlaylistCover(defaultLibraryID, pl.ID)
+	if cid == "" || !svc.art.Has(cid) {
+		t.Fatalf("retry = %q, want a recorded cover", cid)
 	}
-	if got := atomic.LoadInt32(&hits); got != 1 {
-		t.Fatalf("thumbnail downloads = %d, want 1", got)
+	if again := svc.EnsurePlaylistCover(defaultLibraryID, pl.ID); again != cid {
+		t.Fatalf("third call = %q, want cached %q", again, cid)
+	}
+	if got := atomic.LoadInt32(&hits); got != 2 {
+		t.Fatalf("thumbnail downloads = %d, want 2", got)
 	}
 }

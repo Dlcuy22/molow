@@ -1,7 +1,7 @@
 package backend
 
 // EnsurePlaylistCover returns the playlist's art-cache cover id, downloading and recording a
-// track thumbnail when missing. Misses are cached for the session so remounts do not retry.
+// track thumbnail when missing. Only successes are cached, so a miss retries on the next call.
 func (s *PlayerService) EnsurePlaylistCover(libraryID, playlistID string) string {
 	if s == nil || s.art == nil {
 		return ""
@@ -32,10 +32,12 @@ func (s *PlayerService) EnsurePlaylistCover(libraryID, playlistID string) string
 
 		s.playlistCoverMu.Lock()
 		delete(s.playlistCoverInflight, key)
-		if len(s.playlistCoverCache) > 1024 {
-			s.playlistCoverCache = make(map[string]string)
+		if cid != "" {
+			if len(s.playlistCoverCache) > 1024 {
+				s.playlistCoverCache = make(map[string]string)
+			}
+			s.playlistCoverCache[key] = cid
 		}
-		s.playlistCoverCache[key] = cid
 		close(done)
 		s.playlistCoverMu.Unlock()
 

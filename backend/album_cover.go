@@ -3,7 +3,7 @@ package backend
 import "github.com/dlcuy22/molow/internal/library"
 
 // EnsureAlbumCover returns the album's art-cache cover id, downloading and recording it when
-// missing. Misses are cached for the session so remounts do not retry.
+// missing. Only successes are cached, so a miss retries on the next call.
 func (s *PlayerService) EnsureAlbumCover(libraryID, album, artist, thumbnailURL string) string {
 	if s == nil || s.art == nil {
 		return ""
@@ -34,10 +34,12 @@ func (s *PlayerService) EnsureAlbumCover(libraryID, album, artist, thumbnailURL 
 
 		s.albumCoverMu.Lock()
 		delete(s.albumCoverInflight, key)
-		if len(s.albumCoverCache) > 1024 {
-			s.albumCoverCache = make(map[string]string)
+		if cid != "" {
+			if len(s.albumCoverCache) > 1024 {
+				s.albumCoverCache = make(map[string]string)
+			}
+			s.albumCoverCache[key] = cid
 		}
-		s.albumCoverCache[key] = cid
 		close(done)
 		s.albumCoverMu.Unlock()
 

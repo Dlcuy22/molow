@@ -458,11 +458,9 @@ export function menuItemsFor(target: MenuTarget, deps: MenuDeps): MenuItem[] {
     const refs = target.selectedRefs ?? tracks.map(t => t.ref);
     const items: MenuItem[] = [];
     if (refs.length) {
-      items.push(
-        { kind:"item", label:"Play selected", run:() => deps.play(refs) },
-        { kind:"item", label:"Play next", run:() => deps.next(refs) },
-        { kind:"item", label:"Add to queue", run:() => deps.last(refs) },
-      );
+      if (!target.moreOnly) items.push({ kind:"item", label:"Play selected", run:() => deps.play(refs) });
+      items.push({ kind:"item", label:"Play next", run:() => deps.next(refs) });
+      if (!target.moreOnly) items.push({ kind:"item", label:"Add to queue", run:() => deps.last(refs) });
       const add = addToPlaylistItem(refs, deps);
       if (add) items.push(add);
     }

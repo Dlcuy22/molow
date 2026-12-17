@@ -102,6 +102,8 @@
   import { isPinned as isPinnedRow, togglePin as togglePinRows, type Pin } from "./lib/pins";
   import Sidebar from "./lib/ui/Sidebar.svelte";
   import Dock from "./lib/ui/Dock.svelte";
+  import SelectionBar from "./lib/ui/SelectionBar.svelte";
+  import { activeSelection } from "./lib/track-selection";
   import SearchOverlay from "./lib/ui/SearchOverlay.svelte";
   import AddMenu from "./lib/ui/AddMenu.svelte";
   import QueueWindow from "./lib/ui/QueueWindow.svelte";
@@ -514,6 +516,7 @@
   }
 
   function showPlayer() {
+    if (!playerOpen) get(activeSelection)?.clear();
     clearTimeout(playerTimer);
     playerCovered = false;
     playerOpen = true;
@@ -552,6 +555,7 @@
   // closePlayer lowers the sheet before unmounting it: the CSS transition owns
   // the motion, and the timer only acts as a fallback if transitionend is skipped.
   function closePlayer() {
+    get(activeSelection)?.clear();
     playerCovered = false;
     playerOpen = false;
     clearTimeout(playerTimer);
@@ -576,7 +580,12 @@
   }
 
   let renaming = $state<Playlist | null>(null);
-  let creatingPlaylist = $state<{ refs: string[]; open?: boolean; allowAppend?: boolean } | null>(null);
+  let creatingPlaylist = $state<{
+    refs: string[];
+    open?: boolean;
+    allowAppend?: boolean;
+    afterCreate?: () => void;
+  } | null>(null);
   const editablePlaylists = $derived(
     $libraryPlaylists.filter((p) => p.owned !== false && p.remoteId !== "LM" && p.remoteId !== "VLLM"),
   );
@@ -747,6 +756,15 @@
     });
   }
 
+  // Capture the selection before activating a menu item closes the menu.
+  function afterMenuAction(clear: (() => void) | undefined) {
+    if (!clear) return;
+    return () => {
+      if (creatingPlaylist) creatingPlaylist.afterCreate = clear;
+      else clear();
+    };
+  }
+
   const menuDeps = $derived<MenuDeps>({
     playlists: $libraryPlaylists,
     next: (refs) => void queueNext(refs),
@@ -871,6 +889,7 @@
     // an outside click, and the toggle's own handler closes it.
     if (
       searchOpen &&
+      !inside('[data-selection-bar]') &&
       !inside('[data-search]') &&
       !inside('[data-context-menu]') &&
       !inside('[data-context-submenu]')
@@ -1176,6 +1195,8 @@
       closePalette();
     } else if (hasActiveModal()) {
       return;
+    } else if ($activeSelection) {
+      $activeSelection.clear();
     } else if (playerOpen && playerVideoFullscreen) {
       playerVideoFullscreen = false;
     } else if (playerOpen) {
@@ -1557,14 +1578,18 @@
 {#if $importSongModal}
   <ImportSongDialog />
 {/if}
+<SelectionBar expanded={playerOpen} append={queueLast} />
 <Toaster />
 
 <!-- One menu for the whole app. It sits outside the sheet's inert wrapper so a
      row inside the sheet still gets a working menu. -->
 {#if contextMenu.open && contextMenu.target}
+  {@const clearSelection = contextMenu.target.onAction ??
+    (contextMenu.anchor?.closest("[data-picked]") ? $activeSelection?.clear : undefined)}
   <ContextMenu
     target={contextMenu.target}
     items={menuItemsFor(contextMenu.target, menuDeps)}
+    onaction={afterMenuAction(clearSelection)}
   />
 {/if}
 
@@ -1654,6 +1679,7 @@
       creatingPlaylist = null;
       if (req) {
         void createPlaylistAndAdd(name, req.refs, privacy).then((created) => {
+          if (created) req.afterCreate?.();
           if (req.open && created && created.id !== "" && $libraryId === targetLib) {
             closeYtmArtist();
             searchOpen = false;

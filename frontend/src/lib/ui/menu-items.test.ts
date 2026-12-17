@@ -5,7 +5,23 @@ import QueueIcon from "phosphor-svelte/lib/QueueIcon";
 import RowsPlusBottomIcon from "phosphor-svelte/lib/RowsPlusBottomIcon";
 import { FLAG_LIKEABLE, FLAG_PLAYABLE, type Album, type Playlist, type Track } from "../types";
 import { menuItemsFor, type MenuDeps } from "./menu-items";
-import type { MenuTarget } from "./context-menu.svelte";
+import { activateMenuItem, type MenuTarget } from "./context-menu.svelte";
+
+it("keeps selection until a More action is chosen, including playlist submenus", () => {
+  let cleared = false;
+  const items = menuItemsFor({
+    kind:"track", label:"Group", id:"a", libraryId:"lib", selection:[track(), track()],
+    moreOnly:true,
+  }, deps({playlists:[playlist()]}));
+  expect(items.map(item => item.label)).not.toContain("Play selected");
+  expect(items.map(item => item.label)).not.toContain("Add to queue");
+  const add = items.find(item => item.label === "Add to playlist")!;
+  const clear = () => { cleared = true; };
+  activateMenuItem(add, clear);
+  expect(cleared).toBe(false);
+  activateMenuItem(add.submenu!.items[0], clear);
+  expect(cleared).toBe(true);
+});
 
 it("offers offline actions only for remote audio", () => {
   const actions = (ref: string) => menuItemsFor(

@@ -1,4 +1,5 @@
 import type { Track } from "./types";
+import { get, writable } from "svelte/store";
 import { FLAG_PLAYABLE } from "./types";
 import { openContextMenu } from "./ui/context-menu.svelte";
 import { PlayerService } from "../../bindings/github.com/dlcuy22/molow/backend";
@@ -8,8 +9,10 @@ import { showToast } from "./toast";
 export class TrackSelection {
   selected = new Set<number>();
   anchor = -1;
+  revision = 0;
 
   pick(index: number, toggle = false, extend = false) {
+    this.revision++;
     if (!toggle) this.selected.clear();
     if (extend && this.anchor >= 0) {
       for (let i = Math.min(index, this.anchor); i <= Math.max(index, this.anchor); i++) {
@@ -27,21 +30,29 @@ export class TrackSelection {
     return [...this.selected].sort((a, b) => a - b);
   }
 
+  clear() {
+    this.revision++;
+    this.selected.clear();
+    this.anchor = -1;
+  }
+
   key(key: string, ctrl: boolean, count: number, editing = false) {
     if (editing) return false;
     if (key === "Enter") return this.selected.size > 1 ? "group" : "row";
     if (ctrl && key.toLowerCase() === "a") {
+      this.revision++;
       this.selected = new Set(Array.from({length: count}, (_, i) => i));
       this.anchor = 0;
     } else if (key === "Escape" && this.selected.size) {
-      this.selected.clear();
-      this.anchor = -1;
+      this.clear();
     } else return false;
     return true;
   }
 }
 
 type Row = Track | {path: string};
+const ref = (r: Row) => "ref" in r ? r.ref : r.path;
+const playable = (r: Row) => !!ref(r) && (!("flags" in r) || !!(r.flags & FLAG_PLAYABLE));
 interface List {
   scope: string;
   rows: Row[];
@@ -56,9 +67,59 @@ function report(error: unknown) {
   showToast({key:"selection", kind:"message", label:String(error), icon:WarningCircle});
 }
 
+export function selectedTracks(state: TrackSelection, list: List, clear: () => void) {
+  // Loading the remaining pages or choosing a playlist may outlive this selection.
+  const revision = state.revision;
+  const current = () => revision === state.revision;
+  const finish = () => { if (current()) clear(); };
+  function hasPlayableRow() {
+    for (const index of state.selected) {
+      const row = list.rows[index];
+      if (row ? playable(row) : list.all) return true;
+    }
+    return false;
+  }
+  async function run(action: (refs: string[], tracks: Track[]) => void | Promise<void>, menu = false) {
+    if (!current()) return;
+    const indices = [...state.selected].sort((a,b) => a-b);
+    const rows = list.all && indices.some(i => !list.rows[i]) ? await list.all() : list.rows;
+    if (!current()) return;
+    const selection = indices.map(i => rows[i]);
+    if (selection.some(r => !r)) throw new Error("The list changed. Select the tracks again.");
+    const usable = selection.filter(playable);
+    if (!usable.length) throw new Error("No playable tracks selected.");
+    await action(usable.map(ref), usable.filter((r): r is Track => "ref" in r));
+    if (!menu) finish();
+  }
+  return {
+    count: state.selected.size,
+    enabled: hasPlayableRow(),
+    clear: finish,
+    play: () => run(async (refs, tracks) => {
+      if (list.playGroup) list.playGroup(tracks);
+      else await PlayerService.PlayRefsAt(refs, 0);
+    }).catch(report),
+    queue: (append: (refs: string[]) => void) => run(append).catch(report),
+    menu: (event: MouseEvent, moreOnly = false) => {
+      const anchor = event.currentTarget as HTMLElement;
+      const anchorTop = moreOnly ? anchor.getBoundingClientRect().top : undefined;
+      return run((refs, tracks) => {
+        openContextMenu(event, {
+          kind:"track", id:refs[0], libraryId:tracks[0]?.libraryId ?? "",
+          label:`${state.selected.size} tracks`, selection:tracks, selectedRefs:refs,
+          moreOnly, onAction:finish, placement:moreOnly ? "above" : "cursor", anchorTop,
+        }, anchor);
+      }, true).catch(report);
+    },
+  };
+}
+
+export const activeSelection = writable<ReturnType<typeof selectedTracks> | null>(null);
+
 // Delegate to the scroller so rows can be recycled during a drag.
 export function trackList(node: HTMLElement, list: List) {
-  let state = new TrackSelection();
+  const state = new TrackSelection();
+  let actions: ReturnType<typeof selectedTracks> | null = null;
   let frame = 0;
   let dragged = false;
   const events = new AbortController();
@@ -66,7 +127,6 @@ export function trackList(node: HTMLElement, list: List) {
   const row = (target: EventTarget | null) =>
     target instanceof Element ? target.closest<HTMLElement>("[data-track-index]") : null;
   const index = (el: HTMLElement) => Number(el.dataset.trackIndex);
-  const ref = (r: Row) => "ref" in r ? r.ref : r.path;
 
   function paint() {
     node.querySelectorAll<HTMLElement>("[data-track-index]").forEach(el => {
@@ -79,33 +139,35 @@ export function trackList(node: HTMLElement, list: List) {
   const observer = new MutationObserver(paint);
   observer.observe(node, {childList:true, subtree:true, attributes:true, attributeFilter:["data-track-index"]});
 
-  async function group(indices: number[], event?: MouseEvent) {
-    const current = state;
-    const rows = list.all && indices.some(i => !list.rows[i]) ? await list.all() : list.rows;
-    if (current !== state || !rows.length) return;
-    const selection = indices.map(i => rows[i]);
-    if (selection.some(r => !r)) throw new Error("The list changed. Select the tracks again.");
-    const tracks = selection.filter((r): r is Track => "ref" in r);
-    const refs = selection.filter(r => !("flags" in r) || (r.flags & FLAG_PLAYABLE)).map(ref).filter(Boolean);
-    if (event) {
-      openContextMenu(event, {
-        kind:"track", id:refs[0] ?? "", libraryId:tracks[0]?.libraryId ?? "",
-        label:`${indices.length} tracks`, selection:tracks, selectedRefs:refs,
-      });
-    } else if (!refs.length) return;
-    else if (list.playGroup) list.playGroup(tracks.filter(t => t.ref && (t.flags & FLAG_PLAYABLE)));
-    else if (refs.length) await PlayerService.PlayRefsAt(refs, 0);
+  function clear() {
+    state.clear();
+    if (actions && get(activeSelection) === actions) activeSelection.set(null);
+    actions = null;
+    paint();
+  }
+
+  function publish() {
+    const previous = get(activeSelection);
+    if (previous && previous !== actions) previous.clear();
+    actions = state.selected.size ? selectedTracks(state, list, clear) : null;
+    activeSelection.set(actions);
+    paint();
+  }
+
+  function playRow(i: number) {
+    list.play(i);
+    clear();
   }
 
   node.addEventListener("contextmenu", e => {
     const el = row(e.target);
     if (!el) return;
     const indices = state.context(index(el));
-    paint();
+    publish();
     if (indices.length < 2) return;
     e.preventDefault();
     e.stopPropagation();
-    void group(indices, e).catch(report);
+    void actions?.menu(e);
   }, options);
 
   function pickTarget(e: Event) {
@@ -119,23 +181,28 @@ export function trackList(node: HTMLElement, list: List) {
     if (!action) return;
     e.preventDefault();
     e.stopPropagation();
-    if (action === "group") void group([...state.selected].sort((a,b) => a-b)).catch(report);
-    else if (action === "row") list.play(index(el));
-    paint();
+    if (action === "group") void actions?.play();
+    else if (action === "row") playRow(index(el));
+    else publish();
   }, options);
   node.addEventListener("click", e => {
     const el = pickTarget(e);
-    if (!el || (dragged && e.detail !== 0)) return;
+    if (dragged && e.detail !== 0) return;
+    if (!el) {
+      // Inline actions (like, dislike, queue cover) have their own click handlers.
+      if (e.target instanceof Element && e.target.closest("[data-picked] button:not([data-pick])")) clear();
+      return;
+    }
     if (e.target instanceof Element && e.target.closest("[data-play]") && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
-      if (e.detail <= 1) list.play(index(el));
+      if (e.detail <= 1) playRow(index(el));
       return;
     }
     state.pick(index(el), e.ctrlKey || e.metaKey, e.shiftKey);
-    paint();
+    publish();
   }, options);
   node.addEventListener("dblclick", e => {
     const el = pickTarget(e);
-    if (el && e.target instanceof Element && !e.target.closest("[data-play]")) list.play(index(el));
+    if (el && e.target instanceof Element && !e.target.closest("[data-play]")) playRow(index(el));
   }, options);
 
   let drag: AbortController | undefined;
@@ -166,7 +233,7 @@ export function trackList(node: HTMLElement, list: List) {
         button?.focus({preventScroll:true});
         state.anchor = start;
         state.pick(last, false, true);
-        paint();
+        publish();
       }
       if (step) frame = requestAnimationFrame(extend);
     }
@@ -187,13 +254,13 @@ export function trackList(node: HTMLElement, list: List) {
       if (list.scope !== next.scope || next.rows.length < list.rows.length ||
           list.rows.some((r, i) => ref(r) !== ref(next.rows[i]))) {
         stop();
-        state = new TrackSelection();
+        clear();
       }
       list = next;
       paint();
     },
     destroy() {
-      state = new TrackSelection();
+      clear();
       stop();
       events.abort();
       observer.disconnect();

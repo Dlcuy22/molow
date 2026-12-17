@@ -5,7 +5,7 @@ go 1.27.1
 require (
 	github.com/coder/websocket v1.8.15
 	github.com/dlcuy22/molo v1.2.0
-	github.com/dlcuy22/ytm-go v1.11.0
+	github.com/dlcuy22/ytm-go v1.12.0
 	github.com/ebitengine/purego v0.11.2
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/go-ole/go-ole v1.3.0
@@ -40,5 +40,3 @@ require (
 	golang.org/x/mod v0.41.0 // indirect
 	golang.org/x/term v0.46.0 // indirect
 )
-
-replace github.com/dlcuy22/ytm-go => ../ytm-go

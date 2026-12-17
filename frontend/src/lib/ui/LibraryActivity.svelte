@@ -277,7 +277,7 @@
           </span>
         </div>
 
-        {#if hasProblems && onrefresh}
+        {#if hasProblems && onrefresh && items.some(i => i.state === "error" && (i.kind === "sync" || i.kind === "scan"))}
           <button type="button" class="mx-3 mt-2 text-[12px] text-fg underline" onclick={onrefresh}>
             Retry refresh
           </button>

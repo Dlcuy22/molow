@@ -11,7 +11,7 @@ export const ACTIVITY_MAX_ITEMS = 50;
 export const SPINNER_MIN_STEP_MS = 50;
 export const SPINNER_MAX_STEP_MS = 500;
 
-export type ActivityKind = "sync" | "import" | "scan" | "hydrate";
+export type ActivityKind = "sync" | "import" | "scan" | "hydrate" | "cache";
 export type ActivityState = "running" | "done" | "error";
 
 export interface ActivityEventPayload {
@@ -38,6 +38,7 @@ export function formatShortTime(ts: number): string {
 }
 
 export function formatCompletionMessage(item: ActivityItem, timeStr?: string): string {
+  if (item.kind === "cache") return item.detail || item.title;
   if (item.detail === "Stopped" || item.detail === "Already in playlist") {
     return item.detail;
   }

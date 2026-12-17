@@ -79,29 +79,60 @@ func (s *PlayerService) changeCopies(refs []string, remove bool) error {
 		return errors.New("audio cache unavailable")
 	}
 	seen := make(map[string]bool)
-	var failures []error
+	var pending []string
 	for _, ref := range refs {
 		key := cacheKeyFor(ref)
 		if key == "" || seen[key] {
 			continue
 		}
 		seen[key] = true
+		pending = append(pending, ref)
+	}
+	if len(pending) == 0 {
+		return errors.New("no remote tracks")
+	}
+
+	_, id, _, _ := library.ParseRemoteRef(pending[0])
+	if id == "" {
+		id = s.activeLibraryIDValue()
+	}
+	activity := ActivityEvent{
+		ID: "cache:" + id, LibraryID: id, Kind: "cache", Title: "Caching tracks",
+		State: "running", Total: len(pending),
+	}
+	if remove {
+		activity.Title = "Removing cached tracks"
+	}
+	s.offlineMu.Lock()
+	defer s.offlineMu.Unlock()
+	var failures []error
+	for i, ref := range pending {
+		activity.Done = i
+		s.emitActivity(activity)
+		key := cacheKeyFor(ref)
 		var err error
-		s.offlineMu.Lock()
 		if remove {
 			err = s.tracks.Remove(key)
 		} else {
 			err = s.saveCopy(ref, key)
 		}
-		s.offlineMu.Unlock()
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", ref, err))
 		}
 	}
-	if len(seen) == 0 {
-		return errors.New("no remote tracks")
+	activity.Done = len(pending)
+	activity.State = "done"
+	activity.Detail = "Downloads saved or in progress"
+	if remove {
+		activity.Detail = "Cache removed"
 	}
-	return errors.Join(failures...)
+	err := errors.Join(failures...)
+	if err != nil {
+		activity.State = "error"
+		activity.Detail = fmt.Sprintf("%d of %d failed: %s", len(failures), len(pending), failures[0])
+	}
+	s.emitActivity(activity)
+	return err
 }
 
 func (s *PlayerService) saveCopy(ref, key string) error {

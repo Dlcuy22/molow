@@ -53,6 +53,28 @@ func TestOfflineDownloadAndReplay(t *testing.T) {
 	}
 }
 
+func TestOfflineBatchProgress(t *testing.T) {
+	store, dir := newCacheTestStore(t)
+	commitCachedTrack(t, store, dir, "saved", trackcache.Meta{Ref: "ytm:lib:saved"})
+	var events []ActivityEvent
+	s := &PlayerService{tracks: store, emitHook: func(name string, data any) {
+		if name == eventActivity {
+			events = append(events, data.(ActivityEvent))
+		}
+	}}
+	err := s.CacheTracks([]string{"ytm:lib:missing", "/local", "ytm:lib:saved", "ytm:lib:saved"})
+	if err == nil || len(events) != 3 || events[0].State != "running" || events[1].Done != 1 {
+		t.Fatal(err, events)
+	}
+	last := events[2]
+	if last.LibraryID != "lib" || last.Total != 2 || last.Done != 2 || last.State != "error" || !strings.Contains(last.Detail, "missing") {
+		t.Fatal(last)
+	}
+	if err := store.Clear(); err != nil || !store.Has("saved") {
+		t.Fatal("successful download lost", err)
+	}
+}
+
 func TestOfflinePromotion(t *testing.T) {
 	store, dir := newCacheTestStore(t)
 	s := &PlayerService{tracks: store}

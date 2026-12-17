@@ -670,6 +670,7 @@
                   type="button"
                   class="min-w-0 flex-1 cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                   data-pick
+                  data-play
                 >
                   {@render trackContent(row, isActive)}
                 </button>

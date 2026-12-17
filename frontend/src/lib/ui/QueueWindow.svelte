@@ -505,6 +505,7 @@
                   type="button"
                   class="min-w-0 flex-1 cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                   data-pick
+                  data-play
                 >
                   <span class="block {isActive ? 'text-[#a5c8f3]' : 'text-fg'}">
                     {#if isActive}

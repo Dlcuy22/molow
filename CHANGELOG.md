@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 While the major version stays at 0, a minor release may break the settings file
 without a deprecation cycle.
 
+## [UNRELEASED]
+
+### Added
+
+- Windows-only always-on-top now-playing overlay: a click-through HUD in the
+  top-right corner of the active monitor with the current track, cover art,
+  six-band visualizer, and up-next row. Toggle it from Settings, the tray menu,
+  or `Ctrl+Alt+O`; card background opacity is a 0 to 100% setting that updates
+  the live overlay without respawning.
+- Play history: plays are recorded locally once 30 seconds have been listened,
+  with a paginated History tab per library for playing, deleting, and
+  context-menu actions on entries. YouTube Music history imports automatically
+  when signed in, sharing plays to YouTube Music reports tracks to the
+  signed-in account, and new Pause listening history and Share plays with
+  YouTube Music settings control both.
+
+### Changed
+
+- Library Albums tab now pages and virtualizes its grid, loading 60 albums at a
+  time as it scrolls.
+- Album and playlist cards resolve missing covers when they scroll into view,
+  letting the backend download and record the artwork on demand.
+- Card interactions were reworked: tiles lift and press, cover frames zoom on
+  hover, card play buttons slide in, and album and video artist credits open
+  the artist view.
+- Track row hover uses the shared `row-hover` token across Home, Library,
+  playlists, and YouTube Music artist views.
+- Artist " - Topic" suffix trimming moved from individual surfaces to snapshot
+  and queue row assembly, so every surface receives the trimmed name.
+- Dependencies: ytm-go v1.12.0.
+
+### Fixed
+
+- Album and playlist cover lookups cache only successful results, so a miss
+  retries on the next request instead of staying blank for the session.
+- YouTube Music queue rows without cached metadata hydrate in the background
+  once per ref, filling in title, artist, and cover after the queue appears.
+
 ## [0.9.0] - 2026-12-16
 
 Note: The YouTube Music home overhaul lands in this release. Navidrome and
@@ -333,7 +371,7 @@ First release.
 - Builds for Linux, Windows, and macOS, plus a server build that runs the same
   backend as an HTTP server.
 
-[Unreleased]: https://github.com/Dlcuy22/molow/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/Dlcuy22/molow/compare/v0.9.0...HEAD
 [0.6.0]: https://github.com/Dlcuy22/molow/releases/tag/v0.6.0
 [0.5.0]: https://github.com/Dlcuy22/molow/releases/tag/v0.5.0
 [0.4.0]: https://github.com/Dlcuy22/molow/releases/tag/v0.4.0

@@ -334,7 +334,15 @@
     orderPinned(playlists, pins, library?.id ?? "", (l) => ({ kind: "playlist", id: l.id })),
   );
 
-  const sorts = ["Recently added", "Title A–Z", "Artist A–Z"];
+  const albumSorts = ["Recently added", "Title A–Z", "Artist A–Z"].map(label => ({id: label, label}));
+  const trackSorts = [
+    ...PLAYLIST_SORTS.map(({id, label}) => ({
+      id,
+      label: id === "order" ? "Library order" : label.replace(/ A-Z| first/, ""),
+    })),
+    {id: "added", label: "Date added"},
+    {id: "cached", label: "Cached"},
+  ];
   let sortBy = $state("Recently added");
   let sortOpen = $state(false);
   let scroller = $state<HTMLDivElement | null>(null);
@@ -355,6 +363,43 @@
   let trackQuery = $state("");
   let field = $state("order");
   let desc = $state(false);
+  const sorts = $derived(filter === "tracks" ? trackSorts : albumSorts);
+  const activeSort = $derived(filter === "tracks" ? field : sortBy);
+  const activeOption = $derived(sorts.find(s => s.id === activeSort)!);
+  let sortTrigger = $state<HTMLButtonElement>();
+
+  function dismissSort(e: Event) {
+    if (sortOpen && !sortTrigger?.parentElement?.contains(e.target as Node)) sortOpen = false;
+  }
+
+  function chooseSort(id: string) {
+    if (filter === "tracks") {
+      field = id;
+      desc = ["added", "liked", "cached"].includes(id);
+    } else {
+      sortBy = id;
+    }
+    sortOpen = false;
+    sortTrigger?.focus();
+  }
+
+  function sortKeydown(e: KeyboardEvent) {
+    if (!sortOpen || !sortTrigger) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      sortOpen = false;
+      sortTrigger.focus();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const items = Array.from(
+        sortTrigger.parentElement!.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'),
+      );
+      const index = items.indexOf(document.activeElement as HTMLButtonElement);
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      const next = index < 0 ? sorts.indexOf(activeOption) : (index + step + items.length) % items.length;
+      items[next]?.focus();
+    }
+  }
   let liked = $state(false);
   let offline = $state(false);
 
@@ -399,6 +444,7 @@
       const leftTracksContext = lastFilter === "tracks" && filter !== "tracks";
       const switchedLibrary = curLib !== lastScrollLibId;
       lastFilter = filter;
+      sortOpen = false;
       lastScrollLibId = curLib;
       tracksScrollTop = 0;
       albumsScrollTop = 0;
@@ -972,6 +1018,12 @@
   }
 </script>
 
+<svelte:window
+  onpointerdown={dismissSort}
+  onfocusin={dismissSort}
+  onkeydown={sortKeydown}
+/>
+
 {#snippet playlistCard(list: Playlist)}
   <PlaylistCard list={list} fluid onopen={() => onopenPlaylist(list)} onplay={onplayPlaylistCard} />
 {/snippet}
@@ -1086,16 +1138,47 @@
         />
       {/each}
     </div>
+    {#snippet sortMenu()}
+      <div class="relative">
+        <button
+          bind:this={sortTrigger}
+          type="button"
+          class="flex h-7 cursor-pointer items-center gap-2 rounded-md px-2 text-[12px] text-muted hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          aria-label="Sort {filter}: {activeOption.label}"
+          aria-haspopup="menu"
+          aria-expanded={sortOpen}
+          onclick={() => (sortOpen = !sortOpen)}
+        >
+          {activeOption.label}
+          <CaretDown size="14" weight="bold" />
+        </button>
+        {#if sortOpen}
+          <div
+            class="absolute top-8 z-30 max-h-[min(50vh,300px)] w-[160px] overflow-y-auto rounded-lg bg-surface p-1.5 shadow-menu"
+            class:left-0={filter === "tracks"}
+            class:right-0={filter !== "tracks"}
+            role="menu"
+            aria-label="Sort {filter}"
+          >
+            {#each sorts as option (option.id)}
+              <button
+                type="button"
+                class="flex h-[30px] w-full cursor-pointer items-center rounded-md px-2.5 text-left text-[12px] text-fg hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus"
+                class:bg-selected={option.id === activeSort}
+                role="menuitemradio"
+                aria-checked={option.id === activeSort}
+                onclick={() => chooseSort(option.id)}
+              >
+                {option.label}
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    {/snippet}
     {#if filter === "tracks"}
       <div class="flex flex-wrap items-center gap-2">
-        <select aria-label="Sort tracks" class="h-7 cursor-pointer rounded-md bg-surface px-2 text-[12px] text-fg"
-          bind:value={field} onchange={(e) => { desc = ["added","liked","cached"].includes(e.currentTarget.value); }}>
-          {#each PLAYLIST_SORTS as opt}
-            <option value={opt.id}>{opt.id === "order" ? "Library order" : opt.label.replace(/ A-Z| first/, "")}</option>
-          {/each}
-          <option value="added">Date added</option>
-          <option value="cached">Cached</option>
-        </select>
+        {@render sortMenu()}
         <button type="button" aria-label={desc ? "Sort ascending" : "Sort descending"} disabled={field === "order"}
           class="size-7 rounded-md bg-surface text-fg disabled:opacity-40" onclick={() => desc = !desc}>{desc ? "↓" : "↑"}</button>
         <button type="button" title="Liked only" aria-label="Liked only" aria-pressed={liked} onclick={() => liked = !liked}
@@ -1147,38 +1230,7 @@
         </span>
       {/if}
     {:else}
-      <div class="relative">
-        <button
-          class="flex items-center gap-2 text-[12px] text-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-          aria-haspopup="menu"
-          aria-expanded={sortOpen}
-          onclick={() => (sortOpen = !sortOpen)}
-        >
-          {sortBy}
-          <CaretDown size="14" weight="bold" />
-        </button>
-        {#if sortOpen}
-          <div
-            class="absolute right-0 top-6 z-30 w-[160px] rounded-lg bg-surface p-1.5 shadow-menu"
-            role="menu"
-          >
-            {#each sorts as option (option)}
-              <button
-                class="flex h-[30px] w-full items-center rounded-md px-2.5 text-left text-[12px] text-fg hover:bg-hover"
-                class:bg-selected={option === sortBy}
-                role="menuitemradio"
-                aria-checked={option === sortBy}
-                onclick={() => {
-                  sortBy = option;
-                  sortOpen = false;
-                }}
-              >
-                {option}
-              </button>
-            {/each}
-          </div>
-        {/if}
-      </div>
+      {@render sortMenu()}
     {/if}
   </div>
 

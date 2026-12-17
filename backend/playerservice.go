@@ -89,9 +89,10 @@ type PlayerService struct {
 	art *artwork.Store
 
 	// tracks owns the size-bounded on-disk LRU cache for streamed online tracks.
-	tracks   *trackcache.Store
-	streams  *trackcache.StreamTracker
-	seekWake chan struct{}
+	tracks    *trackcache.Store
+	offlineMu sync.Mutex
+	streams   *trackcache.StreamTracker
+	seekWake  chan struct{}
 
 	// videoCache caches resolved H.264 video stream URLs for /video/ range proxying.
 	videoCacheMu      sync.Mutex

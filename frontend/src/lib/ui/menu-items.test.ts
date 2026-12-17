@@ -7,6 +7,15 @@ import { FLAG_LIKEABLE, FLAG_PLAYABLE, type Album, type Playlist, type Track } f
 import { menuItemsFor, type MenuDeps } from "./menu-items";
 import type { MenuTarget } from "./context-menu.svelte";
 
+it("offers offline actions only for remote audio", () => {
+  const actions = (ref: string) => menuItemsFor(
+    {kind:"track", label:"A", libraryId:"lib", id:ref, track:track({ref})},
+    deps({cache: () => {}}),
+  ).flatMap(item => item.kind === "item" ? [item.label] : []);
+  expect(actions("ytm:lib:v")).toContain("Cache");
+  expect(actions("/song.mp3")).not.toContain("Remove cache");
+});
+
 function track(over: Partial<Track> = {}): Track {
   return {
     ref: "/music/a.flac",

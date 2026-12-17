@@ -103,6 +103,10 @@ export function ArtistAvatar(artistID: string): $CancellablePromise<string> {
     return $Call.ByID(1506369619, artistID);
 }
 
+export function CacheTracks(refs: string[] | null): $CancellablePromise<void> {
+    return $Call.ByID(1608447241, refs);
+}
+
 /**
  * CheckForUpdates runs a manual check from the About tab. Network failures
  * come back in the status, not as a rejected call, so the tab can show them
@@ -704,6 +708,10 @@ export function RefreshLibraryAuth(libraryID: string): $CancellablePromise<$mode
  */
 export function RefreshLibraryHome(id: string): $CancellablePromise<library$0.Page> {
     return $Call.ByID(2709429872, id);
+}
+
+export function RemoveCachedTracks(refs: string[] | null): $CancellablePromise<void> {
+    return $Call.ByID(1692680895, refs);
 }
 
 /**

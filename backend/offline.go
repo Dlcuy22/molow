@@ -1,0 +1,115 @@
+package backend
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/dlcuy22/molow/internal/library"
+	"github.com/dlcuy22/molow/internal/trackcache"
+)
+
+func cacheKeyFor(ref string) string {
+	kind, _, id, ok := library.ParseRemoteRef(ref)
+	if ok {
+		switch kind {
+		case library.KindYTM:
+			return id
+		case library.KindNavidrome:
+			return navidromeStableHash(ref)
+		}
+	}
+	return ""
+}
+
+// Manual opens use the provider's normal transfer and decoder verification,
+// but never attach the decoder to the player or replace playback progress.
+type offlineTransfer struct{ buffer *trackcache.StreamBuffer }
+type offlineKey struct{}
+
+func trackTransfer(ctx context.Context, tracker *trackcache.StreamTracker, ref string, b *trackcache.StreamBuffer, meta trackcache.Meta) {
+	if transfer, ok := ctx.Value(offlineKey{}).(*offlineTransfer); ok {
+		transfer.buffer = b
+		meta.Protected = true
+		b.SetMeta(meta)
+		return
+	}
+	b.SetMeta(meta)
+	tracker.Track(ref, b)
+}
+
+func (s *PlayerService) CacheTracks(refs []string) error {
+	return s.changeCopies(refs, false)
+}
+
+func (s *PlayerService) RemoveCachedTracks(refs []string) error {
+	return s.changeCopies(refs, true)
+}
+
+func (s *PlayerService) changeCopies(refs []string, remove bool) error {
+	if s.tracks == nil {
+		return errors.New("audio cache unavailable")
+	}
+	seen := make(map[string]bool)
+	var failures []error
+	for _, ref := range refs {
+		key := cacheKeyFor(ref)
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		var err error
+		s.offlineMu.Lock()
+		if remove {
+			err = s.tracks.Remove(key)
+		} else {
+			err = s.saveCopy(ref, key)
+		}
+		s.offlineMu.Unlock()
+		if err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", ref, err))
+		}
+	}
+	if len(seen) == 0 {
+		return errors.New("no remote tracks")
+	}
+	return errors.Join(failures...)
+}
+
+func (s *PlayerService) saveCopy(ref, key string) error {
+	if s.streams.ProtectActive(key) {
+		return nil
+	}
+	if s.tracks.Has(key) {
+		return s.tracks.Protect(key)
+	}
+	if s.sources == nil {
+		return errors.New("source unavailable")
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 10*time.Minute)
+	defer cancel()
+	transfer := &offlineTransfer{}
+	src, err := s.sources.Open(context.WithValue(ctx, offlineKey{}, transfer), ref)
+	if err != nil {
+		return err
+	}
+	if src.Opener == nil {
+		return errors.New("source cannot be downloaded")
+	}
+	dec, err := src.Opener(ctx.Done())
+	if err != nil {
+		return err
+	}
+	if transfer.buffer != nil {
+		err = transfer.buffer.Wait(ctx)
+	}
+	closeErr := dec.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return s.tracks.Protect(key)
+}

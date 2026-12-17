@@ -1,6 +1,7 @@
 <script lang="ts">
   import { cubicIn, cubicOut } from "svelte/easing";
   import CheckCircle from "phosphor-svelte/lib/CheckCircle";
+  import ArrowsClockwise from "phosphor-svelte/lib/ArrowsClockwise";
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
   import X from "phosphor-svelte/lib/X";
   import {
@@ -11,11 +12,18 @@
     dismissActivity,
     formatCompletionMessage,
     spinnerStepMs,
+    syncPhase,
   } from "../activity";
   import LoadingSpinner from "./LoadingSpinner.svelte";
   import ScrollBar from "./ScrollBar.svelte";
 
-  let { libraryId }: { libraryId: string } = $props();
+  let { libraryId, refreshing, refreshLabel, blocked, onrefresh }: {
+    libraryId: string;
+    refreshing: boolean;
+    refreshLabel: string;
+    blocked: string;
+    onrefresh?: (e: MouseEvent) => void;
+  } = $props();
 
   let hovered = $state(false);
   let pinned = $state(false);
@@ -28,9 +36,9 @@
   let prevRunning = 0;
   let lastLibraryId = "";
 
-  const open = $derived(hovered || pinned);
   const libState = $derived($activityStore[libraryId] ?? { items: [], batchPeak: 0 });
   const items = $derived(libState.items);
+  const open = $derived(items.length > 0 && (hovered || pinned));
   const runningItems = $derived(items.filter((item) => item.state === "running"));
   const runningCount = $derived(runningItems.length);
   const errorCount = $derived(items.filter((item) => item.state === "error").length);
@@ -38,7 +46,8 @@
   const hasProblems = $derived(runningCount === 0 && errorCount > 0);
   const stepMs = $derived(spinnerStepMs(runningCount, libState.batchPeak));
 
-  const visible = $derived(runningCount > 0 || errorCount > 0 || lingerVisible || open);
+  const phase = $derived(syncPhase(runningCount || Number(refreshing), errorCount, lingerVisible));
+  const visible = $derived(Boolean(onrefresh) || phase !== "idle" || open);
   const prefersReducedMotion =
     typeof window !== "undefined" &&
     Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
@@ -69,6 +78,8 @@
   const singleRunning = $derived(runningCount === 1 ? runningItems[0] : null);
   const latestDone = $derived(items.find((item) => item.state === "done") ?? null);
   const triggerLabel = $derived.by(() => {
+    if (phase === "idle") return refreshLabel;
+    if (phase === "running" && !runningCount) return "Syncing…";
     if (runningCount === 1 && singleRunning) {
       return singleRunning.title;
     }
@@ -78,7 +89,7 @@
         : `Processing (${runningCount})`;
     }
     if (errorCount > 0) {
-      return errorCount === 1 ? "You got a problem" : `You have ${errorCount} problems`;
+      return errorCount === 1 ? "1 task failed" : `${errorCount} tasks failed`;
     }
     return latestDone ? formatCompletionMessage(latestDone) : "Done";
   });
@@ -116,10 +127,10 @@
   });
 
   $effect(() => {
-    if (runningCount > 0) {
+    if (runningCount > 0 || refreshing) {
       clearTimeout(lingerTimer);
       lingerVisible = true;
-      prevRunning = runningCount;
+      prevRunning = runningCount || 1;
       return;
     }
     if (prevRunning > 0) {
@@ -164,7 +175,7 @@
 
   function handleMouseEnter() {
     clearTimeout(closeTimer);
-    hovered = true;
+    hovered = phase !== "idle" && items.length > 0;
   }
 
   function handleMouseLeave() {
@@ -193,34 +204,55 @@
     class="relative pr-2"
     role="group"
     data-library-activity
-    in:activitySlide={{ duration: 200, easing: cubicOut }}
-    out:activitySlide={{ duration: 180, easing: cubicIn }}
     onmouseenter={handleMouseEnter}
     onmouseleave={handleMouseLeave}
   >
     <button
       type="button"
-      class="flex h-8 max-w-[300px] items-center gap-2 rounded-md border px-2.5 text-[12px] font-medium transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {hasProblems
+      class="flex h-8 max-w-[min(300px,40vw)] items-center rounded-md border bg-surface text-[12px] font-medium transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {hasProblems
         ? 'border-danger/80 bg-surface text-[#f27468]'
         : 'border-line/60 bg-surface text-fg'}"
-      aria-haspopup="dialog"
-      aria-expanded={open}
-      onclick={togglePin}
+      data-refresh
+      class:opacity-60={phase === "idle" && !!blocked}
+      aria-disabled={phase === "idle" && blocked ? "true" : undefined}
+      aria-label={phase === "idle" ? refreshLabel : undefined}
+      title={phase === "idle" ? blocked || refreshLabel : "Library activity"}
+      aria-haspopup={items.length ? "dialog" : undefined}
+      aria-expanded={items.length ? open : undefined}
+      onclick={(e) => phase === "idle" && onrefresh ? onrefresh(e) : togglePin()}
+      onkeydown={(e) => {
+        if (e.key === "ArrowDown" && items.length) {
+          e.preventDefault();
+          pinned = true;
+        }
+      }}
     >
-      {#if runningCount > 0}
-        <LoadingSpinner size={14} inline {stepMs} />
-        <span class="truncate">{triggerLabel}</span>
-        {#if singleRunning && singleRunning.total && singleRunning.total > 0}
-          <span class="shrink-0 tabular-nums text-[11px] text-muted">
-            {singleRunning.done ?? 0}/{singleRunning.total}
-          </span>
+      <span class="grid w-[30px] shrink-0 place-items-center" aria-hidden="true">
+        {#if phase === "running"}
+          {#if prefersReducedMotion}
+            <ArrowsClockwise size={15} />
+          {:else}
+            <LoadingSpinner size={14} inline {stepMs} />
+          {/if}
+        {:else if phase === "error"}
+          <WarningCircle size={15} weight="fill" />
+        {:else if phase === "success"}
+          <CheckCircle size={15} weight="fill" />
+        {:else}
+          <ArrowsClockwise size={15} class="text-muted" />
         {/if}
-      {:else if errorCount > 0}
-        <WarningCircle size={14} weight="fill" class="shrink-0 text-[#f27468]" />
-        <span class="truncate">{triggerLabel}</span>
-      {:else}
-        <CheckCircle size={14} weight="fill" class="shrink-0 text-muted" />
-        <span class="truncate" title={triggerLabel}>{triggerLabel}</span>
+      </span>
+      {#if phase !== "idle"}
+        <span class="flex min-w-0 items-center gap-2 whitespace-nowrap pr-2.5"
+          in:activitySlide={{ duration: 200, easing: cubicOut }}
+          out:activitySlide={{ duration: 180, easing: cubicIn }}>
+          <span class="truncate">{triggerLabel}</span>
+          {#if singleRunning?.total && singleRunning.total > 0}
+            <span class="shrink-0 tabular-nums text-[11px] text-muted">
+              {singleRunning.done ?? 0}/{singleRunning.total}
+            </span>
+          {/if}
+        </span>
       {/if}
     </button>
 
@@ -238,13 +270,18 @@
             {#if runningCount > 0}
               {runningCount} running
             {:else if errorCount > 0}
-              {errorCount === 1 ? "You got a problem" : `You have ${errorCount} problems`}
+              {triggerLabel}
             {:else}
               {items.length} recent
             {/if}
           </span>
         </div>
 
+        {#if hasProblems && onrefresh}
+          <button type="button" class="mx-3 mt-2 text-[12px] text-fg underline" onclick={onrefresh}>
+            Retry refresh
+          </button>
+        {/if}
         <div class="relative">
         <ul
           id="library-activity-scroll"

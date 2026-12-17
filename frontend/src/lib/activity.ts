@@ -2,6 +2,11 @@ import { writable } from "svelte/store";
 import { Events } from "@wailsio/runtime";
 
 export const ACTIVITY_COMPACT_LIMIT = 5;
+export function syncPhase(running: number, errors: number, linger: boolean) {
+  if (running) return "running";
+  if (errors) return "error";
+  return linger ? "success" : "idle";
+}
 export const ACTIVITY_MAX_ITEMS = 50;
 export const SPINNER_MIN_STEP_MS = 50;
 export const SPINNER_MAX_STEP_MS = 500;

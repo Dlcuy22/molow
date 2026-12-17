@@ -541,6 +541,10 @@ export function Options(): $CancellablePromise<$models.Options> {
     return $Call.ByID(2007326113);
 }
 
+export function OverlaySupported(): $CancellablePromise<boolean> {
+    return $Call.ByID(1691692667);
+}
+
 /**
  * PickLibraryFolder opens a folder picker without queueing anything.
  */

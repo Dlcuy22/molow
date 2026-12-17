@@ -157,6 +157,9 @@ type PlayerService struct {
 	// simpleUI serves the loopback bridge and tracks the molow-simple subprocess.
 	simpleUI simpleUIState
 
+	// overlay owns the Windows now-playing HUD controller.
+	overlay overlayState
+
 	// updater caches the nightly check result; nil disables updates.
 	updater *appUpdater
 
@@ -366,6 +369,7 @@ func (s *PlayerService) ServiceStartup(_ context.Context, _ application.ServiceO
 	s.startDebugPump()
 	s.startVideoHTTPProxy()
 	s.startSpectrumWS()
+	s.initOverlay()
 	s.scheduleStartupUpdateCheck()
 
 	return nil
@@ -417,6 +421,7 @@ func (s *PlayerService) ServiceShutdown() error {
 	s.stopSpectrumWS()
 	s.stopVideoHTTPProxy()
 	s.stopSimpleUI()
+	s.stopOverlay()
 
 	if s.player != nil {
 		return s.player.Close()
@@ -454,10 +459,12 @@ func (s *PlayerService) pumpEvents() {
 			s.syncSystemMedia(snap)
 			s.syncTray(snap)
 			s.syncSimpleUI(snap)
+			s.syncOverlay(snap)
 		case <-s.seekWake:
 			snap := s.Snapshot()
 			s.emitTick(snap)
 			s.syncSimpleUI(snap)
+			s.syncOverlay(snap)
 		case <-ticker.C:
 			// Idle ticks still emit so the UI sees an initial Ready state and recovers missed pushes.
 			snap := s.Snapshot()
@@ -470,6 +477,7 @@ func (s *PlayerService) pumpEvents() {
 			s.syncSystemMedia(snap)
 			s.syncTray(snap)
 			s.syncSimpleUI(snap)
+			s.syncOverlay(snap)
 		}
 	}
 }
@@ -509,6 +517,7 @@ func (s *PlayerService) pumpEffectMeters() {
 			snap := s.Snapshot()
 			s.emitTick(snap)
 			s.syncSimpleUI(snap)
+			s.syncOverlay(snap)
 		case <-ticker.C:
 			s.publishEffectMeters()
 		}
@@ -559,6 +568,7 @@ func (s *PlayerService) pumpSpectrum() {
 			snap := s.Snapshot()
 			s.emitTick(snap)
 			s.syncSimpleUI(snap)
+			s.syncOverlay(snap)
 		case <-ticker.C:
 			s.publishSpectrum()
 		}
@@ -582,13 +592,17 @@ func (s *PlayerService) publishSpectrum() {
 	hidden := s.windowHidden
 	open := s.albumPlayerOpen
 	s.spectrumMu.Unlock()
-	if runner == nil || (!enabled && !queueTap) || hidden || !open {
+	overlayOn := s.overlay.active.Load()
+	if runner == nil || (!enabled && !queueTap && !overlayOn) || (hidden && !overlayOn) || (!open && !overlayOn) {
 		return
 	}
 
 	bands := runner.Frame()
 	if s.suppressSpectrum(bands) {
 		return
+	}
+	if overlayOn {
+		s.pushOverlayBands(bands)
 	}
 	if s.broadcastSpectrumWS(bands) {
 		return

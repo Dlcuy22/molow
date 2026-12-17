@@ -96,6 +96,11 @@ type GeneralSettings struct {
 	CloseAction string `json:"closeAction"`
 	// CheckForUpdates gates the startup check against the nightly channel.
 	CheckForUpdates bool `json:"checkForUpdates"`
+	// OverlayEnabled shows the now-playing HUD in the top-right corner of the
+	// active monitor. Windows only; ignored on other platforms and server builds.
+	OverlayEnabled bool `json:"overlayEnabled"`
+	// OverlayOpacity is the overlay card background opacity percentage (0-100).
+	OverlayOpacity int `json:"overlayOpacity"`
 }
 
 // DiscordSettings carries the Discord Rich Presence toggle.
@@ -147,6 +152,7 @@ func defaultAppSettings() AppSettings {
 			YTMTrackAction:    "play",
 			CloseAction:       closeActionTray,
 			CheckForUpdates:   true,
+			OverlayOpacity:    defaultOverlayOpacity,
 			// A small compensation by default: even a plain wired setup plays
 			// a few tens of milliseconds after the tap, so 25 ms lands the bars
 			// with the sound out of the box and the user only raises it for a
@@ -323,6 +329,13 @@ func normalizeAppSettings(s AppSettings, present *settingsFieldPresence) AppSett
 	s.General.LogFile = strings.TrimSpace(s.General.LogFile)
 	s.General.YTMTrackAction = oneOf(s.General.YTMTrackAction, def.General.YTMTrackAction, "next", "play", "clear")
 	s.General.CloseAction = oneOf(s.General.CloseAction, def.General.CloseAction, closeActionTray, closeActionExit)
+	if present != nil && !present.general["overlayEnabled"] {
+		s.General.OverlayEnabled = def.General.OverlayEnabled
+	}
+	if present != nil && !present.general["overlayOpacity"] {
+		s.General.OverlayOpacity = def.General.OverlayOpacity
+	}
+	s.General.OverlayOpacity = clamp(s.General.OverlayOpacity, 0, 100)
 
 	return s
 }
@@ -331,6 +344,9 @@ const (
 	closeActionTray = "tray"
 	closeActionExit = "exit"
 )
+
+// defaultOverlayOpacity is the overlay card background opacity percentage.
+const defaultOverlayOpacity = 20
 
 const (
 	defaultTrackCacheMaxMB  = 512
@@ -568,6 +584,8 @@ func (s *PlayerService) SetAppSettings(next AppSettings) (AppSettings, error) {
 	s.appSettingsMu.Unlock()
 
 	s.applyAppSettingsLocked()
+	s.applyOverlayEnabled(next.General.OverlayEnabled)
+	s.applyOverlayOpacity(next.General.OverlayOpacity)
 	s.syncRomanizer()
 	s.applyLogSettings()
 	s.applyTrackCacheSettings()

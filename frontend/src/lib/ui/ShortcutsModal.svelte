@@ -128,6 +128,10 @@
       action: [{ text: "Open queue palette in preview mode" }],
     },
     {
+      keys: [{ kbd: `${mod}+Alt+O` }],
+      action: [{ text: "Toggle now playing overlay" }],
+    },
+    {
       keys: [{ kbd: `${mod}+F` }],
       action: [{ text: "Open YouTube Music search palette" }],
     },

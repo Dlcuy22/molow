@@ -31,6 +31,7 @@ import type { EffectKind, EffectPreset, EffectStage } from "./effect-types";
 import { toEffectKind, toEffectPreset, toEffectStage } from "./effect-adapter";
 import { initVolume, syncVolumeFromServer } from "./volume";
 import { visualizerBars } from "./visualizer";
+import { showOverlayToast } from "./overlay";
 
 // The event names mirror the Go constants. They are repeated here rather than
 // imported because the generator does not emit string constants for register
@@ -97,6 +98,7 @@ export const spectrumConfig = writable<SpectrumConfig>({
 });
 export const spectrumSchema = writable<Param[]>([]);
 export const simpleUISupported = writable<boolean>(false);
+export const overlaySupported = writable<boolean>(false);
 
 /** previewConfig is the preview window the Go side holds. The UI edits it
  *  through SetPreviewConfig and mirrors the accepted value here. */
@@ -170,7 +172,7 @@ export const appSettings = writable<AppSettings>({
     shareHistoryToYTM: false,
   },
   stream: { trackCacheMaxMb: 512, downloadSizeUnit: "mb", searchYTMAnonymously: true },
-  general: { bgGenerator: "image", bgShader: false, visualizerEnabled: true, visualizerStyle: "minimal", visualizerDelayMs: 25, logLevel: "info", logFileEnabled: false, logFile: "", ytmTrackAction: "play", closeAction: "tray", checkForUpdates: true },
+  general: { bgGenerator: "image", bgShader: false, visualizerEnabled: true, visualizerStyle: "minimal", visualizerDelayMs: 25, logLevel: "info", logFileEnabled: false, logFile: "", ytmTrackAction: "play", closeAction: "tray", checkForUpdates: true, overlayEnabled: false, overlayOpacity: 20 },
   discord: { enabled: false },
 });
 
@@ -529,7 +531,14 @@ export function connect(): () => void {
   });
   const offSettings = Events.On(EVENT_SETTINGS, (ev) => {
     if (ev.data) {
-      appSettings.set(ev.data as AppSettings);
+      const next = ev.data as AppSettings;
+      const prev = get(appSettings);
+      const wasOn = Boolean(prev.general?.overlayEnabled);
+      const isOn = Boolean(next.general?.overlayEnabled);
+      if (!isEffectWindow && wasOn !== isOn) {
+        showOverlayToast(isOn);
+      }
+      appSettings.set(next);
     }
   });
   const offWindowMinimized = Events.On(EVENT_WINDOW_MINIMIZED, (ev) => {
@@ -577,6 +586,7 @@ export function connect(): () => void {
   PlayerService.PreviewConfig().then(previewConfig.set);
   PlayerService.DiscordStatus().then(discordStatus.set);
   PlayerService.SimpleUISupported().then(simpleUISupported.set).catch(() => {});
+  PlayerService.OverlaySupported().then(overlaySupported.set).catch(() => {});
   sessionStatePromise = PlayerService.SessionState()
     .then((s) => {
       sessionState.set(s);

@@ -19,6 +19,7 @@ type trayState struct {
 	playPauseItem *application.MenuItem
 	nextItem      *application.MenuItem
 	prevItem      *application.MenuItem
+	overlayItem   *application.MenuItem
 	initialized   bool
 	lastPlaying   bool
 	lastHasQueue  bool
@@ -122,6 +123,15 @@ func initTray(app *application.App, service *PlayerService, icon []byte) {
 		}()
 	})
 
+	var overlayItem *application.MenuItem
+	if service.OverlaySupported() {
+		overlayItem = menu.Add("Show Overlay")
+		overlayItem.SetChecked(service.overlayEnabledSetting())
+		overlayItem.OnClick(func(*application.Context) {
+			go service.toggleOverlay()
+		})
+	}
+
 	menu.AddSeparator()
 	menu.Add("Quit").OnClick(func(*application.Context) {
 		app.Quit()
@@ -144,6 +154,7 @@ func initTray(app *application.App, service *PlayerService, icon []byte) {
 	service.tray.playPauseItem = playPauseItem
 	service.tray.nextItem = nextItem
 	service.tray.prevItem = prevItem
+	service.tray.overlayItem = overlayItem
 	service.tray.initialized = true
 	service.tray.lastPlaying = false
 	service.tray.lastHasQueue = false
@@ -215,6 +226,26 @@ func (s *PlayerService) closeActionIsExit() bool {
 	return s.appSettings.General.CloseAction == closeActionExit
 }
 
+// syncTrayOverlayItem keeps the tray checkbox in step with the persisted switch.
+func (s *PlayerService) syncTrayOverlayItem(enabled bool) {
+	if isServerBuild {
+		return
+	}
+	s.tray.mu.Lock()
+	item := s.tray.overlayItem
+	menu := s.tray.menu
+	s.tray.mu.Unlock()
+	if item == nil {
+		return
+	}
+	application.InvokeAsync(func() {
+		item.SetChecked(enabled)
+		if menu != nil {
+			menu.Update()
+		}
+	})
+}
+
 func (s *PlayerService) stopTray() {
 	s.tray.mu.Lock()
 	systray := s.tray.systray
@@ -223,6 +254,7 @@ func (s *PlayerService) stopTray() {
 	s.tray.playPauseItem = nil
 	s.tray.nextItem = nil
 	s.tray.prevItem = nil
+	s.tray.overlayItem = nil
 	s.tray.mu.Unlock()
 	if systray != nil {
 		systray.Destroy()

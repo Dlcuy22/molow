@@ -188,6 +188,17 @@ export interface GeneralSettings {
      * CheckForUpdates gates the startup check against the nightly channel.
      */
     "checkForUpdates": boolean;
+
+    /**
+     * OverlayEnabled shows the now-playing HUD in the top-right corner of the
+     * active monitor. Windows only; ignored on other platforms and server builds.
+     */
+    "overlayEnabled": boolean;
+
+    /**
+     * OverlayOpacity is the overlay card background opacity percentage (0-100).
+     */
+    "overlayOpacity": number;
 }
 
 /**

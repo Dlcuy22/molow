@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { appSettings, commands, discordStatus, spectrumConfig, spectrumSchema } from "../../store";
+  import { appSettings, commands, discordStatus, overlaySupported, spectrumConfig, spectrumSchema } from "../../store";
   import { get } from "svelte/store";
   import { Browser } from "@wailsio/runtime";
   import {
@@ -13,6 +13,7 @@
   } from "../../auth";
   import { removeLibrary } from "../../library";
   import { clearToast, showToast, toasts } from "../../toast";
+  import { showOverlayToast } from "../../overlay";
   import Check from "phosphor-svelte/lib/Check";
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
   import { PlayerService } from "../../../../bindings/github.com/dlcuy22/molow/backend";
@@ -204,6 +205,22 @@
     commands.setAppSettings({
       ...$appSettings,
       general: { ...$appSettings.general, closeAction: action },
+    });
+  }
+
+  function setOverlayEnabled(enabled: boolean) {
+    commands.setAppSettings({
+      ...$appSettings,
+      general: { ...$appSettings.general, overlayEnabled: enabled },
+    });
+    showOverlayToast(enabled);
+  }
+
+  function setOverlayOpacity(percent: number) {
+    const opacity = Math.max(0, Math.min(100, Math.round(percent)));
+    commands.setAppSettings({
+      ...$appSettings,
+      general: { ...$appSettings.general, overlayOpacity: opacity },
     });
   }
 
@@ -1742,6 +1759,49 @@
                 </div>
               </div>
             </SettingGroup>
+
+            {#if $overlaySupported}
+              <SettingGroup label="Overlay" description={null}>
+                <div class="divide-y divide-line">
+                  <SettingRow
+                    label="Now Playing Overlay"
+                    description="Show the current and next track in the top-right corner of the active monitor. Press Ctrl+Alt+O to toggle."
+                  >
+                    {#snippet control()}
+                      <Switch
+                        checked={$appSettings.general.overlayEnabled ?? false}
+                        label="Now Playing Overlay"
+                        onchange={setOverlayEnabled}
+                      />
+                    {/snippet}
+                  </SettingRow>
+
+                  <div data-scrub-keep={scrubTarget === "overlay-opacity" ? "" : undefined}>
+                    <SettingRow
+                      label="Opacity"
+                      description="Background opacity of the overlay card."
+                    >
+                      {#snippet control()}
+                        <div class="w-48 self-center">
+                          <Slider
+                            label="Overlay opacity"
+                            value={$appSettings.general.overlayOpacity ?? 20}
+                            min={0}
+                            max={100}
+                            step={5}
+                            unit="%"
+                            format={(v) => `${v}%`}
+                            onchange={setOverlayOpacity}
+                            onscrubstart={() => startScrub("overlay-opacity")}
+                            onscrubend={() => endScrub("overlay-opacity")}
+                          />
+                        </div>
+                      {/snippet}
+                    </SettingRow>
+                  </div>
+                </div>
+              </SettingGroup>
+            {/if}
 
             <SettingGroup label="Window" description={null}>
               <div class="divide-y divide-line">

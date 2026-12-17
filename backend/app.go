@@ -4,6 +4,7 @@ import (
 	"embed"
 	"log/slog"
 	"os"
+	"runtime"
 
 	"github.com/dlcuy22/molo/priority"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -34,6 +35,18 @@ const (
 // //go:embed cannot reach a parent directory, so the directives have to sit in
 // the root package next to frontend/ and build/.
 func Run(assets embed.FS, trayIcon []byte) {
+	if runtime.GOOS == "linux" && !isServerBuild && len(os.Args) == 2 && os.Args[1] == "--install-desktop" {
+		path, err := os.Executable()
+		if err == nil {
+			err = installDesktop(path, trayIcon)
+		}
+		if err != nil {
+			slog.Error("could not install MoLow launcher", "error", err)
+			os.Exit(1)
+		}
+		slog.Info("installed MoLow launcher", "executable", path)
+		return
+	}
 	// Attach to the launching terminal, if there is one, before the logger is
 	// built so slog captures the console's handles. A GUI launch with no parent
 	// console leaves stderr pointing nowhere and allocates nothing, so a

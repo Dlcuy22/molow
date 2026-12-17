@@ -24,14 +24,12 @@
     label = "",
     size = 24,
     inline = false,
-    animateWhenReduced = false,
     stepMs = 200,
     class: cls = "",
   }: {
     label?: string;
     size?: number;
     inline?: boolean;
-    animateWhenReduced?: boolean;
     stepMs?: number;
     class?: string;
   } = $props();
@@ -67,7 +65,7 @@
 
   $effect(() => {
     const frames = keyframes;
-    if ((prefersReducedMotion && !animateWhenReduced) || !boxA || !boxB) {
+    if (prefersReducedMotion || !boxA || !boxB) {
       return;
     }
     if (typeof boxA.animate !== "function" || typeof boxB.animate !== "function") {

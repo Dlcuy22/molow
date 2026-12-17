@@ -229,11 +229,7 @@
     >
       <span class="grid w-[30px] shrink-0 place-items-center" aria-hidden="true">
         {#if phase === "running"}
-          {#if prefersReducedMotion}
-            <ArrowsClockwise size={15} />
-          {:else}
-            <LoadingSpinner size={14} inline {stepMs} />
-          {/if}
+          <LoadingSpinner size={14} inline {stepMs} animateWhenReduced />
         {:else if phase === "error"}
           <WarningCircle size={15} weight="fill" />
         {:else if phase === "success"}

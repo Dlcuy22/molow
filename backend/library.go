@@ -1474,31 +1474,39 @@ func (s *PlayerService) PlayRefsAt(refs []string, index int) error {
 	}
 	s.playListMu.Lock()
 	defer s.playListMu.Unlock()
-	before := queuedRefs(refs[:index])
-	queue := make([]string, 0, len(refs))
-	queue = append(queue, refs[index])
-	queue = append(queue, before...)
-	queue = append(queue, queuedRefs(refs[index+1:])...)
+	at := index
+	for _, ref := range refs[:index] {
+		if ref == "" {
+			at--
+		}
+	}
+	queue := queuedRefs(refs)
 	s.autoMix.resetMix()
 	return s.command(func() error {
 		shuffle := s.player.Shuffled()
+		// The decoder publishes the index it opened with, even if the row
+		// moved while loading. Open at the final position from the start.
+		if at > 0 && !shuffle {
+			if err := s.player.ClearQueue(); err != nil {
+				return err
+			}
+			if err := s.player.InsertQueue(0, queue); err != nil {
+				return err
+			}
+			return waitForQueueIndex(func() error { return s.player.PlayIndex(at) })
+		}
+		// Shuffle keeps the chosen track at zero. Restore catalogue order
+		// before enabling it so disabling shuffle recovers the original list.
+		if at > 0 {
+			copy(queue[1:at+1], queue[:at])
+			queue[0] = refs[index]
+		}
 		if err := s.player.PlayQueue(queue); err != nil {
 			return err
 		}
-		if len(before) > 0 {
-			// PlayQueue enqueues asynchronously. MoveQueue validates against
-			// the last published length but executes in FIFO order, preserving
-			// the live decoder when moving the first row back into place.
-			deadline := time.Now().Add(time.Second)
-			for {
-				err := s.player.MoveQueue(0, len(before))
-				if err == nil {
-					break
-				}
-				if !errors.Is(err, molo.ErrIndexOutOfRange) || time.Now().After(deadline) {
-					return err
-				}
-				time.Sleep(time.Millisecond)
+		if at > 0 {
+			if err := waitForQueueIndex(func() error { return s.player.MoveQueue(0, at) }); err != nil {
+				return err
 			}
 		}
 		if shuffle {
@@ -1506,6 +1514,19 @@ func (s *PlayerService) PlayRefsAt(refs []string, index int) error {
 		}
 		return nil
 	})
+}
+
+// Queue edits execute in FIFO order, but indexed commands validate against
+// the last published length before they can enter the command queue.
+func waitForQueueIndex(command func() error) error {
+	deadline := time.Now().Add(time.Second)
+	for {
+		err := command()
+		if !errors.Is(err, molo.ErrIndexOutOfRange) || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 // QueueRefsNext inserts refs after the active track, or starts playback if idle.

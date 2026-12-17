@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/dlcuy22/molo"
@@ -1464,6 +1465,47 @@ func (s *PlayerService) LibraryArtistTracks(id, artist string) ([]library.Track,
 func (s *PlayerService) PlayRefs(refs []string) error {
 	s.autoMix.resetMix()
 	return s.command(func() error { return s.player.PlayQueue(refs) })
+}
+
+// PlayRefsAt starts the requested occurrence, retaining both sides of the list.
+func (s *PlayerService) PlayRefsAt(refs []string, index int) error {
+	if index < 0 || index >= len(refs) || refs[index] == "" {
+		return molo.ErrIndexOutOfRange
+	}
+	s.playListMu.Lock()
+	defer s.playListMu.Unlock()
+	before := queuedRefs(refs[:index])
+	queue := make([]string, 0, len(refs))
+	queue = append(queue, refs[index])
+	queue = append(queue, before...)
+	queue = append(queue, queuedRefs(refs[index+1:])...)
+	s.autoMix.resetMix()
+	return s.command(func() error {
+		shuffle := s.player.Shuffled()
+		if err := s.player.PlayQueue(queue); err != nil {
+			return err
+		}
+		if len(before) > 0 {
+			// PlayQueue enqueues asynchronously. MoveQueue validates against
+			// the last published length but executes in FIFO order, preserving
+			// the live decoder when moving the first row back into place.
+			deadline := time.Now().Add(time.Second)
+			for {
+				err := s.player.MoveQueue(0, len(before))
+				if err == nil {
+					break
+				}
+				if !errors.Is(err, molo.ErrIndexOutOfRange) || time.Now().After(deadline) {
+					return err
+				}
+				time.Sleep(time.Millisecond)
+			}
+		}
+		if shuffle {
+			return s.player.SetShuffle(true)
+		}
+		return nil
+	})
 }
 
 // QueueRefsNext inserts refs after the active track, or starts playback if idle.

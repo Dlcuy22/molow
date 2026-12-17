@@ -592,6 +592,13 @@ export function PlayRefs(refs: string[] | null): $CancellablePromise<void> {
 }
 
 /**
+ * PlayRefsAt starts the requested occurrence, retaining both sides of the list.
+ */
+export function PlayRefsAt(refs: string[] | null, index: number): $CancellablePromise<void> {
+    return $Call.ByID(884620324, refs, index);
+}
+
+/**
  * PlayUpNext promotes one Up Next track at index into the end of the queue and
  * starts it without affecting any tracks the user queued before playback ends.
  */

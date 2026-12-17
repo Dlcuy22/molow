@@ -50,7 +50,7 @@
     hasTrackYears,
     shouldLoadMoreTracks,
   } from "../lib/ui/virtual-list";
-  import { historyEntryToTrack, librarySyncRev, setTrackQuery } from "../lib/library";
+  import { allLibraryTracks, historyEntryToTrack, librarySyncRev, setTrackQuery } from "../lib/library";
   import { PLAYLIST_SORTS } from "../lib/playlist-view";
   import DownloadSimple from "phosphor-svelte/lib/DownloadSimple";
   import { stabilizeSyncedOrder } from "../lib/catalogue-order";
@@ -820,6 +820,29 @@
     };
   });
 
+  async function fullList(): Promise<Track[]> {
+    if (filter !== "history") {
+      return tracksCursor ? allLibraryTracks() : tracks;
+    }
+    const id = library?.id ?? "";
+    const entries = [...historyEntries];
+    while (entries.length < historyTotal) {
+      const page = await onloadHistory(id, 200, entries.length);
+      if (!page.entries.length) break;
+      entries.push(...page.entries);
+    }
+    return entries.map(historyEntryToTrack);
+  }
+
+  async function playRow(index: number, track: Track) {
+    try {
+      const rows = await fullList();
+      if (rows[index]?.ref === track.ref) onplayPlaylistTrack(track, index, rows);
+    } catch (error) {
+      showToast({key:"load-list", kind:"message", label:String(error), icon:WarningCircle});
+    }
+  }
+
   function handleLikeTrackRow(track: Track, nextLiked: boolean) {
     onlikeTrack(track, nextLiked);
   }
@@ -1372,7 +1395,7 @@
                           <button
                             type="button"
                             class="grid min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-sm py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {trackRowCols}"
-                            onclick={() => onplay(track)}
+                            onclick={() => playRow(rowIndex, track)}
                           >
                             <span
                               class="pr-2 text-right text-[12px] tabular-nums {active
@@ -1485,7 +1508,7 @@
                             type="button"
                             tabindex="-1"
                             class="w-[60px] shrink-0 cursor-pointer text-right text-[12px] tabular-nums text-muted"
-                            onclick={() => onplay(track)}
+                            onclick={() => playRow(rowIndex, track)}
                           >
                             {track.durationMs > 0 ? formatTime(track.durationMs) : "--:--"}
                           </button>
@@ -1544,7 +1567,8 @@
                   style="transform: translateY({virtualHistoryWindow.offsetY}px);"
                   role="list"
                 >
-                  {#each visibleHistoryEntries as entry (entry.id)}
+                  {#each visibleHistoryEntries as entry, localIndex (entry.id)}
+                    {@const historyIndex = virtualHistoryWindow.startIndex + localIndex}
                     {@const track = historyEntryToTrack(entry)}
                     {@const active = currentPath !== "" && entry.ref === currentPath}
                     {@const ytmArtistClickable = Boolean(onopenTrackArtist && entry.ref.startsWith("ytm:") && entry.artist)}
@@ -1558,7 +1582,7 @@
                       <button
                         type="button"
                         class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                        onclick={() => onplay(track)}
+                        onclick={() => playRow(historyIndex, track)}
                       >
                         <span class="group/cover relative size-10 shrink-0 overflow-hidden rounded-[4px]">
                           <Cover id={entry.coverId} src={entry.imageUrl ?? ""} size={40} radius={0} class="block" />

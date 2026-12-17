@@ -84,6 +84,7 @@
     syncHistoryImport,
   } from "./lib/library";
   import type { Album, LibraryInfo, Lyrics, Playlist, Track } from "./lib/types";
+  import { FLAG_PLAYABLE } from "./lib/types";
   import { isPlaylistQueueActive, type PlaylistPlayback } from "./lib/playlist-view";
   import { percent } from "./lib/format";
   import { installKeyboard, shouldIgnoreTarget, type ShortcutAction } from "./lib/shortcuts";
@@ -729,9 +730,11 @@
   const playlistQueuePlaying = $derived(playlistQueueActive && snap.state === "playing");
 
   function playPlaylistTracks(tracks: Track[], startIndex = 0) {
-    const refs = tracks.slice(startIndex).map((t) => t.ref).filter((r) => r !== "");
-    playlistPlayback = $activePlaylist ? { playlistId: $activePlaylist.id, refs } : null;
-    void playRefs(refs);
+    const refs = tracks.map((t) => (t.flags & FLAG_PLAYABLE) ? t.ref : "");
+    if (!refs[startIndex]) return;
+    playlistPlayback = $activePlaylist ? { playlistId: $activePlaylist.id, refs: refs.filter(Boolean) } : null;
+    void PlayerService.PlayRefsAt(refs, startIndex).catch((error) =>
+      showToast({key:"play-list", kind:"message", label:String(error), icon:WarningCircle}));
   }
 
   async function handleTogglePin(libraryId: string, kind: "album" | "playlist", id: string) {
@@ -1427,9 +1430,8 @@
         <SearchOverlay
           left={12}
           onclose={() => (searchOpen = false)}
-          onplay={(t) => {
-            playlistPlayback = null;
-            void playTrack(t);
+          onplay={(rows, index) => {
+            playPlaylistTracks(rows, index);
             searchOpen = false;
           }}
           onopenArtist={(t) => openYtmArtistFromTrack(t.ref, t.artist)}

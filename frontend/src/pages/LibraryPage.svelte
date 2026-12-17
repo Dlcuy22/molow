@@ -11,6 +11,7 @@
 
 <script lang="ts">
   import { tick } from "svelte";
+  import { trackList } from "../lib/track-selection";
   import { fade, scale } from "svelte/transition";
   import { flip } from "svelte/animate";
   import { cubicIn, cubicOut } from "svelte/easing";
@@ -242,7 +243,6 @@
   let albumOrder: string[] = [];
   let artistOrder: string[] = [];
   let playlistOrder: string[] = [];
-  let trackOrder: string[] = [];
 
   // Keep existing catalogue order when a sync finishes without adding or
   // removing entries so untouched rows do not jump behind pinned items.
@@ -298,7 +298,6 @@
       albumOrder = nextAlbums.map((a) => a.id);
       artistOrder = nextArtists.map((a) => a.id);
       playlistOrder = nextPlaylists.map((p) => p.id);
-      trackOrder = nextTracks.map((t) => t.ref);
       return;
     }
 
@@ -321,13 +320,11 @@
       playlists = pl.items;
       playlistOrder = pl.keys;
 
-      const tr = stabilizeSyncedOrder(trackOrder, nextTracks, (t) => t.ref, preserve);
-      tracks = tr.items;
+      tracks = nextTracks;
       tracksTotal = nextTracksTotal;
       tracksCursor = nextTracksCursor;
       artistsTotal = nextArtistsTotal;
       artistsCursor = nextArtistsCursor;
-      trackOrder = tr.keys;
     }
   });
 
@@ -820,6 +817,7 @@
     };
   });
 
+  const selectionRows = $derived(filter === "history" ? historyEntries.map(historyEntryToTrack) : tracks);
   async function fullList(): Promise<Track[]> {
     if (filter !== "history") {
       return tracksCursor ? allLibraryTracks() : tracks;
@@ -1215,6 +1213,14 @@
     <div
       id="library-page-list"
       bind:this={scroller}
+      use:trackList={{
+        scope: `${library?.id}:${filter}:${queryKey}`,
+        rows: selectionRows,
+        total: filter === "history" ? historyTotal : tracksTotal,
+        all: fullList,
+        play: i => playRow(i, selectionRows[i]),
+        playGroup: rows => onplayPlaylistTrack(rows[0], 0, rows),
+      }}
       class="scroll-none h-full overflow-y-auto px-6 pb-6"
       onscroll={handleScrollerScroll}
       onpointerdown={() => smoothScroll.stop()}
@@ -1390,12 +1396,13 @@
                           ? 'bg-fg/[0.07]'
                           : 'hover:bg-row-hover'}"
                           style="height: {TRACK_ROW_HEIGHT}px;"
+                          data-track-index={rowIndex}
                           oncontextmenu={(e) => openTrackMenu(e, track)}
                         >
                           <button
                             type="button"
                             class="grid min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-sm py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {trackRowCols}"
-                            onclick={() => playRow(rowIndex, track)}
+                            data-pick
                           >
                             <span
                               class="pr-2 text-right text-[12px] tabular-nums {active
@@ -1407,7 +1414,7 @@
 
                             <span class="flex min-w-0 items-center gap-3">
                               {#if track.cached}<span title="Available offline" class="text-accent"><DownloadSimple size="14" /></span>{/if}
-                              <span class="group/cover relative size-10 shrink-0 overflow-hidden rounded-[4px]">
+                              <span data-play class="group/cover relative size-10 shrink-0 overflow-hidden rounded-[4px]">
                                 <Cover id={track.coverId} src={track.imageUrl ?? ""} size={40} radius={0} class="block" />
                                 <span
                                   class="pointer-events-none absolute inset-0 grid place-items-center bg-black/50 text-fg opacity-0 transition-opacity group-hover/cover:opacity-100"
@@ -1508,7 +1515,7 @@
                             type="button"
                             tabindex="-1"
                             class="w-[60px] shrink-0 cursor-pointer text-right text-[12px] tabular-nums text-muted"
-                            onclick={() => playRow(rowIndex, track)}
+                            data-pick
                           >
                             {track.durationMs > 0 ? formatTime(track.durationMs) : "--:--"}
                           </button>
@@ -1577,14 +1584,15 @@
                         ? 'bg-fg/[0.07]'
                         : 'hover:bg-row-hover'}"
                       style="height: 52px;"
+                      data-track-index={historyIndex}
                       oncontextmenu={(e) => openTrackMenu(e, track)}
                     >
                       <button
                         type="button"
                         class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                        onclick={() => playRow(historyIndex, track)}
+                        data-pick
                       >
-                        <span class="group/cover relative size-10 shrink-0 overflow-hidden rounded-[4px]">
+                        <span data-play class="group/cover relative size-10 shrink-0 overflow-hidden rounded-[4px]">
                           <Cover id={entry.coverId} src={entry.imageUrl ?? ""} size={40} radius={0} class="block" />
                           <span
                             class="pointer-events-none absolute inset-0 grid place-items-center bg-black/50 text-fg opacity-0 transition-opacity group-hover/cover:opacity-100"

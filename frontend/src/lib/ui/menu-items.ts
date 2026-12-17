@@ -19,6 +19,7 @@ export interface MenuDeps {
   cache?: (refs: string[], remove: boolean) => void;
   last: (refs: string[]) => void;
   like: (track: Track, liked: boolean) => void;
+  likeMany?: (tracks: Track[], liked: boolean) => void;
   addToPlaylist: (playlistID: string, refs: string[]) => void;
   removeFromPlaylist?: (playlist: Playlist, refs: string[]) => void;
   createPlaylistWithTracks?: (refs: string[]) => void;
@@ -452,6 +453,30 @@ function queueEmptyItems(deps: MenuDeps): MenuItem[] {
 }
 
 export function menuItemsFor(target: MenuTarget, deps: MenuDeps): MenuItem[] {
+  if (target.selection) {
+    const tracks = target.selection.filter(t => t.ref && (t.flags & FLAG_PLAYABLE));
+    const refs = target.selectedRefs ?? tracks.map(t => t.ref);
+    const items: MenuItem[] = [];
+    if (refs.length) {
+      items.push(
+        { kind:"item", label:"Play selected", run:() => deps.play(refs) },
+        { kind:"item", label:"Play next", run:() => deps.next(refs) },
+        { kind:"item", label:"Add to queue", run:() => deps.last(refs) },
+      );
+      const add = addToPlaylistItem(refs, deps);
+      if (add) items.push(add);
+    }
+    const unique = [...new Map(tracks.filter(t => t.libraryId).map(t => [t.ref,t])).values()];
+    if (unique.length && deps.likeMany) {
+      items.push(
+        { kind:"item", label:"Like", run:() => deps.likeMany?.(unique,true) },
+        { kind:"item", label:"Unlike", run:() => deps.likeMany?.(unique,false) },
+      );
+    }
+    const remote = refs.filter(r => /^(ytm|navidrome):/.test(r));
+    if (remote.length) items.push(...offlineItems(deps, async () => remote));
+    return items;
+  }
   switch (target.kind) {
     case "track":
       return trackItems(target, deps);

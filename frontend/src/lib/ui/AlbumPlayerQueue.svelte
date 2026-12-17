@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { trackList } from "../track-selection";
   import { onDestroy, untrack } from "svelte";
   import ListPlusIcon from "phosphor-svelte/lib/ListPlusIcon";
   import Play from "phosphor-svelte/lib/Play";
@@ -593,6 +594,7 @@
 
           <div
             bind:this={queueRowsEl}
+            use:trackList={{scope:"queue", rows:displayRows, play:onplay, scroller:listEl}}
             role="list"
             class="flex flex-col gap-0.5 select-none"
             style="padding-top: {range.topPad}px; padding-bottom: {range.bottomPad}px;"
@@ -625,7 +627,7 @@
                   }
                 }}
                 oncontextmenu={(e) => openRowMenu(e, row, "queueTrack", fullIdx)}
-                onpointerdown={(e) => startDrag(e, key, fullIdx)}
+                data-track-index={fullIdx}
               >
                 <button
                   type="button"
@@ -634,6 +636,7 @@
                     : 'cursor-pointer'} {isPressed ? 'scale-[0.96]' : ''}"
                   aria-label="Click to play or drag to reorder {label}, position {fullIdx + 1} of {displayRows.length}."
                   title="Click to play, hold & drag to reorder"
+                  onpointerdown={(e) => startDrag(e, key, fullIdx)}
                   onclick={(e) => {
                     e.stopPropagation();
                     if (suppressCoverClick) {
@@ -666,13 +669,7 @@
                 <button
                   type="button"
                   class="min-w-0 flex-1 cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                  onclick={() => {
-                    if (suppressCoverClick) {
-                      suppressCoverClick = false;
-                      return;
-                    }
-                    onplay(fullIdx);
-                  }}
+                  data-pick
                 >
                   {@render trackContent(row, isActive)}
                 </button>
@@ -707,12 +704,14 @@
             </label>
             {#if !autoMixDisabled}
               {#if upNext.length > 0}
-                <div class="flex flex-col gap-0.5 pt-0.5">
-                  {#each upNext as row (row.index + ":" + row.path)}
+                <div class="flex flex-col gap-0.5 pt-0.5"
+                  use:trackList={{scope:"upNext", rows:upNext, play:i => onplayUpNext(upNext[i].index), scroller:listEl}}>
+                  {#each upNext as row, i (row.index + ":" + row.path)}
                     <button
                       type="button"
                       class="flex h-[52px] w-full shrink-0 cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left transition-colors hover:bg-fg/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                      onclick={() => onplayUpNext(row.index)}
+                      data-track-index={i}
+                      data-pick
                       oncontextmenu={(e) => openRowMenu(e, row, "upNextTrack")}
                     >
                       <span class="relative shrink-0">

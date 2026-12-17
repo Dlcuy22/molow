@@ -16,6 +16,16 @@ it("offers offline actions only for remote audio", () => {
   expect(actions("/song.mp3")).not.toContain("Remove cache");
 });
 
+it("plays selected occurrences in order, omitting unavailable tracks", () => {
+  let played: string[] = [];
+  const items = menuItemsFor({
+    kind: "track", label: "Group", id: "a", libraryId: "lib",
+    selection: [track({ref:"a"}), track({flags:0}), track({ref:"b"}), track({ref:"a"})],
+  }, deps({play: refs => played = refs}));
+  for (const item of items) if (item.kind === "item" && item.label === "Play selected") item.run?.();
+  expect(played).toEqual(["a","b","a"]);
+});
+
 function track(over: Partial<Track> = {}): Track {
   return {
     ref: "/music/a.flac",

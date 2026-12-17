@@ -31,6 +31,8 @@ export interface MenuTarget {
   anchorTop?: number;
   /** Attached when the opener already holds the row, avoiding a re-lookup. */
   track?: Track;
+  selection?: Track[];
+  selectedRefs?: string[];
   playlist?: Playlist;
   album?: Album;
   queueIndex?: number;

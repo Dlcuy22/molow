@@ -151,7 +151,7 @@ export function ClearQueue(): $CancellablePromise<void> {
 }
 
 /**
- * ClearTrackCache removes every cached online track file that is not currently
+ * ClearTrackCache removes every automatic copy that is not currently
  * open for playback.
  */
 export function ClearTrackCache(): $CancellablePromise<$models.TrackCacheClear> {
@@ -1049,6 +1049,10 @@ export function ToggleLike(path: string): $CancellablePromise<boolean> {
  */
 export function TogglePause(): $CancellablePromise<void> {
     return $Call.ByID(3793670105);
+}
+
+export function TrackCacheUsage(): $CancellablePromise<{ [_ in string]?: number } | null> {
+    return $Call.ByID(666984053);
 }
 
 /**

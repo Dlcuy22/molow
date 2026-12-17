@@ -443,9 +443,20 @@
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
 
-  const trackCacheMaxMb = $derived($appSettings.stream?.trackCacheMaxMb ?? 512);
+  const trackCacheMaxMb = $derived($appSettings.stream?.trackCacheMaxMb ?? -1);
+  let cacheUsage = $state("");
+  function refreshCacheUsage() {
+    void PlayerService.TrackCacheUsage().then((usage) => {
+      const mb = (bytes = 0) => (bytes / 1048576).toFixed(1);
+      cacheUsage = `${mb(usage?.automatic)} MB automatic · ${mb(usage?.protected)} MB protected`;
+    }).catch(() => { cacheUsage = ""; });
+  }
+  $effect(() => {
+    if (tab === "stream") refreshCacheUsage();
+  });
   const trackCacheOptions = $derived.by(() => {
     const base = [
+      { value: "-1", label: "Unlimited" },
       { value: "0", label: "Off" },
       { value: "256", label: "256 MB" },
       { value: "512", label: "512 MB" },
@@ -609,6 +620,7 @@
   async function clearTrackCache() {
     try {
       const { files, bytes } = await PlayerService.ClearTrackCache();
+      refreshCacheUsage();
       showToast({
         key: "track-cache",
         kind: "message",
@@ -1465,7 +1477,7 @@
               <div class="divide-y divide-line">
                 <SettingRow
                   label="Track cache limit"
-                  description="Size limit for YTM cached track store."
+                  description={cacheUsage || "Limit automatic downloads only."}
                 >
                   {#snippet control()}
                     <Picker
@@ -1479,8 +1491,8 @@
                 </SettingRow>
 
                 <SettingRow
-                  label="Clear track cache"
-                  description="Delete cached online audio files that are not currently playing."
+                  label="Clear automatic cache"
+                  description="Keep manual downloads and tracks currently playing."
                 >
                   {#snippet control()}
                     <Button label="Clear" busyLabel="Clearing" onclick={clearTrackCache} />

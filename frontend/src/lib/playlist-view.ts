@@ -1,6 +1,6 @@
 import type { Track } from "./types";
 
-export type PlaylistSort = "order" | "title" | "artist" | "duration" | "liked";
+export type PlaylistSort = "order" | "title" | "artist" | "album" | "year" | "duration" | "liked";
 
 export interface PlaylistSortOption {
   id: PlaylistSort;
@@ -74,38 +74,29 @@ export const PLAYLIST_SORTS: PlaylistSortOption[] = [
   { id: "order", label: "Playlist order" },
   { id: "title", label: "Title A-Z" },
   { id: "artist", label: "Artist A-Z" },
+  { id: "album", label: "Album A-Z" },
+  { id: "year", label: "Year" },
   { id: "duration", label: "Duration" },
   { id: "liked", label: "Liked first" },
 ];
 
 /** sortPlaylistTracks returns a sorted copy while preserving playlist order as a tie-breaker. */
-export function sortPlaylistTracks(tracks: Track[], sort: PlaylistSort): Track[] {
+export function sortPlaylistTracks(tracks: Track[], sort: PlaylistSort, desc = false): Track[] {
   if (sort === "order") {
     return tracks;
   }
 
-  return tracks
-    .map((track, index) => ({ track, index }))
-    .sort((a, b) => {
-      switch (sort) {
-        case "title":
-          return a.track.title.localeCompare(b.track.title) || a.index - b.index;
-        case "artist":
-          return (
-            a.track.artist.localeCompare(b.track.artist) ||
-            a.track.title.localeCompare(b.track.title) ||
-            a.index - b.index
-          );
-        case "duration":
-          return a.track.durationMs - b.track.durationMs || a.index - b.index;
-        case "liked":
-          if (a.track.liked !== b.track.liked) {
-            return a.track.liked ? -1 : 1;
-          }
-          return a.index - b.index;
-      }
-    })
-    .map((entry) => entry.track);
+  const direction = desc ? -1 : 1;
+  return [...tracks].sort((a,b) => {
+    switch (sort) {
+      case "year":
+        if (!a.year || !b.year) return Number(!!b.year) - Number(!!a.year);
+        return direction * (a.year - b.year);
+      case "duration": return direction * (a.durationMs - b.durationMs);
+      case "liked": return direction * (Number(b.liked) - Number(a.liked));
+      default: return direction * (a[sort].localeCompare(b[sort]) || a.title.localeCompare(b.title));
+    }
+  });
 }
 
 /** playlistCovers collects up to four distinct non-empty cover ids in track order. */

@@ -61,6 +61,27 @@ export function closeImportSongModal(): void {
 }
 
 let currentLibraryTab = "all";
+export const defaultTrackQuery = { field: "order", desc: false, offline: false, liked: false, search: "" };
+export type TrackQuery = typeof defaultTrackQuery;
+let trackQuery = defaultTrackQuery;
+
+export function setTrackQuery(query: TrackQuery) {
+  if (JSON.stringify(query) === JSON.stringify(trackQuery)) return;
+  trackQuery = query;
+  tracksMoreInFlight = null;
+  desiredTracksMin = 0;
+  for (const key of libraryTabCache.keys()) {
+    if (key.endsWith(":tracks")) libraryTabCache.delete(key);
+  }
+  if (currentLibraryTab === "tracks") void loadLibrary("tracks", { force: true });
+}
+
+function trackPage(id: string, cursor: string, limit: number) {
+  const {field, liked, offline, search} = trackQuery;
+  return field === "order" && !liked && !offline && !search
+    ? PlayerService.LibraryFeed(id, "tracks", cursor, limit)
+    : PlayerService.LibraryTrackQuery(id, trackQuery, limit, Number(cursor));
+}
 let playlistSeq = 0;
 let librarySeq = 0;
 let homeSeq = 0;
@@ -122,6 +143,7 @@ export function invalidateLibraryCache(id?: string): void {
 function toTrack(t: GenTrack): Track {
   return {
     ref: t.ref,
+    cached: t.cached ?? false,
     libraryId: t.libraryId,
     nativeId: t.nativeId,
     title: t.title,
@@ -572,6 +594,12 @@ export async function loadLibrary(
   options: { force?: boolean; silent?: boolean } = {},
 ): Promise<void> {
   const { force = false, silent = false } = options;
+  if (tab !== "tracks" && trackQuery !== defaultTrackQuery) {
+    trackQuery = defaultTrackQuery;
+    for (const key of libraryTabCache.keys()) {
+      if (key.endsWith(":tracks")) libraryTabCache.delete(key);
+    }
+  }
   currentLibraryTab = tab;
   const id = get(libraryId);
   if (id === "") {
@@ -607,14 +635,18 @@ export async function loadLibrary(
     libraryLoading.set(true);
   }
   try {
+    const keep = silent && tab === "tracks" ? get(libraryPage).shelves.find(s => s.kind === "tracks")?.items.length ?? 0 : 0;
     const [page, lists] = await Promise.all([
-      PlayerService.LibraryFeed(id, tab, "", 60),
+      keep > 60 ? PlayerService.LibraryTrackQuery(id, trackQuery, keep, 0)
+        : tab === "tracks" ? trackPage(id, "", 60) : PlayerService.LibraryFeed(id, tab, "", 60),
       PlayerService.Playlists(id).catch(() => []),
     ]);
     const mappedPage = toPage(page);
     const mappedLists = (lists ?? []).map(toPlaylist);
-    setLRU(libraryTabCache, cacheKey, mappedPage, LIBRARY_TAB_CACHE_MAX);
-    setLRU(libraryPlaylistsCache, id, mappedLists, LIBRARY_PLAYLISTS_CACHE_MAX);
+    if (tab !== "tracks" || seq === librarySeq) {
+      setLRU(libraryTabCache, cacheKey, mappedPage, LIBRARY_TAB_CACHE_MAX);
+      setLRU(libraryPlaylistsCache, id, mappedLists, LIBRARY_PLAYLISTS_CACHE_MAX);
+    }
     if (seq !== librarySeq) {
       return;
     }
@@ -704,7 +736,7 @@ export async function loadMoreLibraryTracks(minLoaded = 0): Promise<void> {
         const remainingNeeded = desiredTracksMin - curShelf.items.length;
         const pageLimit = Math.min(200, Math.max(TRACKS_PAGE_SIZE, remainingNeeded));
         const nextPage = toPage(
-          await PlayerService.LibraryFeed(startLibId, "tracks", cursor, pageLimit),
+          await trackPage(startLibId, cursor, pageLimit),
         );
         if (
           startSeq !== librarySeq ||
@@ -1060,26 +1092,11 @@ export async function deleteHistoryEntries(ids: number[]): Promise<void> {
   await PlayerService.DeleteHistory(ids);
 }
 
-/**
- * Searches tracks inside a single library for the Tracks tab filter without
- * altering the global SearchOverlay store.
- */
-export async function searchLibraryTracks(
-  targetLibraryId: string,
-  query: string,
-  limit = 200,
-): Promise<Track[]> {
-  const id = targetLibraryId || get(libraryId);
-  const trimmed = query.trim();
-  if (id === "" || trimmed === "") {
-    return [];
-  }
-  try {
-    const page = toPage(await PlayerService.LibrarySearch(id, trimmed, limit));
-    return page.shelves.flatMap((shelf) => shelf.items);
-  } catch {
-    return [];
-  }
+/** Fetch a single ordered snapshot for playback and bulk selection. */
+export async function allLibraryTracks(): Promise<Track[]> {
+  const seq = librarySeq;
+  const page = await PlayerService.LibraryTrackQuery(get(libraryId), trackQuery, -1, 0);
+  return seq === librarySeq ? toPage(page).shelves.flatMap(s => s.items) : [];
 }
 
 /** libraryErrorText unwraps the message a library binding rejects with. The
@@ -1603,6 +1620,9 @@ export async function setLiked(track: Track, liked: boolean): Promise<boolean> {
   }
   try {
     await PlayerService.SetLiked(track.libraryId, track.ref, liked);
+    if (currentLibraryTab === "tracks" && (trackQuery.liked || trackQuery.field === "liked")) {
+      await loadLibrary("tracks", {force: true, silent: true});
+    }
     if (currentLibraryTab === "tracks" && get(libraryId) === track.libraryId) {
       const prefix = `${track.libraryId}:`;
       for (const key of libraryTabCache.keys()) {
@@ -1881,6 +1901,16 @@ export async function isLiked(path: string): Promise<boolean> {
 /** connectLibrary loads the registry, the first feed and the scan event. */
 export function connectLibrary(): () => void {
   const offActivity = connectActivity();
+  let cacheTimer: ReturnType<typeof setTimeout>;
+  const offCache = Events.On("molo:cache", () => {
+    clearTimeout(cacheTimer);
+    cacheTimer = setTimeout(() => {
+      invalidateLibraryCache();
+      if (currentLibraryTab === "tracks") void loadLibrary("tracks", { force: true, silent: true });
+      const open = get(activePlaylist);
+      if (open?.virtual) void refreshActivePlaylistSilently(open);
+    }, 180);
+  });
   const off = Events.On("molo:library", (ev) => {
     const p = ev.data as { libraryId: string; done: number; total: number; state: string };
     if (p.libraryId === "" && p.state === "ready") {
@@ -1917,6 +1947,8 @@ export function connectLibrary(): () => void {
   return () => {
     off();
     offActivity();
+    offCache();
+    clearTimeout(cacheTimer);
   };
 }
 

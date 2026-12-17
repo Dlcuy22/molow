@@ -27,6 +27,11 @@ function track(over: Partial<Track>): Track {
 }
 
 describe("playlist-view helpers", () => {
+  it("keeps unknown years last in both directions", () => {
+    const list = [track({}),track({year:2024}),track({year:1991})];
+    expect(sortPlaylistTracks(list,"year").map(t=>t.year)).toEqual([1991,2024,undefined]);
+    expect(sortPlaylistTracks(list,"year",true).map(t=>t.year)).toEqual([2024,1991,undefined]);
+  });
   it("keeps original order for order sort and sorts deterministically otherwise", () => {
     const a = track({ ref: "1", title: "Zeta", artist: "Beta", durationMs: 240_000, liked: false });
     const b = track({ ref: "2", title: "Alpha", artist: "Gamma", durationMs: 120_000, liked: true });

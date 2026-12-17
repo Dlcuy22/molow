@@ -1425,6 +1425,13 @@ func (s *PlayerService) LibraryFeed(id, tab, cursor string, limit int) (library.
 	if tab == "all" || tab == "playlists" {
 		page = s.injectCachedPlaylist(id, page)
 	}
+	if tab == "tracks" || strings.HasPrefix(tab, "playlist:") {
+		for _, shelf := range page.Shelves {
+			for i := range shelf.Items {
+				shelf.Items[i].Cached = s.availableOffline(shelf.Items[i].Ref)
+			}
+		}
+	}
 
 	return page, nil
 }

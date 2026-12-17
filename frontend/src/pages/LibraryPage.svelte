@@ -46,13 +46,13 @@
     TRACK_PREFETCH_AHEAD,
     TRACK_ROW_HEIGHT,
     computeVirtualWindow,
-    filterTracksByQuery,
     formatTrackYear,
     hasTrackYears,
-    mergeTrackSearchResults,
     shouldLoadMoreTracks,
   } from "../lib/ui/virtual-list";
-  import { historyEntryToTrack, librarySyncRev } from "../lib/library";
+  import { historyEntryToTrack, librarySyncRev, setTrackQuery } from "../lib/library";
+  import { PLAYLIST_SORTS } from "../lib/playlist-view";
+  import DownloadSimple from "phosphor-svelte/lib/DownloadSimple";
   import { stabilizeSyncedOrder } from "../lib/catalogue-order";
   import { sessionState } from "../lib/store";
   import { orderPinned, type Pin } from "../lib/pins";
@@ -100,7 +100,6 @@
       ({ entries: [], total: 0 }) as HistoryResult,
     ondeleteHistory = async (_ids: number[]) => {},
     onsyncHistory,
-    onsearchTracks = async (_query: string) => [] as Track[],
   }: {
     library?: LibraryInfo | null;
     shelves?: Shelf[];
@@ -143,7 +142,6 @@
     onloadHistory?: (libraryId: string, limit: number, offset: number) => Promise<HistoryResult>;
     ondeleteHistory?: (ids: number[]) => Promise<void>;
     onsyncHistory?: () => Promise<void>;
-    onsearchTracks?: (query: string) => Promise<Track[]>;
   } = $props();
 
   const filters = [
@@ -361,10 +359,10 @@
   let tracksHeaderHeight = $state(36);
   let loadingMoreTracks = $state(false);
   let trackQuery = $state("");
-  let remoteSearchTracks = $state.raw<Track[]>([]);
-  let trackSearchLoading = $state(false);
-  let trackSearchSeq = 0;
-  let trackSearchTimer: ReturnType<typeof setTimeout> | undefined;
+  let field = $state("order");
+  let desc = $state(false);
+  let liked = $state(false);
+  let offline = $state(false);
 
   const SPINNER_FADE_MS = 180;
   let spinnerMounted = $state(false);
@@ -401,7 +399,6 @@
   let lastFilter = filter;
   // svelte-ignore state_referenced_locally
   let lastScrollLibId = library?.id ?? "";
-  let lastTrackQuery = "";
   $effect(() => {
     const curLib = library?.id ?? "";
     if (filter !== lastFilter || curLib !== lastScrollLibId) {
@@ -413,12 +410,9 @@
       albumsScrollTop = 0;
       historyScrollTop = 0;
       if (leftTracksContext || switchedLibrary) {
-        trackSearchSeq++;
-        clearTimeout(trackSearchTimer);
         trackQuery = "";
-        remoteSearchTracks = [];
-        trackSearchLoading = false;
-        lastTrackQuery = "";
+        field = "order";
+        desc = liked = offline = false;
       }
       if (scroller) {
         smoothScroll.restore(0);
@@ -427,79 +421,23 @@
   });
 
   const trimmedTrackQuery = $derived(trackQuery.trim());
-  const isSearchingTracks = $derived(filter === "tracks" && trimmedTrackQuery !== "");
+  const isSearchingTracks = $derived(filter === "tracks" && (trimmedTrackQuery !== "" || liked || offline));
+  const queryKey = $derived(JSON.stringify({field, desc, liked, offline, search: trimmedTrackQuery}));
+  let lastQuery = JSON.stringify({field:"order", desc:false, liked:false, offline:false, search:""});
 
   $effect(() => {
-    const q = trimmedTrackQuery;
-    const active = filter === "tracks";
-    const curLib = library?.id ?? "";
-    clearTimeout(trackSearchTimer);
-    if (!active || q === "" || curLib === "") {
-      trackSearchSeq++;
-      remoteSearchTracks = [];
-      trackSearchLoading = false;
-      return;
-    }
-    const seq = ++trackSearchSeq;
-    trackSearchLoading = true;
-    trackSearchTimer = setTimeout(() => {
-      void Promise.resolve(onsearchTracks(q))
-        .then((rows) => {
-          if (seq !== trackSearchSeq || filter !== "tracks" || (library?.id ?? "") !== curLib) {
-            return;
-          }
-          remoteSearchTracks = rows ?? [];
-        })
-        .catch(() => {
-          if (seq === trackSearchSeq) {
-            remoteSearchTracks = [];
-          }
-        })
-        .finally(() => {
-          if (seq === trackSearchSeq) {
-            trackSearchLoading = false;
-          }
-        });
-    }, 140);
-    return () => clearTimeout(trackSearchTimer);
-  });
-
-  $effect(() => {
-    const q = trimmedTrackQuery;
-    if (q !== lastTrackQuery) {
-      lastTrackQuery = q;
+    if (filter !== "tracks") return;
+    const query = {field, desc, liked, offline, search: trimmedTrackQuery};
+    if (queryKey !== lastQuery) {
+      lastQuery = queryKey;
       tracksScrollTop = 0;
-      if (scroller) {
-        smoothScroll.restore(0);
-      }
+      if (scroller) smoothScroll.restore(0);
     }
+    const timer = setTimeout(() => setTrackQuery(query), query.search ? 140 : 0);
+    return () => clearTimeout(timer);
   });
-
-  const trackLikedOverrides = $derived.by(() => {
-    const map = new Map<string, boolean>();
-    for (const row of tracks) {
-      if (row.ref !== "") {
-        map.set(row.ref, row.liked);
-      }
-    }
-    return map;
-  });
-
-  const displayedTracks = $derived.by(() => {
-    if (!isSearchingTracks) {
-      return tracks;
-    }
-    const localMatches = filterTracksByQuery(tracks, trimmedTrackQuery);
-    const merged = mergeTrackSearchResults(remoteSearchTracks, localMatches);
-    return merged.map((row) => {
-      const synced = row.ref !== "" ? trackLikedOverrides.get(row.ref) : undefined;
-      return synced !== undefined && synced !== row.liked ? { ...row, liked: synced } : row;
-    });
-  });
-
-  const effectiveTracksTotal = $derived(
-    isSearchingTracks ? displayedTracks.length : tracksTotal,
-  );
+  const displayedTracks = $derived(tracks);
+  const effectiveTracksTotal = $derived(tracksTotal);
 
   $effect(() => {
     const el = scroller;
@@ -589,7 +527,7 @@
   });
 
   function maybeLoadMoreTracks() {
-    if (filter !== "tracks" || isSearchingTracks) {
+    if (filter !== "tracks") {
       return;
     }
     if (
@@ -615,7 +553,7 @@
   }
 
   $effect(() => {
-    if (filter === "tracks" && !loading && !isSearchingTracks) {
+    if (filter === "tracks" && !loading) {
       maybeLoadMoreTracks();
     }
   });
@@ -883,11 +821,6 @@
   });
 
   function handleLikeTrackRow(track: Track, nextLiked: boolean) {
-    if (remoteSearchTracks.length > 0) {
-      remoteSearchTracks = remoteSearchTracks.map((row) =>
-        row.ref === track.ref ? { ...row, liked: nextLiked } : row,
-      );
-    }
     onlikeTrack(track, nextLiked);
   }
 
@@ -1149,7 +1082,7 @@
       </span>
     </div>
   {/if}
-  <div class="mt-4 flex items-center justify-between px-6">
+  <div class="mt-4 flex flex-wrap items-center justify-between gap-2 px-6">
     <div class="flex gap-2">
       {#each filters as f (f.id)}
         <Chip
@@ -1160,7 +1093,21 @@
       {/each}
     </div>
     {#if filter === "tracks"}
-      <div class="flex items-center gap-3">
+      <div class="flex flex-wrap items-center gap-2">
+        <select aria-label="Sort tracks" class="h-7 cursor-pointer rounded-md bg-surface px-2 text-[12px] text-fg"
+          bind:value={field} onchange={(e) => { desc = ["added","liked","cached"].includes(e.currentTarget.value); }}>
+          {#each PLAYLIST_SORTS as opt}
+            <option value={opt.id}>{opt.id === "order" ? "Library order" : opt.label.replace(/ A-Z| first/, "")}</option>
+          {/each}
+          <option value="added">Date added</option>
+          <option value="cached">Cached</option>
+        </select>
+        <button type="button" aria-label={desc ? "Sort ascending" : "Sort descending"} disabled={field === "order"}
+          class="size-7 rounded-md bg-surface text-fg disabled:opacity-40" onclick={() => desc = !desc}>{desc ? "↓" : "↑"}</button>
+        <button type="button" title="Liked only" aria-label="Liked only" aria-pressed={liked} onclick={() => liked = !liked}
+          class="grid size-7 place-items-center rounded-md bg-surface aria-pressed:text-accent"><Heart size="16" weight={liked ? "fill" : "regular"} /></button>
+        <button type="button" title="Available offline" aria-label="Available offline" aria-pressed={offline} onclick={() => offline = !offline}
+          class="grid size-7 place-items-center rounded-md bg-surface aria-pressed:text-accent"><DownloadSimple size="16" /></button>
         <div
           class="flex h-7 w-[220px] items-center gap-2 rounded-[2px] border border-line bg-bg-dark px-2.5 transition-colors focus-within:border-muted"
         >
@@ -1379,21 +1326,22 @@
             {/if}
           {:else if filter === "tracks"}
             {#if isSearchingTracks && displayedTracks.length === 0}
-              {#if trackSearchLoading}
+              {#if loading}
                 <p class="text-[12px] text-muted">Searching tracks...</p>
               {:else}
                 <div class="max-w-[380px]">
                   <p class="text-[12px] text-muted">
-                    No tracks match "{trimmedTrackQuery}".
+                    No tracks match these filters.
                   </p>
                   <button
                     type="button"
                     class="mt-3 h-7 cursor-pointer rounded-md border border-line bg-surface px-2.5 text-[12px] font-medium text-fg transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                     onclick={() => {
                       trackQuery = "";
+                      liked = offline = false;
                     }}
                   >
-                    Clear search
+                    Clear filters
                   </button>
                 </div>
               {/if}
@@ -1435,6 +1383,7 @@
                             </span>
 
                             <span class="flex min-w-0 items-center gap-3">
+                              {#if track.cached}<span title="Available offline" class="text-accent"><DownloadSimple size="14" /></span>{/if}
                               <span class="group/cover relative size-10 shrink-0 overflow-hidden rounded-[4px]">
                                 <Cover id={track.coverId} src={track.imageUrl ?? ""} size={40} radius={0} class="block" />
                                 <span

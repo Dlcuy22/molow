@@ -10,8 +10,7 @@ vi.mock("../../bindings/github.com/dlcuy22/molow/backend", () => ({
   PlayerService: {
     LibraryFeed: (id: string, tab: string, cursor: string, limit: number) =>
       libraryFeedCall(id, tab, cursor, limit),
-    LibrarySearch: (id: string, query: string, limit: number) =>
-      librarySearchCall(id, query, limit),
+    LibraryTrackQuery: (...args: unknown[]) => librarySearchCall(...args),
     Playlists: (id: string) => playlistsCall(id),
     SetLiked: (id: string, ref: string, liked: boolean) => setLikedCall(id, ref, liked),
   },
@@ -25,7 +24,9 @@ import {
   loadHome,
   loadLibrary,
   loadMoreLibraryTracks,
-  searchLibraryTracks,
+  allLibraryTracks,
+  setTrackQuery,
+  defaultTrackQuery,
   searchPage,
   setLiked,
 } from "./library";
@@ -310,13 +311,16 @@ describe("loadMoreLibraryTracks", () => {
     expect(get(libraryPage).shelves[0]?.id).toBe("shelf-albums");
   });
 
-  it("searchLibraryTracks queries the active library without mutating searchPage", async () => {
+  it("uses the same search beyond the first page without mutating global search", async () => {
     librarySearchCall.mockReset();
     searchPage.set({ shelves: [], cursor: "" });
+    libraryId.set("lib-1");
+    const query = {...defaultTrackQuery, search:"Track 28"};
+    setTrackQuery(query);
     librarySearchCall.mockResolvedValue(makeTrackPage(280, 2, 2, 2024));
-
-    const hits = await searchLibraryTracks("lib-1", "Track 28");
-    expect(librarySearchCall).toHaveBeenCalledWith("lib-1", "Track 28", 200);
+    const hits = await allLibraryTracks();
+    expect(librarySearchCall).toHaveBeenCalledWith("lib-1", query, -1, 0);
+    setTrackQuery(defaultTrackQuery);
     expect(hits).toHaveLength(2);
     expect(hits[0]?.nativeId).toBe("track-280");
     expect(get(searchPage).shelves).toHaveLength(0);

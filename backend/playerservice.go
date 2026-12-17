@@ -358,6 +358,20 @@ func (s *PlayerService) ServiceStartup(_ context.Context, _ application.ServiceO
 	s.preview.start()
 	// Drain engine events continuously so molo's event channel never backs up.
 	s.wg.Add(3)
+	if s.tracks != nil {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			for {
+				select {
+				case <-s.ctx.Done():
+					return
+				case <-s.tracks.Changes():
+					s.emit("molo:cache", nil)
+				}
+			}
+		}()
+	}
 	go s.pumpEvents()
 	go s.pumpSpectrum()
 	go s.pumpEffectMeters()

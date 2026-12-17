@@ -1438,7 +1438,6 @@
                             </span>
 
                             <span class="flex min-w-0 items-center gap-3">
-                              {#if track.cached}<span title="Available offline" class="text-accent"><DownloadSimple size="14" /></span>{/if}
                               <span data-play class="group/cover relative size-10 shrink-0 overflow-hidden rounded-[4px]">
                                 <Cover id={track.coverId} src={track.imageUrl ?? ""} size={40} radius={0} class="block" />
                                 <span

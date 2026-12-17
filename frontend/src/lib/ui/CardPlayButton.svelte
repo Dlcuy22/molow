@@ -9,7 +9,7 @@
 </script>
 
 <span
-  class="absolute bottom-2 right-2 grid size-11 place-items-center rounded-full bg-bg-dark/50 text-fg opacity-0 shadow-lift transition-[opacity,scale,background-color] duration-200 ease-out group-hover:opacity-100 hover:scale-110 hover:bg-bg-dark {cls}"
+  class="absolute bottom-2 right-2 grid size-11 translate-y-1 place-items-center rounded-full bg-bg-dark/50 text-fg opacity-0 shadow-lift transition-[opacity,translate,scale,background-color] duration-[160ms] ease group-hover:translate-y-0 group-hover:opacity-100 hover:scale-110 hover:bg-bg-dark motion-reduce:transition-none {cls}"
   role="presentation"
   onclick={(e) => {
     e.stopPropagation();

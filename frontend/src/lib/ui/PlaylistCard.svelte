@@ -73,15 +73,15 @@
 
 <button
   bind:this={rootEl}
-  class="group {fluid ? 'w-full' : 'w-[166px]'} cursor-pointer rounded-lg text-left focus-visible:ring-2 focus-visible:ring-focus"
+  class="group card-tile {fluid ? 'w-full' : 'w-[178px]'} cursor-pointer rounded-xl p-1.5 text-left focus-visible:ring-2 focus-visible:ring-focus"
   onclick={() => onopen(list.id)}
   oncontextmenu={menu}
 >
-  <span class="relative block {fluid ? 'w-full aspect-square' : 'size-[166px]'} overflow-hidden rounded-lg bg-surface">
+  <span class="frame-zoom relative block {fluid ? 'w-full aspect-square' : 'size-[166px]'} overflow-hidden rounded-lg bg-surface">
     {#if shownCoverId}
-      <Cover id={shownCoverId} size={fluid ? 240 : 166} fill={fluid} radius={0} class="block transition-opacity group-hover:opacity-90" />
+      <Cover id={shownCoverId} size={fluid ? 240 : 166} fill={fluid} radius={0} class="block" />
     {:else}
-      <span class="grid h-full w-full place-items-center text-muted transition-opacity group-hover:opacity-90">
+      <span class="grid h-full w-full place-items-center text-muted">
         <MusicNotes size="36" />
       </span>
     {/if}

@@ -40,7 +40,7 @@
   }
 </script>
 
-<div class="group relative aspect-square w-[168px] shrink-0 overflow-hidden rounded-lg bg-surface">
+<div class="group frame-zoom frame-press relative aspect-square w-[168px] shrink-0 overflow-hidden rounded-lg bg-surface">
   <button
     type="button"
     class="relative block size-full cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
@@ -56,7 +56,7 @@
       size={224}
       fill
       radius={8}
-      class="size-full object-cover transition-opacity group-hover:opacity-90"
+      class="size-full object-cover"
     />
     <span
       class="pointer-events-none absolute inset-x-0 bottom-0 block bg-gradient-to-t from-black/70 via-black/25 to-transparent px-2.5 pb-2 pt-8"

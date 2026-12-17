@@ -56,8 +56,8 @@ export function computeVirtualWindow(input: VirtualWindowInput): VirtualWindow {
 }
 
 export const ALBUM_GRID_MIN_WIDTH = 156;
-export const ALBUM_GRID_GAP_X = 16;
-export const ALBUM_GRID_GAP_Y = 20;
+export const ALBUM_GRID_GAP_X = 8;
+export const ALBUM_GRID_GAP_Y = 12;
 export const ALBUM_CARD_TEXT_HEIGHT = 46;
 
 export interface AlbumGridMetrics {

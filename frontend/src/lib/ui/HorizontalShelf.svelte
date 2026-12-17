@@ -33,6 +33,20 @@
   let isDragging = $state(false);
 
   const canScroll = $derived(canPrev || canNext);
+
+  // Only while dragging; on the body so it holds outside the shelf.
+  $effect(() => {
+    if (typeof document === "undefined") {
+      return;
+    }
+    const prev = document.body.style.cursor;
+    if (isDragging) {
+      document.body.style.cursor = "grabbing";
+    }
+    return () => {
+      document.body.style.cursor = prev;
+    };
+  });
   const DRAG_THRESHOLD = 5;
   const DRAG_LERP_RATE = 24;
   const COAST_DAMPING = 3.6;
@@ -408,7 +422,6 @@
     onclickcapture={handleClickCapture}
     ondragstart={(e) => e.preventDefault()}
     class="scroll-none shelf-scroll flex min-w-0 flex-1 select-none overflow-x-auto pb-2"
-    class:can-scroll={canScroll}
     class:is-dragging={isDragging}
   >
     {#if rows > 1}
@@ -443,13 +456,6 @@
 </section>
 
 <style>
-  .shelf-scroll.can-scroll {
-    cursor: grab;
-  }
-  .shelf-scroll.can-scroll :global(button),
-  .shelf-scroll.can-scroll :global(a) {
-    cursor: inherit;
-  }
   .shelf-scroll.is-dragging,
   .shelf-scroll.is-dragging :global(*) {
     cursor: grabbing !important;

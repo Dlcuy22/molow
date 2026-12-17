@@ -47,6 +47,9 @@ type ytmAccountOps struct {
 	editPlaylist            func(context.Context, string, []ytm.PlaylistEditAction) error
 	deletePlaylist          func(context.Context, string) error
 	getAddToPlaylistTargets func(context.Context, string) ([]ytm.AddToPlaylistTarget, error)
+	getHistory              func(context.Context) ([]ytm.HistoryEntry, bool, error)
+	sendFeedback            func(context.Context, ...string) error
+	markWatched             func(context.Context, string) error
 }
 
 func (s *PlayerService) ytmAccountClient(libraryID string) (*ytm.Client, error) {
@@ -99,6 +102,9 @@ func (s *PlayerService) accountOps(client *ytm.Client) ytmAccountOps {
 		ops.editPlaylist = client.EditPlaylist
 		ops.deletePlaylist = client.DeleteAccountPlaylist
 		ops.getAddToPlaylistTargets = client.GetAddToPlaylistTargets
+		ops.getHistory = client.GetHistory
+		ops.sendFeedback = client.SendFeedback
+		ops.markWatched = client.MarkSongAsWatched
 	}
 	if s.ytmOpsOverride != nil {
 		s.ytmOpsOverride(&ops)
@@ -959,6 +965,7 @@ func (s *PlayerService) runYTMLibrarySync(ctx context.Context, libraryID string)
 	if len(playlists) > 0 {
 		go src.hydrateRemainingPlaylists(syncCtx, playlists)
 	}
+	go func() { _ = s.syncLibraryHistory(libraryID, false) }()
 	return nil
 }
 

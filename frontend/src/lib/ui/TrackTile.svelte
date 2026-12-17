@@ -27,8 +27,7 @@
 </script>
 
 <button
-  class="flex h-[44px] overflow-hidden {fluid ? 'w-full' : 'w-[170px] shrink-0'} items-center gap-2.5 rounded-lg pl-1.5 pr-2 text-left transition-colors hover:bg-row-hover focus-visible:bg-row-hover"
-  title="{track.title} — {track.artist}"
+  class="flex h-[44px] cursor-pointer overflow-hidden {fluid ? 'w-full' : 'w-[170px] shrink-0'} items-center gap-2.5 rounded-lg pl-1.5 pr-2 text-left transition-[background-color,scale] duration-200 ease-out hover:bg-row-hover focus-visible:bg-row-hover active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100"
   onclick={() => onplay(track)}
   oncontextmenu={menu}
 >

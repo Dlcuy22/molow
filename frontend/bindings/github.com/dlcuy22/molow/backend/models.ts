@@ -191,6 +191,35 @@ export interface GeneralSettings {
 }
 
 /**
+ * HistoryEntry is one served play row: the recorded snapshot plus how the
+ * play happened. PlayedAt is unix seconds.
+ */
+export interface HistoryEntry {
+    "id": number;
+    "ref": string;
+    "libraryId": string;
+    "title": string;
+    "artist": string;
+    "album": string;
+    "coverId": string;
+    "imageUrl"?: string;
+    "durationMs": number;
+    "playedAt": number;
+    "playedMs": number;
+    "completed": boolean;
+    "origin": string;
+    "remoteLabel"?: string;
+}
+
+/**
+ * HistoryResult is one page of history rows with the cross-library total.
+ */
+export interface HistoryResult {
+    "entries": HistoryEntry[] | null;
+    "total": number;
+}
+
+/**
  * LibraryAuthStatus summarizes authentication and health state for one remote
  * library row shown in Settings -> Integration and context menus.
  */
@@ -311,6 +340,18 @@ export interface PlaybackSettings {
     "volumeStep": number;
     "volumeAccelRampMs": number;
     "lyrics": LyricsSettings;
+
+    /**
+     * PauseListenHistory stops local play recording, upstream history
+     * import, and playback sharing to YouTube Music.
+     */
+    "pauseListenHistory": boolean;
+
+    /**
+     * ShareHistoryToYTM reports plays to the signed-in YouTube Music
+     * account so they appear in its history. Off keeps playback anonymous.
+     */
+    "shareHistoryToYTM": boolean;
 }
 
 /**

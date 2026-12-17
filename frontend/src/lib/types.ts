@@ -21,6 +21,30 @@ export interface Track {
   year?: number;
 }
 
+export interface HistoryEntry {
+  id: number;
+  ref: string;
+  libraryId: string;
+  title: string;
+  artist: string;
+  album: string;
+  coverId: string;
+  imageUrl?: string;
+  durationMs: number;
+  /** Play time as unix seconds. Imported upstream rows carry their bucket start. */
+  playedAt: number;
+  playedMs: number;
+  completed: boolean;
+  origin: string;
+  /** Upstream shelf label for imported rows, such as "Today". */
+  remoteLabel?: string;
+}
+
+export interface HistoryResult {
+  entries: HistoryEntry[];
+  total: number;
+}
+
 export interface Album {
   /** Stable grouping key: library id plus album name plus album artist. */
   id: string;

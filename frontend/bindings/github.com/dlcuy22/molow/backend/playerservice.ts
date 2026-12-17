@@ -230,6 +230,14 @@ export function DeleteEffectPreset(name: string): $CancellablePromise<void> {
 }
 
 /**
+ * DeleteHistory removes the given play events locally. Upstream removal for
+ * imported rows rides the same call when history sharing is on.
+ */
+export function DeleteHistory(ids: number[] | null): $CancellablePromise<void> {
+    return $Call.ByID(2363019638, ids);
+}
+
+/**
  * DeletePlaylist removes a playlist and its entries while leaving catalogue tracks intact.
  */
 export function DeletePlaylist(libraryID: string, playlistID: string): $CancellablePromise<void> {
@@ -288,7 +296,7 @@ export function EffectWindowOpen(): $CancellablePromise<boolean> {
 
 /**
  * EnsureAlbumCover returns the album's art-cache cover id, downloading and recording it when
- * missing. Misses are cached for the session so remounts do not retry.
+ * missing. Only successes are cached, so a miss retries on the next call.
  */
 export function EnsureAlbumCover(libraryID: string, album: string, artist: string, thumbnailURL: string): $CancellablePromise<string> {
     return $Call.ByID(2260491425, libraryID, album, artist, thumbnailURL);
@@ -296,7 +304,7 @@ export function EnsureAlbumCover(libraryID: string, album: string, artist: strin
 
 /**
  * EnsurePlaylistCover returns the playlist's art-cache cover id, downloading and recording a
- * track thumbnail when missing. Misses are cached for the session so remounts do not retry.
+ * track thumbnail when missing. Only successes are cached, so a miss retries on the next call.
  */
 export function EnsurePlaylistCover(libraryID: string, playlistID: string): $CancellablePromise<string> {
     return $Call.ByID(3865268232, libraryID, playlistID);
@@ -315,6 +323,14 @@ export function GetNavidromeConfig(id: string): $CancellablePromise<$models.Navi
  */
 export function GetUpdateStatus(): $CancellablePromise<$models.UpdateStatus> {
     return $Call.ByID(169684388);
+}
+
+/**
+ * History returns recorded plays newest first. An empty libraryID reads
+ * across every library.
+ */
+export function History(libraryID: string, limit: number, offset: number): $CancellablePromise<$models.HistoryResult> {
+    return $Call.ByID(1141663851, libraryID, limit, offset);
 }
 
 /**
@@ -1002,6 +1018,15 @@ export function SpectrumStreamURL(): $CancellablePromise<string> {
  */
 export function Stop(): $CancellablePromise<void> {
     return $Call.ByID(2922428713);
+}
+
+/**
+ * SyncHistory imports upstream history for every signed-in YouTube Music
+ * library. It is safe to call on every History page open: the per-library
+ * throttle keeps repeat calls cheap.
+ */
+export function SyncHistory(): $CancellablePromise<void> {
+    return $Call.ByID(1429637406);
 }
 
 /**

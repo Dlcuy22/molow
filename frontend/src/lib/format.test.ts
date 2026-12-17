@@ -4,6 +4,7 @@ import {
   displayTitle,
   fillFrac,
   formatDownloadProgress,
+  formatHistoryDate,
   formatTime,
   isRemoteRef,
   normalizeStreamSizeUnit,
@@ -99,5 +100,34 @@ describe("formatDownloadProgress", () => {
 
   it("omits unknown totals", () => {
     expect(formatDownloadProgress(5 * 1024 * 1024, 0, "mb")).toBe("5.0 MB");
+  });
+});
+
+describe("formatHistoryDate", () => {
+  const now = new Date(2026, 11, 17, 15, 30).getTime();
+  const at = (y: number, mo: number, d: number, h: number, mi: number) =>
+    Math.floor(new Date(y, mo, d, h, mi).getTime() / 1000);
+  const timeOf = (sec: number) =>
+    new Date(sec * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+  it("renders the clock time for today", () => {
+    const sec = at(2026, 11, 17, 9, 5);
+    expect(formatHistoryDate(sec, now)).toBe(timeOf(sec));
+  });
+
+  it("prefixes yesterday", () => {
+    const sec = at(2026, 11, 16, 9, 5);
+    expect(formatHistoryDate(sec, now)).toBe(`Yesterday ${timeOf(sec)}`);
+  });
+
+  it("renders a short date for older plays, with the year across years", () => {
+    const recent = formatHistoryDate(at(2026, 11, 1, 9, 5), now);
+    expect(recent).toContain("1");
+    expect(recent).not.toContain("Yesterday");
+    expect(formatHistoryDate(at(2025, 11, 17, 9, 5), now)).toContain("2025");
+  });
+
+  it("renders nothing for an invalid time", () => {
+    expect(formatHistoryDate(NaN, now)).toBe("");
   });
 });

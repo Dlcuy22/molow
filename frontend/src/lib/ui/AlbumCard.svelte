@@ -16,13 +16,21 @@
     fluid = false,
     onopen = (_a: Album) => {},
     onplay = (_a: Album) => {},
+    onopenArtist,
+    onopenYtmArtist,
+    isYTM = false,
   }: {
     album: Album;
     variant?: "home" | "library" | "artist";
     fluid?: boolean;
     onopen?: (a: Album) => void;
     onplay?: (a: Album) => void;
+    onopenArtist?: (a: Album) => void;
+    onopenYtmArtist?: (a: Album) => void;
+    isYTM?: boolean;
   } = $props();
+
+  const artistHandler = $derived(isYTM ? onopenYtmArtist : onopenArtist);
 
   const home = $derived(variant === "home");
   const meta = $derived.by(() => {
@@ -85,9 +93,9 @@
   }
 </script>
 
-<div bind:this={rootEl} class="group {fluid ? 'w-full' : 'w-[166px] shrink-0'}">
+<div bind:this={rootEl} class="group card-tile rounded-xl p-1.5 {fluid ? 'w-full' : 'w-[178px] shrink-0'}">
   <button
-    class="relative block {fluid ? 'w-full aspect-square' : 'w-[166px]'} cursor-pointer overflow-hidden rounded-lg"
+    class="frame-zoom relative block {fluid ? 'w-full aspect-square' : 'w-[166px]'} cursor-pointer overflow-hidden rounded-lg"
     style={fluid ? undefined : `height:${home ? 175 : 166}px`}
     aria-label="{album.name} by {album.artist}"
     onclick={() => onopen(album)}
@@ -99,7 +107,6 @@
       size={fluid ? 240 : 166}
       fill={fluid}
       radius={fluid ? 0 : 8}
-      class="transition-opacity group-hover:opacity-90"
     />
     <CardPlayButton onplay={() => onplay(album)} />
   </button>
@@ -118,7 +125,26 @@
         {#if pinned}
           <PushPin size={12} weight="fill" class="shrink-0 -rotate-[23deg]" aria-hidden="true" />
         {/if}
-        <span class="min-w-0 truncate">{meta}</span>
+        {#if artistHandler && meta === album.artist && album.artist}
+          <span
+            role="link"
+            tabindex="0"
+            class="min-w-0 cursor-pointer truncate transition-colors hover:text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+            onclick={(e) => {
+              e.stopPropagation();
+              artistHandler(album);
+            }}
+            onkeydown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                e.stopPropagation();
+                artistHandler(album);
+              }
+            }}
+          >{meta}</span>
+        {:else}
+          <span class="min-w-0 truncate">{meta}</span>
+        {/if}
       </p>
     {/if}
   </div>

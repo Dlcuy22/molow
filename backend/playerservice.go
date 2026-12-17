@@ -190,6 +190,8 @@ type PlayerService struct {
 	ndMgr          *navidromeManager
 	sources        *audioRouter
 	playbackObs    playbackTracker
+	histSyncMu     sync.Mutex
+	histLastSync   map[string]time.Time
 	ytmOpsOverride func(*ytmAccountOps)
 
 	// lyrics tracks active lyric-fetch deduplication and cached sidecar state.

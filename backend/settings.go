@@ -44,6 +44,12 @@ type PlaybackSettings struct {
 	VolumeStep               int               `json:"volumeStep"`
 	VolumeAccelRampMs        int               `json:"volumeAccelRampMs"`
 	Lyrics                   LyricsSettings    `json:"lyrics"`
+	// PauseListenHistory stops local play recording, upstream history
+	// import, and playback sharing to YouTube Music.
+	PauseListenHistory bool `json:"pauseListenHistory"`
+	// ShareHistoryToYTM reports plays to the signed-in YouTube Music
+	// account so they appear in its history. Off keeps playback anonymous.
+	ShareHistoryToYTM bool `json:"shareHistoryToYTM"`
 }
 
 // LyricsSettings carries the lyric-provider configuration.

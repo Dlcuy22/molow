@@ -24,9 +24,9 @@
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
   import X from "phosphor-svelte/lib/X";
   import { activityStore } from "../lib/activity";
-  import { formatTime } from "../lib/format";
+  import { formatHistoryDate, formatTime } from "../lib/format";
   import { showToast } from "../lib/toast";
-  import type { Album, Artist, LibraryInfo, Playlist, Shelf, Track } from "../lib/types";
+  import type { Album, Artist, HistoryEntry, HistoryResult, LibraryInfo, Playlist, Shelf, Track } from "../lib/types";
   import AlbumCard from "../lib/ui/AlbumCard.svelte";
   import BigArtistCard from "../lib/ui/BigArtistCard.svelte";
   import Chip from "../lib/ui/Chip.svelte";
@@ -52,7 +52,7 @@
     mergeTrackSearchResults,
     shouldLoadMoreTracks,
   } from "../lib/ui/virtual-list";
-  import { librarySyncRev } from "../lib/library";
+  import { historyEntryToTrack, librarySyncRev } from "../lib/library";
   import { stabilizeSyncedOrder } from "../lib/catalogue-order";
   import { sessionState } from "../lib/store";
   import { orderPinned, type Pin } from "../lib/pins";
@@ -96,6 +96,10 @@
     onloadMoreTracks = (_minLoaded?: number) => {},
     onloadMoreArtists = () => {},
     onloadMoreAlbums = () => {},
+    onloadHistory = async (_libraryId: string, _limit: number, _offset: number) =>
+      ({ entries: [], total: 0 }) as HistoryResult,
+    ondeleteHistory = async (_ids: number[]) => {},
+    onsyncHistory,
     onsearchTracks = async (_query: string) => [] as Track[],
   }: {
     library?: LibraryInfo | null;
@@ -136,6 +140,9 @@
     onloadMoreTracks?: (minLoaded?: number) => Promise<void> | void;
     onloadMoreArtists?: () => Promise<void> | void;
     onloadMoreAlbums?: () => Promise<void> | void;
+    onloadHistory?: (libraryId: string, limit: number, offset: number) => Promise<HistoryResult>;
+    ondeleteHistory?: (ids: number[]) => Promise<void>;
+    onsyncHistory?: () => Promise<void>;
     onsearchTracks?: (query: string) => Promise<Track[]>;
   } = $props();
 
@@ -145,6 +152,7 @@
     { id: "albums", label: "Albums" },
     { id: "artists", label: "Artists" },
     { id: "tracks", label: "Tracks" },
+    { id: "history", label: "History" },
   ];
 
   const canRefresh = $derived(Boolean(library?.capabilities.includes("refresh")));
@@ -403,6 +411,7 @@
       lastScrollLibId = curLib;
       tracksScrollTop = 0;
       albumsScrollTop = 0;
+      historyScrollTop = 0;
       if (leftTracksContext || switchedLibrary) {
         trackSearchSeq++;
         clearTimeout(trackSearchTimer);
@@ -546,6 +555,20 @@
   let albumsContentWidth = $state(0);
   let loadingMoreAlbums = $state(false);
 
+  const HISTORY_ROW_STEP = 54;
+  const HISTORY_PAGE_SIZE = 60;
+  let historyEntries = $state.raw<HistoryEntry[]>([]);
+  let historyTotal = $state(0);
+  let historyLoading = $state(false);
+  let historyFailed = $state(false);
+  let historyScrollTop = $state(0);
+  let historyViewportHeight = $state(600);
+  let historyHeaderEl = $state<HTMLDivElement | null>(null);
+  let historyHeaderHeight = $state(36);
+  let historySeq = 0;
+  let historyLoadInFlight = false;
+  let historyMoreInFlight = false;
+
   const virtualTracksWindow = $derived(
     filter === "tracks"
       ? computeVirtualWindow({
@@ -625,6 +648,145 @@
     }
   });
 
+  async function loadHistory(libId: string) {
+    if (historyLoadInFlight) {
+      return;
+    }
+    historyLoadInFlight = true;
+    const seq = ++historySeq;
+    historyLoading = true;
+    historyFailed = false;
+    try {
+      if (onsyncHistory) {
+        await onsyncHistory().catch(() => {});
+      }
+      if (seq !== historySeq) {
+        return;
+      }
+      const res = await onloadHistory(libId, HISTORY_PAGE_SIZE, 0);
+      if (seq !== historySeq) {
+        return;
+      }
+      historyEntries = res.entries;
+      historyTotal = res.total;
+    } catch {
+      if (seq === historySeq) {
+        historyFailed = true;
+      }
+    } finally {
+      historyLoadInFlight = false;
+      if (seq === historySeq) {
+        historyLoading = false;
+      }
+    }
+  }
+
+  function reloadHistory() {
+    const libId = library?.id ?? "";
+    if (libId !== "") {
+      void loadHistory(libId);
+    }
+  }
+
+  $effect(() => {
+    if (filter !== "history") {
+      return;
+    }
+    const libId = library?.id ?? "";
+    if (libId === "") {
+      return;
+    }
+    void loadHistory(libId);
+  });
+
+  // History measures the scroller like tracks: the window slices rows from
+  // the scroll offset.
+  $effect(() => {
+    const el = scroller;
+    const headerEl = historyHeaderEl;
+    if (!el || filter !== "history") {
+      return;
+    }
+    const measure = () => {
+      historyViewportHeight = el.clientHeight || 600;
+      historyHeaderHeight = headerEl?.offsetHeight || 36;
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      return;
+    }
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    if (headerEl) {
+      ro.observe(headerEl);
+    }
+    return () => ro.disconnect();
+  });
+
+  const virtualHistoryWindow = $derived(
+    filter === "history"
+      ? computeVirtualWindow({
+          scrollTop: historyScrollTop,
+          viewportHeight: historyViewportHeight,
+          itemHeight: HISTORY_ROW_STEP,
+          totalCount: historyEntries.length,
+          headerHeight: historyHeaderHeight,
+          overscan: 5,
+        })
+      : { startIndex: 0, endIndex: 0, offsetY: 0, totalHeight: 0 },
+  );
+  const visibleHistoryEntries = $derived(
+    historyEntries.slice(virtualHistoryWindow.startIndex, virtualHistoryWindow.endIndex),
+  );
+
+  async function loadMoreHistory() {
+    const libId = library?.id ?? "";
+    if (libId === "" || historyMoreInFlight) {
+      return;
+    }
+    historyMoreInFlight = true;
+    const seq = historySeq;
+    const offset = historyEntries.length;
+    try {
+      const res = await onloadHistory(libId, HISTORY_PAGE_SIZE, offset);
+      if (seq !== historySeq) {
+        return;
+      }
+      historyEntries = [...historyEntries, ...res.entries];
+      historyTotal = res.total;
+    } catch {
+      // Keep the shown rows; the next scroll retries.
+    } finally {
+      historyMoreInFlight = false;
+    }
+  }
+
+  $effect(() => {
+    if (filter !== "history" || historyLoading || historyMoreInFlight) {
+      return;
+    }
+    if (historyEntries.length >= historyTotal) {
+      return;
+    }
+    if (virtualHistoryWindow.endIndex < historyEntries.length - 10) {
+      return;
+    }
+    void loadMoreHistory();
+  });
+
+  async function removeHistoryEntry(entry: HistoryEntry) {
+    await ondeleteHistory([entry.id]);
+    historyEntries = historyEntries.filter((e) => e.id !== entry.id);
+    historyTotal = Math.max(0, historyTotal - 1);
+  }
+
+  function historyPlayedLabel(entry: HistoryEntry): string {
+    if (entry.origin === "ytm" && entry.remoteLabel) {
+      return entry.remoteLabel;
+    }
+    return formatHistoryDate(entry.playedAt);
+  }
+
   // Teardown removes the scroller's content first. By the time a destroy
   // handler runs, scrollTop reads 0, so a save there would overwrite the
   // position the scroll events already saved.
@@ -645,6 +807,10 @@
     }
     if (filter === "tracks") {
       tracksScrollTop = el.scrollTop;
+      return;
+    }
+    if (filter === "history") {
+      historyScrollTop = el.scrollTop;
       return;
     }
     if (filter !== "artists" || loadingMoreArtists || artistsCursor === "" || artists.length >= artistsTotal) {
@@ -694,6 +860,9 @@
         tracksScrollTop = saved;
         if (filter === "albums") {
           albumsScrollTop = saved;
+        }
+        if (filter === "history") {
+          historyScrollTop = saved;
         }
         smoothScroll.restore(saved);
         return;
@@ -1030,6 +1199,12 @@
           </span>
         {/if}
       </div>
+    {:else if filter === "history"}
+      {#if historyTotal > 0}
+        <span class="shrink-0 text-[12px] tabular-nums text-muted">
+          {historyTotal} {historyTotal === 1 ? "play" : "plays"}
+        </span>
+      {/if}
     {:else}
       <div class="relative">
         <button
@@ -1075,6 +1250,39 @@
       onpointerdown={() => smoothScroll.stop()}
       ontouchstart={() => smoothScroll.stop()}
     >
+    {#if filter === "tracks" && !showSpinner && !(isSearchingTracks && displayedTracks.length === 0) && !(effectiveTracksTotal === 0 && displayedTracks.length === 0)}
+      <div
+        bind:this={tracksHeaderEl}
+        class="sticky top-0 z-10 flex items-center gap-3 border-b border-line/60 bg-bg-dark px-2 py-2 text-[11px] font-medium uppercase tracking-wider text-muted"
+      >
+        <div class="grid min-w-0 flex-1 items-center gap-3 {trackRowCols}">
+          <span class="text-right pr-2">#</span>
+          <span>Title</span>
+          <span>Album</span>
+          {#if showTrackYear}
+            <span>Year</span>
+          {/if}
+        </div>
+        <span class="grid w-[44px] shrink-0 place-items-center" aria-label="Liked" title="Liked">
+          <Heart size="14" aria-hidden="true" />
+        </span>
+        <span class="flex w-[60px] shrink-0 justify-end" aria-label="Duration" title="Duration">
+          <Clock size="14" aria-hidden="true" />
+        </span>
+      </div>
+    {:else if filter === "history" && historyEntries.length > 0}
+      <div
+        bind:this={historyHeaderEl}
+        class="sticky top-0 z-10 flex items-center gap-3 border-b border-line/60 bg-bg-dark px-2 py-2 text-[11px] font-medium uppercase tracking-wider text-muted"
+      >
+        <span class="min-w-0 flex-1 pl-[52px]">Title</span>
+        <span class="w-[118px] shrink-0 text-right">Played</span>
+        <span class="flex w-[60px] shrink-0 justify-end" aria-label="Duration" title="Duration">
+          <Clock size="14" aria-hidden="true" />
+        </span>
+        <span class="w-8 shrink-0"></span>
+      </div>
+    {/if}
     <div bind:this={smoothInnerEl} class="w-full shrink-0 will-change-transform">
     {#if showSpinner}
       <div
@@ -1092,7 +1300,7 @@
             {#if artists.length === 0}
               <p class="text-[12px] text-muted">No artists in this library yet.</p>
             {:else}
-              <div class="relative grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-x-4 gap-y-5">
+              <div class="relative grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-x-2 gap-y-3">
                 {#each artists as artist (artist.id)}
                   <div
                     animate:cardFlip
@@ -1113,7 +1321,7 @@
             {#if playlists.length === 0}
               <p class="text-[12px] text-muted">No playlists yet.</p>
             {:else}
-              <div class="relative grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-x-4 gap-y-5">
+              <div class="relative grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-x-2 gap-y-3">
                 {#each pinnedPlaylists as list (list.id)}
                   <div
                     animate:cardFlip
@@ -1146,7 +1354,7 @@
                 </div>
               </div>
             {:else}
-              <div class="relative grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-x-4 gap-y-5">
+              <div class="relative grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-x-2 gap-y-3">
                 {#each orderedAllGridItems as item (item.key)}
                   <div
                     animate:cardFlip
@@ -1193,26 +1401,6 @@
               <p class="text-[12px] text-muted">No tracks in this library yet.</p>
             {:else}
               <div class="min-w-0">
-                <div
-                  bind:this={tracksHeaderEl}
-                  class="sticky top-0 z-10 flex items-center gap-3 border-b border-line/60 bg-bg-dark px-2 py-2 text-[11px] font-medium uppercase tracking-wider text-muted"
-                >
-                  <div class="grid min-w-0 flex-1 items-center gap-3 {trackRowCols}">
-                    <span class="text-right pr-2">#</span>
-                    <span>Title</span>
-                    <span>Album</span>
-                    {#if showTrackYear}
-                      <span>Year</span>
-                    {/if}
-                  </div>
-                  <span class="grid w-[44px] shrink-0 place-items-center" aria-label="Liked" title="Liked">
-                    <Heart size="14" aria-hidden="true" />
-                  </span>
-                  <span class="flex w-[60px] shrink-0 justify-end" aria-label="Duration" title="Duration">
-                    <Clock size="14" aria-hidden="true" />
-                  </span>
-                </div>
-
                 <div class="relative w-full" style="height: {virtualTracksWindow.totalHeight}px;">
                   <ul
                     class="absolute inset-x-0 top-0 flex flex-col"
@@ -1382,6 +1570,116 @@
                 </div>
               </div>
             {/if}
+          {:else if filter === "history"}
+            {#if historyLoading && historyEntries.length === 0}
+              <div class="flex min-h-[200px] items-center justify-center">
+                <LoadingSpinner label="Loading history..." />
+              </div>
+            {:else if historyFailed && historyEntries.length === 0}
+              <div class="max-w-[380px]">
+                <p class="text-[12px] text-muted">Could not load your history.</p>
+                <button
+                  type="button"
+                  class="mt-3 h-7 cursor-pointer rounded-md border border-line bg-surface px-2.5 text-[12px] font-medium text-fg transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                  onclick={reloadHistory}
+                >
+                  Try again
+                </button>
+              </div>
+            {:else if historyEntries.length === 0}
+              <p class="text-[12px] text-muted">No listening history in this library yet.</p>
+            {:else}
+              <div class="relative w-full" style="height: {virtualHistoryWindow.totalHeight}px;">
+                <ul
+                  class="absolute inset-x-0 top-0 flex flex-col gap-0.5"
+                  style="transform: translateY({virtualHistoryWindow.offsetY}px);"
+                  role="list"
+                >
+                  {#each visibleHistoryEntries as entry (entry.id)}
+                    {@const track = historyEntryToTrack(entry)}
+                    {@const active = currentPath !== "" && entry.ref === currentPath}
+                    {@const ytmArtistClickable = Boolean(onopenTrackArtist && entry.ref.startsWith("ytm:") && entry.artist)}
+                    <li
+                      class="group flex items-center gap-3 rounded-md px-2 py-1.5 transition-colors {active
+                        ? 'bg-fg/[0.07]'
+                        : 'hover:bg-row-hover'}"
+                      style="height: 52px;"
+                      oncontextmenu={(e) => openTrackMenu(e, track)}
+                    >
+                      <button
+                        type="button"
+                        class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                        onclick={() => onplay(track)}
+                      >
+                        <span class="group/cover relative size-10 shrink-0 overflow-hidden rounded-[4px]">
+                          <Cover id={entry.coverId} src={entry.imageUrl ?? ""} size={40} radius={0} class="block" />
+                          <span
+                            class="pointer-events-none absolute inset-0 grid place-items-center bg-black/50 text-fg opacity-0 transition-opacity group-hover/cover:opacity-100"
+                            aria-hidden="true"
+                          >
+                            <Play size="16" weight="fill" class="-translate-x-[1px]" />
+                          </span>
+                        </span>
+                        <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <span
+                            class="truncate font-content text-[13px] font-bold leading-snug {active
+                              ? 'text-accent'
+                              : 'text-fg'}"
+                          >
+                            {entry.title}
+                          </span>
+                          {#if ytmArtistClickable}
+                            <span class="flex min-w-0 items-center truncate text-[11px] leading-snug text-muted">
+                              <span
+                                role="link"
+                                tabindex="0"
+                                class="max-w-full cursor-pointer truncate transition-colors hover:text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                                onclick={(e) => {
+                                  e.stopPropagation();
+                                  onopenTrackArtist?.(track);
+                                }}
+                                onkeydown={(e) => {
+                                  if (e.key === "Enter" || e.key === " ") {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    onopenTrackArtist?.(track);
+                                  }
+                                }}
+                              >
+                                {entry.artist}
+                              </span>
+                              {#if entry.album}
+                                <span class="truncate">&nbsp;· {entry.album}</span>
+                              {/if}
+                            </span>
+                          {:else if entry.artist !== ""}
+                            <span class="truncate text-[11px] leading-snug text-muted">
+                              {entry.artist}{entry.album ? ` · ${entry.album}` : ""}
+                            </span>
+                          {/if}
+                        </span>
+                      </button>
+
+                      <span class="w-[118px] shrink-0 text-right text-[11px] tabular-nums text-muted">
+                        {historyPlayedLabel(entry)}
+                      </span>
+                      <span class="w-[60px] shrink-0 text-right text-[12px] tabular-nums text-muted">
+                        {entry.durationMs > 0 ? formatTime(entry.durationMs) : "--:--"}
+                      </span>
+                      <button
+                        type="button"
+                        class="dock-btn grid size-8 shrink-0 cursor-pointer place-items-center rounded-md text-muted opacity-0 transition-opacity hover:bg-fg/[0.08] hover:text-fg focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus group-hover:opacity-100"
+                        aria-label="Remove from history"
+                        title="Remove from history"
+                        onclick={() => void removeHistoryEntry(entry)}
+                      >
+                        <X size="15" weight="bold" />
+                      </button>
+                    </li>
+                  {/each}
+                </ul>
+              </div>
+            {/if}
           {:else if albums.length === 0}
             <p class="text-[12px] text-muted">No albums in this library yet.</p>
           {:else}
@@ -1389,7 +1687,7 @@
               <div style="transform: translateY({albumsWindow.offsetY}px);">
                 {#each visibleAlbumRows as rowAlbums (rowAlbums[0]?.id ?? "")}
                   <div
-                    class="grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-x-4"
+                    class="grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-x-2"
                     style="height: {albumsGrid.rowHeight}px;"
                   >
                     {#each rowAlbums as album (album.id)}
@@ -1410,7 +1708,7 @@
       target={scroller ?? undefined}
       controlsId="library-page-list"
       label="Library scroll"
-      contentKey={`${filter}:${library?.id ?? ""}:${playlists.length}:${albums.length}:${artists.length}:${displayedTracks.length}:${effectiveTracksTotal}:${trimmedTrackQuery}:${loading}`}
+      contentKey={`${filter}:${library?.id ?? ""}:${playlists.length}:${albums.length}:${artists.length}:${displayedTracks.length}:${effectiveTracksTotal}:${trimmedTrackQuery}:${loading}:${historyEntries.length}:${historyTotal}`}
     />
   </div>
   {/if}

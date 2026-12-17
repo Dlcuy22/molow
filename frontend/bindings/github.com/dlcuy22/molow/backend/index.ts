@@ -22,6 +22,8 @@ export type {
     EffectStageInfo,
     EffectVisualInfo,
     GeneralSettings,
+    HistoryEntry,
+    HistoryResult,
     LibraryAuthStatus,
     LibraryProgress,
     LogFileClear,

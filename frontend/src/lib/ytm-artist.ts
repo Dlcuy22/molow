@@ -187,6 +187,22 @@ export function openYtmArtistForTrack(
   return loadTarget({ kind: "track", ref, artistName });
 }
 
+// Albums carry no artist browse id; resolve via the first track.
+export async function openYtmArtistForAlbum(album: Album): Promise<void> {
+  if (album.id === "" || album.artist === "") {
+    return;
+  }
+  try {
+    const rows = (await PlayerService.YTMPlaylistTracks(album.id)) ?? [];
+    const ref = rows[0]?.ref ?? "";
+    if (ref !== "") {
+      await openYtmArtistForTrack(ref, album.artist);
+    }
+  } catch {
+    // Not a YTM album playlist; there is no artist page to open.
+  }
+}
+
 export function backFromYtmArtist(): void {
   const stack = get(ytmArtistStack);
   if (stack.length > 0) {

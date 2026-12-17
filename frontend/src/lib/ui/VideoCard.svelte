@@ -4,15 +4,23 @@
   import { openContextMenu } from "./context-menu.svelte";
   import { artUrl, resizeRemoteArtUrl } from "../artwork";
   import { formatTime } from "../format";
-  import type { YtmVideo } from "../types";
+  import type { Track, YtmVideo } from "../types";
 
   let {
     video,
     onplay = (_v: YtmVideo) => {},
+    onopenArtist,
+    onopenYtmArtist,
+    isYTM = false,
   }: {
     video: YtmVideo;
     onplay?: (v: YtmVideo) => void;
+    onopenArtist?: (t: Track) => void;
+    onopenYtmArtist?: (t: Track) => void;
+    isYTM?: boolean;
   } = $props();
+
+  const artistHandler = $derived(isYTM ? (onopenYtmArtist ?? onopenArtist) : onopenArtist);
 
   const src = $derived(
     video.thumbnailUrl
@@ -30,6 +38,11 @@
 
     return parts.join(" · ");
   });
+
+  const artistName = $derived(video.track?.artist || video.subtitle || "");
+  const artistClickable = $derived(
+    Boolean(artistHandler && video.track?.ref.startsWith("ytm:") && artistName),
+  );
 
   let failed = $state(false);
   $effect(() => {
@@ -50,10 +63,10 @@
   }
 </script>
 
-<div class="group w-[240px] shrink-0">
+<div class="group card-tile w-[252px] shrink-0 rounded-xl p-1.5">
   <button
     type="button"
-    class="relative block aspect-video w-[240px] cursor-pointer overflow-hidden rounded-lg bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+    class="frame-zoom relative block aspect-video w-[240px] cursor-pointer overflow-hidden rounded-lg bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
     aria-label="Play {video.title}"
     onclick={() => onplay(video)}
     oncontextmenu={openMenu}
@@ -65,7 +78,7 @@
         loading="lazy"
         decoding="async"
         draggable="false"
-        class="size-full object-cover transition-opacity group-hover:opacity-90"
+        class="size-full object-cover"
         onerror={() => {
           failed = true;
         }}
@@ -87,7 +100,29 @@
     >
       {video.title}
     </button>
-    {#if meta !== ""}
+    {#if artistClickable && video.track}
+      <p class="mt-0.5 flex items-center gap-1 truncate text-[11px] tabular-nums text-muted">
+        <span
+          role="link"
+          tabindex="0"
+          class="min-w-0 cursor-pointer truncate transition-colors hover:text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          onclick={(e) => {
+            e.stopPropagation();
+            artistHandler?.(video.track!);
+          }}
+          onkeydown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              e.stopPropagation();
+              artistHandler?.(video.track!);
+            }
+          }}
+        >{artistName}</span>
+        {#if video.durationMs && video.durationMs > 0}
+          <span class="shrink-0">· {formatTime(video.durationMs)}</span>
+        {/if}
+      </p>
+    {:else if meta !== ""}
       <p class="mt-0.5 truncate text-[11px] tabular-nums text-muted">
         {meta}
       </p>

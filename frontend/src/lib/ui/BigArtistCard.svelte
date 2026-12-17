@@ -65,7 +65,7 @@
 </script>
 
 {#snippet avatar(hoverable: boolean)}
-  <span class="relative block {fluid ? 'w-full aspect-square' : 'size-[166px] shrink-0'} overflow-hidden rounded-full bg-surface">
+  <span class="frame-zoom relative block {fluid ? 'w-full aspect-square' : 'size-[166px] shrink-0'} overflow-hidden rounded-full bg-surface">
     {#if src && !failed}
       <img
         {src}
@@ -73,9 +73,7 @@
         loading="lazy"
         decoding="async"
         draggable="false"
-        class={hoverable
-          ? "size-full object-cover transition-[filter] duration-150 group-hover:brightness-110"
-          : "size-full object-cover"}
+        class="size-full object-cover"
         onerror={() => {
           failed = true;
         }}
@@ -92,7 +90,7 @@
   <button
     bind:this={rootEl}
     type="button"
-    class="group flex {fluid ? 'w-full' : 'w-[166px] shrink-0'} cursor-pointer flex-col items-center rounded-lg text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+    class="group card-tile flex {fluid ? 'w-full' : 'w-[182px] shrink-0'} cursor-pointer flex-col items-center rounded-xl p-2 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
     aria-label={artist.name}
     onclick={() => onopen(artist)}
   >
@@ -107,7 +105,7 @@
     {/if}
   </button>
 {:else}
-  <div bind:this={rootEl} class="flex {fluid ? 'w-full' : 'w-[166px] shrink-0'} flex-col items-center text-center">
+  <div bind:this={rootEl} class="card-tile flex {fluid ? 'w-full' : 'w-[182px] shrink-0'} flex-col items-center rounded-xl p-2 text-center">
     {@render avatar(false)}
     <p class="mt-2.5 w-full truncate font-display text-[15px] font-bold leading-snug text-fg">
       {artist.name}

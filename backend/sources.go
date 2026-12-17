@@ -277,11 +277,18 @@ func filepathBase(p string) string {
 }
 
 // playbackTracker watches snapshot track transitions and forwards start/end
-// callbacks to any registered PlaybackObserver without blocking the pump.
+// callbacks to any registered PlaybackObserver without blocking the pump. It
+// also accumulates pause-aware listened time per track for history recording.
 type playbackTracker struct {
 	mu        sync.Mutex
 	lastRef   string
 	startedAt time.Time
+
+	histRef        string
+	histStartedAt  time.Time
+	histListenedMs int64
+	histLastTick   time.Time
+	histMeta       historyTrackMeta
 }
 
 func (s *PlayerService) syncPlaybackObserver(snap Snapshot) {
@@ -292,22 +299,54 @@ func (s *PlayerService) syncPlaybackObserver(snap Snapshot) {
 	if snap.State == "stopped" {
 		activeRef = ""
 	}
+	paused := s.pauseListenHistory()
+	meta := s.historyMetaFromSnapshot(snap)
+	now := time.Now()
 
 	s.playbackObs.mu.Lock()
 	prevRef := s.playbackObs.lastRef
 	startedAt := s.playbackObs.startedAt
+
+	// History accumulation runs on every call for the current track. Only
+	// time spent playing, with history unpaused, counts as listened.
+	var outgoingMeta historyTrackMeta
+	var outgoingMs int64
+	var outgoingAt time.Time
+	if activeRef != s.playbackObs.histRef {
+		if s.playbackObs.histRef != "" && s.playbackObs.histListenedMs > 0 {
+			outgoingMeta = s.playbackObs.histMeta
+			outgoingMs = s.playbackObs.histListenedMs
+			outgoingAt = s.playbackObs.histStartedAt
+		}
+		s.playbackObs.histRef = activeRef
+		s.playbackObs.histStartedAt = now
+		s.playbackObs.histListenedMs = 0
+		s.playbackObs.histMeta = meta
+	} else if snap.State == "playing" && !paused {
+		if delta := now.Sub(s.playbackObs.histLastTick); delta > 0 && delta <= 10*time.Second {
+			s.playbackObs.histListenedMs += delta.Milliseconds()
+		}
+		if snap.Duration > s.playbackObs.histMeta.DurationMs {
+			s.playbackObs.histMeta.DurationMs = snap.Duration
+		}
+	}
+	s.playbackObs.histLastTick = now
+
 	if activeRef == prevRef {
 		s.playbackObs.mu.Unlock()
 		return
 	}
 	s.playbackObs.lastRef = activeRef
 	if activeRef != "" {
-		s.playbackObs.startedAt = time.Now()
+		s.playbackObs.startedAt = now
 	} else {
 		s.playbackObs.startedAt = time.Time{}
 	}
 	s.playbackObs.mu.Unlock()
 
+	if outgoingMeta.Ref != "" {
+		go s.recordHistoryPlay(outgoingMeta, outgoingMs, outgoingAt)
+	}
 	if prevRef != "" && s.sources.hasPlaybackObserver(prevRef) {
 		playedMs := int64(0)
 		if !startedAt.IsZero() {

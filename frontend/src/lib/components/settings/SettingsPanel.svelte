@@ -329,6 +329,13 @@
     });
   }
 
+  function setPauseListenHistory(paused: boolean) {
+    commands.setAppSettings({
+      ...$appSettings,
+      playback: { ...$appSettings.playback, pauseListenHistory: paused },
+    });
+  }
+
   function setDisableEffectsLevelMeter(disabled: boolean) {
     commands.setAppSettings({
       ...$appSettings,
@@ -474,6 +481,13 @@
     commands.setAppSettings({
       ...$appSettings,
       stream: { ...$appSettings.stream, searchYTMAnonymously: enabled },
+    });
+  }
+
+  function setShareHistoryToYTM(enabled: boolean) {
+    commands.setAppSettings({
+      ...$appSettings,
+      playback: { ...$appSettings.playback, shareHistoryToYTM: enabled },
     });
   }
 
@@ -974,6 +988,19 @@
                       checked={queueCoverBars}
                       label="Draw bars on top of cover in queue"
                       onchange={(on) => setQueueCoverBars(on)}
+                    />
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow
+                  label="Pause listening history"
+                  description="Stops recording plays and importing YouTube Music history on this device."
+                >
+                  {#snippet control()}
+                    <Switch
+                      checked={$appSettings.playback.pauseListenHistory ?? false}
+                      label="Pause listening history"
+                      onchange={(on) => setPauseListenHistory(on)}
                     />
                   {/snippet}
                 </SettingRow>
@@ -1488,6 +1515,19 @@
                       checked={searchYTMAnonymously}
                       label="Search YouTube Music anonymously"
                       onchange={setSearchYTMAnonymously}
+                    />
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow
+                  label="Share plays with YouTube Music"
+                  description="Reports plays to your signed-in account so they appear in its listening history."
+                >
+                  {#snippet control()}
+                    <Switch
+                      checked={$appSettings.playback.shareHistoryToYTM ?? false}
+                      label="Share plays with YouTube Music"
+                      onchange={(on) => setShareHistoryToYTM(on)}
                     />
                   {/snippet}
                 </SettingRow>

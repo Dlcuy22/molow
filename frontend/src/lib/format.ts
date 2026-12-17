@@ -23,6 +23,31 @@ export function formatTime(ms: number): string {
   return `${m}:${pad(s)}`;
 }
 
+/** formatHistoryDate renders a play time in unix seconds: the clock time for
+ *  today, "Yesterday" plus the time for yesterday, and a short date otherwise. */
+export function formatHistoryDate(unixSeconds: number, nowMs: number = Date.now()): string {
+  const date = new Date(unixSeconds * 1000);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const dayDiff = Math.round((startOfDay(new Date(nowMs)) - startOfDay(date)) / 86_400_000);
+  const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (dayDiff === 0) {
+    return time;
+  }
+  if (dayDiff === 1) {
+    return `Yesterday ${time}`;
+  }
+  const sameYear = date.getFullYear() === new Date(nowMs).getFullYear();
+  const day = date.toLocaleDateString([], {
+    day: "numeric",
+    month: "short",
+    ...(sameYear ? {} : { year: "numeric" }),
+  });
+  return `${day} ${time}`;
+}
+
 /**
  * displayTitle picks the best name for the current track: the tag if it has
  * one, otherwise the file name. It is the same precedence the TUI uses, so the

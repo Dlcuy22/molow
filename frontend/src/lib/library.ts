@@ -25,7 +25,7 @@ import type {
   Video as GenVideo,
   SpeedItem as GenSpeedItem,
 } from "../../bindings/github.com/dlcuy22/molow/internal/library/models";
-import type { Album, Artist, LibraryInfo, Lyrics, Page, Playlist, Shelf, SpeedItem, Track, YtmVideo } from "./types";
+import type { Album, Artist, HistoryEntry, HistoryResult, LibraryInfo, Lyrics, Page, Playlist, Shelf, SpeedItem, Track, YtmVideo } from "./types";
 import { connectActivity, upsertActivity } from "./activity";
 import { appSettings, player, sessionState } from "./store";
 import { showToast } from "./toast";
@@ -582,6 +582,13 @@ export async function loadLibrary(
 
     return;
   }
+  // History reads play events, not shelves: there is no feed to fetch.
+  if (tab === "history") {
+    librarySeq++;
+    libraryPage.set({ shelves: [], cursor: "" });
+    libraryLoading.set(false);
+    return;
+  }
   const cacheKey = `${id}:${tab}`;
   if (!force) {
     const cachedPage = getLRU(libraryTabCache, cacheKey);
@@ -927,7 +934,7 @@ export async function loadMoreLibraryAlbums(): Promise<void> {
 
 /**
  * Resolves a visible album's missing cover server-side. Concurrent calls share
- * one request, and the server remembers misses so remounts do not retry.
+ * one request, and the server caches only successes, so a remount retries a miss.
  */
 export function ensureAlbumCover(
   album: Pick<Album, "libraryId" | "name" | "artist" | "coverId" | "imageUrl">,
@@ -966,7 +973,7 @@ export function ensureAlbumCover(
 
 /**
  * Resolves a visible playlist's missing cover server-side. Concurrent calls share
- * one request, and the server remembers misses so remounts do not retry.
+ * one request, and the server caches only successes, so a remount retries a miss.
  */
 export function ensurePlaylistCover(
   list: Pick<Playlist, "id" | "libraryId" | "coverId">,
@@ -1008,6 +1015,49 @@ export async function searchLibrary(query: string): Promise<void> {
   } catch {
     searchPage.set({ shelves: [], cursor: "" });
   }
+}
+
+/**
+ * Loads one page of recorded plays for a library, newest first. The
+ * Library History tab pages through these slices as it scrolls.
+ */
+export async function loadHistoryPage(libraryID: string, limit = 60, offset = 0): Promise<HistoryResult> {
+  const res = await PlayerService.History(libraryID, limit, offset);
+  return {
+    entries: (res?.entries ?? []).map((e) => ({ ...e })),
+    total: res?.total ?? 0,
+  };
+}
+
+/** historyEntryToTrack converts one recorded play back to a playable track. */
+export function historyEntryToTrack(entry: HistoryEntry): Track {
+  const lastColon = entry.ref.lastIndexOf(":");
+  return {
+    ref: entry.ref,
+    libraryId: entry.libraryId,
+    nativeId:
+      entry.ref.startsWith("ytm:") && lastColon > 0 ? entry.ref.slice(lastColon + 1) : entry.ref,
+    title: entry.title,
+    artist: entry.artist,
+    album: entry.album,
+    durationMs: entry.durationMs,
+    coverId: entry.coverId,
+    imageUrl: entry.imageUrl ?? "",
+    liked: false,
+    flags: 1,
+    trackNo: 0,
+  };
+}
+
+/** Imports upstream YouTube Music history for every signed-in library. The
+ *  server throttles repeats, so calling this on every History open is cheap. */
+export async function syncHistoryImport(): Promise<void> {
+  await PlayerService.SyncHistory();
+}
+
+/** Deletes play events by id, removing imported ones upstream when sharing is on. */
+export async function deleteHistoryEntries(ids: number[]): Promise<void> {
+  await PlayerService.DeleteHistory(ids);
 }
 
 /**

@@ -35,6 +35,7 @@
     onplay = (_t: Track) => {},
     onopenAlbum = (_a: Album) => {},
     onplayAlbum = (_a: Album) => {},
+    onopenYtmArtist,
     onopenTrackArtist,
     onopenArtist = (_a: Artist) => {},
     onplayVideo = (_v: YtmVideo) => {},
@@ -53,6 +54,7 @@
     onplay?: (t: Track) => void;
     onopenAlbum?: (a: Album) => void;
     onplayAlbum?: (a: Album) => void;
+    onopenYtmArtist?: (a: Album) => void;
     onopenTrackArtist?: (t: Track) => void;
     onopenArtist?: (a: Artist) => void;
     onplayVideo?: (v: YtmVideo) => void;
@@ -160,6 +162,22 @@ function refsOf(tracks: Track[]): string[] {
     void playTracksAction(refs, action);
   }
 
+  function openAlbumYtmArtist(album: Album) {
+    onopenYtmArtist?.(album);
+  }
+
+  function openAlbumArtist(album: Album) {
+    onopenArtist?.({
+      id: album.artist,
+      libraryId: album.libraryId,
+      name: album.artist,
+      coverId: "",
+      imageUrl: album.imageUrl,
+      songCount: album.songCount,
+      albumCount: 0,
+    });
+  }
+
   function openTrackMenu(e: MouseEvent, track: Track) {
     openContextMenu(e, {
       kind: "track",
@@ -215,7 +233,7 @@ function refsOf(tracks: Track[]): string[] {
   <div class="w-[400px] shrink-0 @max-[900px]:w-full">
     <button
       type="button"
-      class="group relative block aspect-video w-full cursor-pointer overflow-hidden rounded-xl bg-surface text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus @max-[900px]:h-[160px]"
+      class="group frame-zoom frame-press relative block aspect-video w-full cursor-pointer overflow-hidden rounded-xl bg-surface text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus @max-[900px]:h-[160px]"
       aria-label="Play {track.title}"
       onclick={() => onplay(track)}
       oncontextmenu={(e) => openTrackMenu(e, track)}
@@ -226,7 +244,7 @@ function refsOf(tracks: Track[]): string[] {
         loading="lazy"
         decoding="async"
         draggable="false"
-        class="absolute inset-0 size-full object-cover transition-opacity group-hover:opacity-90"
+        class="absolute inset-0 size-full object-cover"
         onerror={(e) => {
           (e.currentTarget as HTMLImageElement).style.display = "none";
         }}
@@ -357,7 +375,7 @@ function refsOf(tracks: Track[]): string[] {
           <div class="home-shelf mt-9">
             <HorizontalShelf title={shelf.title}>
               {#each shelf.albums as album (album.id)}
-                <AlbumCard {album} variant="home" onopen={onopenAlbum} onplay={onplayAlbum} />
+                <AlbumCard {album} variant="home" isYTM={album.id.startsWith("MPRE")} onopen={onopenAlbum} onplay={onplayAlbum} onopenArtist={onopenArtist ? openAlbumArtist : undefined} onopenYtmArtist={onopenYtmArtist ? openAlbumYtmArtist : undefined} />
               {/each}
             </HorizontalShelf>
           </div>
@@ -373,7 +391,7 @@ function refsOf(tracks: Track[]): string[] {
           <div class="home-shelf home-shelf-video mt-9">
             <HorizontalShelf title={shelf.title}>
               {#each shelf.videos as video (video.id)}
-                <VideoCard {video} onplay={onplayVideo} />
+                <VideoCard {video} onplay={onplayVideo} isYTM={video.track?.ref.startsWith("ytm:") ?? false} onopenYtmArtist={onopenTrackArtist} />
               {/each}
             </HorizontalShelf>
           </div>

@@ -345,6 +345,44 @@ func (m *ytmManager) accountClient(libraryID string) (*ytm.Client, error) {
 	return nil, buildErr
 }
 
+// OnTrackStart reports the play to the owning account when history sharing
+// is on. Playback otherwise stays anonymous, so this is the only path that
+// writes listening history upstream.
+func (m *ytmManager) OnTrackStart(ctx context.Context, ref string, durationMs int64) {
+	if m == nil || m.svc == nil || m.svc.pauseListenHistory() || !m.svc.shareHistoryToYTM() {
+		return
+	}
+	videoID := ytmID(ref)
+	if videoID == "" {
+		return
+	}
+	libID := ytmRefLibraryID(ref)
+	if libID == "" {
+		libID = m.svc.activeLibraryIDValue()
+	}
+	srcAny, ok := m.svc.librarySource(libID)
+	if !ok {
+		return
+	}
+	src, ok := srcAny.(*ytmSource)
+	if !ok {
+		return
+	}
+	ops, err := src.signedInOps()
+	if err != nil || ops.markWatched == nil {
+		return
+	}
+	watchCtx, cancel := context.WithTimeout(src.syncCtx(ctx), 15*time.Second)
+	defer cancel()
+	if err := ops.markWatched(watchCtx, videoID); err != nil {
+		m.svc.logger().Warn("history: report play failed", "ref", ref, "error", err)
+	}
+}
+
+// OnTrackEnd does nothing: watched reporting happens once at track start.
+func (m *ytmManager) OnTrackEnd(ctx context.Context, ref string, playedMs int64) {
+}
+
 // clientForRef resolves scoped YTM refs to the exact owning library session and
 // unscoped YTM refs via active -> primary -> anonymous fallback.
 func (m *ytmManager) clientForRef(ref string) (*ytm.Client, error) {

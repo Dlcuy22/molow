@@ -80,6 +80,9 @@
     setPlaylistWatched,
     importSongModal,
     closeImportSongModal,
+    loadHistoryPage,
+    deleteHistoryEntries,
+    syncHistoryImport,
   } from "./lib/library";
   import type { Album, LibraryInfo, Lyrics, Playlist, Track } from "./lib/types";
   import { isPlaylistQueueActive, type PlaylistPlayback } from "./lib/playlist-view";
@@ -138,6 +141,7 @@
     closeYtmArtist,
     openYtmAlbumView,
     openYtmArtistById,
+    openYtmArtistForAlbum,
     openYtmArtistForTrack,
     playYtmAlbum,
     restoreYtmArtistFromAlbum,
@@ -245,6 +249,8 @@
         return "albums";
       case "tracks":
         return "tracks";
+      case "history":
+        return "history";
       default:
         return "all";
     }
@@ -1310,6 +1316,7 @@
             }
           }}
           onopenArtist={(a) => void openArtistView(a)}
+          onopenYtmArtist={(a) => void openYtmArtistForAlbum(a)}
           onplayVideo={(video) => {
             playlistPlayback = null;
             if (video.track) {
@@ -1392,6 +1399,9 @@
           onplayPlaylistTrack={(_track, index, ordered) => playPlaylistTracks(ordered, index)}
           onlikeTrack={handleLikeTrack}
           onrenamePlaylist={(list) => (renaming = list)}
+          onloadHistory={loadHistoryPage}
+          ondeleteHistory={deleteHistoryEntries}
+          onsyncHistory={syncHistoryImport}
           onloadMoreTracks={(minLoaded) => loadMoreLibraryTracks(minLoaded)}
           onloadMoreArtists={() => loadMoreLibraryArtists()}
           onloadMoreAlbums={() => loadMoreLibraryAlbums()}

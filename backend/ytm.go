@@ -1009,11 +1009,10 @@ func (p *ytmProvider) Open(ctx context.Context, ref string) (provider.Source, er
 	}
 
 	buf := trackcache.NewStreamBuffer(id, p.tracks, p.logger())
-	buf.SetMeta(ytmCacheMeta(ref, track))
+	trackTransfer(ctx, p.streams, ref, buf, ytmCacheMeta(ref, track))
 	if contentLen > 0 {
 		buf.SetTotal(contentLen)
 	}
-	p.streams.Track(ref, buf)
 	var once sync.Once
 	start := func(stop <-chan struct{}) {
 		once.Do(func() {

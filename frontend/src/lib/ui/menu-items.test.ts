@@ -50,6 +50,15 @@ it("plays selected occurrences in order, omitting unavailable tracks", () => {
   expect(played).toEqual(["a","b","a"]);
 });
 
+it("offers offline actions only for remote audio", () => {
+  const actions = (ref: string) => menuItemsFor(
+    {kind:"track", label:"A", libraryId:"lib", id:ref, track:track({ref})},
+    deps({cache: () => {}}),
+  ).flatMap(item => item.kind === "item" ? [item.label] : []);
+  expect(actions("ytm:lib:v")).toContain("Cache");
+  expect(actions("/song.mp3")).not.toContain("Remove cache");
+});
+
 function track(over: Partial<Track> = {}): Track {
   return {
     ref: "/music/a.flac",

@@ -653,7 +653,7 @@ func (p *navidromeProvider) Open(ctx context.Context, ref string) (provider.Sour
 		ext := extFromStream(suffix, resp.Header.Get("Content-Type"))
 		b := trackcache.NewStreamBuffer(cacheKey, p.tracks, p.log)
 		b.SetExt(ext)
-		b.SetMeta(trackCacheMeta(ref, tr))
+		trackTransfer(ctx, p.streams, ref, b, trackCacheMeta(ref, tr))
 		totalBytes := resp.ContentLength
 		if totalBytes <= 0 && songSize > 0 {
 			totalBytes = songSize
@@ -666,7 +666,6 @@ func (p *navidromeProvider) Open(ctx context.Context, ref string) (provider.Sour
 			cancel()
 			return nil, "", err
 		}
-		p.streams.Track(ref, b)
 
 		buf = b
 		init = true

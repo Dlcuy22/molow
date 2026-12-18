@@ -103,6 +103,10 @@ export function ArtistAvatar(artistID: string): $CancellablePromise<string> {
     return $Call.ByID(1506369619, artistID);
 }
 
+export function CacheTracks(refs: string[] | null): $CancellablePromise<void> {
+    return $Call.ByID(1608447241, refs);
+}
+
 /**
  * CheckForUpdates runs a manual check from the About tab. Network failures
  * come back in the status, not as a rejected call, so the tab can show them
@@ -151,7 +155,7 @@ export function ClearQueue(): $CancellablePromise<void> {
 }
 
 /**
- * ClearTrackCache removes every cached online track file that is not currently
+ * ClearTrackCache removes every automatic copy that is not currently
  * open for playback.
  */
 export function ClearTrackCache(): $CancellablePromise<$models.TrackCacheClear> {
@@ -717,6 +721,10 @@ export function RefreshLibraryHome(id: string): $CancellablePromise<library$0.Pa
     return $Call.ByID(2709429872, id);
 }
 
+export function RemoveCachedTracks(refs: string[] | null): $CancellablePromise<void> {
+    return $Call.ByID(1692680895, refs);
+}
+
 /**
  * RemoveEffect drops the stage with id.
  */
@@ -1064,6 +1072,10 @@ export function ToggleLike(path: string): $CancellablePromise<boolean> {
  */
 export function TogglePause(): $CancellablePromise<void> {
     return $Call.ByID(3793670105);
+}
+
+export function TrackCacheUsage(): $CancellablePromise<{ [_ in string]?: number } | null> {
+    return $Call.ByID(666984053);
 }
 
 /**

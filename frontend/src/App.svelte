@@ -92,6 +92,7 @@
   import { installKeyboard, shouldIgnoreTarget, type ShortcutAction } from "./lib/shortcuts";
   import { showToast } from "./lib/toast";
   import { PlayerService } from "../bindings/github.com/dlcuy22/molow/backend";
+  import DownloadSimple from "phosphor-svelte/lib/DownloadSimple";
   import { muted, toggleMute, volume, volumeBy } from "./lib/volume";
   import {
     normalizeVolumeAccelRampMs,
@@ -769,6 +770,20 @@
   const menuDeps = $derived<MenuDeps>({
     playlists: $libraryPlaylists,
     next: (refs) => void queueNext(refs),
+    cache: async (refs, remove) => {
+      const key = "offline";
+      try {
+        if (remove) {
+          await PlayerService.RemoveCachedTracks(refs);
+        } else {
+          showToast({ key, kind: "message", label: "Caching tracks…", icon: DownloadSimple });
+          await PlayerService.CacheTracks(refs);
+        }
+        showToast({ key, kind: "message", label: remove ? "Cache removed" : "Downloads saved or in progress", icon: DownloadSimple });
+      } catch (error) {
+        showToast({ key, kind: "message", label: String(error), icon: WarningCircle });
+      }
+    },
     last: (refs) => void queueLast(refs),
     like: (track, liked) => handleLikeTrack(track, liked),
     likeMany: async (tracks, liked) => {

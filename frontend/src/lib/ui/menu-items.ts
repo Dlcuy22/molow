@@ -16,6 +16,7 @@ import type { MenuItem, MenuTarget } from "./context-menu.svelte";
 export interface MenuDeps {
   playlists: Playlist[];
   next: (refs: string[]) => void;
+  cache?: (refs: string[], remove: boolean) => void;
   last: (refs: string[]) => void;
   like: (track: Track, liked: boolean) => void;
   likeMany?: (tracks: Track[], liked: boolean) => void;
@@ -94,6 +95,15 @@ function addToPlaylistItem(refs: string[], deps: MenuDeps, disabled = false): Me
   };
 }
 
+function offlineItems(deps: MenuDeps, refs: () => Promise<string[]>): MenuItem[] {
+  if (!deps.cache) return [];
+  return ["Cache", "Remove cache"].map((label, i) => ({
+    kind: "item",
+    label,
+    run: () => void refs().then((rows) => deps.cache?.(rows, i === 1)),
+  }));
+}
+
 function trackItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
   const track = target.track;
   const refs = [target.id];
@@ -117,6 +127,9 @@ function trackItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
     },
   ];
 
+  if (!unplayable && /^(ytm|navidrome):/.test(target.id)) {
+    rows.push(...offlineItems(deps, async () => refs));
+  }
   if (track === undefined) {
     return rows;
   }
@@ -180,6 +193,9 @@ function catalogueItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
       run: () => void deps.albumRefs(album).then(deps.last),
     },
   ];
+  if (deps.libraryKindFor?.(album.libraryId) !== "local") {
+    items.push(...offlineItems(deps, () => deps.albumRefs(album)));
+  }
   if (canPin) {
     items.push(
       { kind: "separator" },
@@ -222,6 +238,9 @@ function playlistItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
   ];
 
   const isLocal = deps.libraryKindFor?.(list.libraryId) === "local";
+  if (!empty && !list.sourcePath) {
+    queueRows.splice(-1, 0, ...offlineItems(deps, () => deps.playlistRefs(list)));
+  }
   const hasWatchedSource = isLocal && (Boolean(list.sourcePath) || Boolean(list.remoteId));
   const watchRow: MenuItem[] = hasWatchedSource
     ? [

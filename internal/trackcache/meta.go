@@ -16,6 +16,7 @@ const metaExt = ".json"
 // a Navidrome cache key is a one way hash, so the reference cannot be rebuilt
 // from the file name after the fact.
 type Meta struct {
+	Protected    bool   `json:"protected,omitempty"`
 	Ref          string `json:"ref"`
 	LibraryID    string `json:"libraryId,omitempty"`
 	Kind         string `json:"kind,omitempty"`

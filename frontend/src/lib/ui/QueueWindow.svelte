@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { trackList } from "../track-selection";
   import { onDestroy, untrack } from "svelte";
   import Play from "phosphor-svelte/lib/Play";
   import type { QueueRow } from "../../../bindings/github.com/dlcuy22/molow/backend/models";
@@ -430,6 +431,7 @@
         {:else}
           <div
             bind:this={queueRowsEl}
+            use:trackList={{scope:"queue", rows:displayRows, play:onplay, scroller:listEl}}
             role="list"
             class="flex flex-col gap-0.5 select-none"
             onlostpointercapture={onLostPointerCapture}
@@ -460,7 +462,7 @@
                   }
                 }}
                 oncontextmenu={(e) => openRowMenu(e, row, i)}
-                onpointerdown={(e) => startDrag(e, key, i)}
+                data-track-index={i}
               >
                 <button
                   type="button"
@@ -469,6 +471,7 @@
                     : 'cursor-pointer'} {isPressed ? 'scale-[0.96]' : ''}"
                   aria-label="Click to play or drag to reorder {label}, position {i + 1} of {displayRows.length}."
                   title="Click to play, hold & drag to reorder"
+                  onpointerdown={(e) => startDrag(e, key, i)}
                   onclick={(e) => {
                     e.stopPropagation();
                     if (suppressCoverClick) {
@@ -501,13 +504,8 @@
                 <button
                   type="button"
                   class="min-w-0 flex-1 cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                  onclick={() => {
-                    if (suppressCoverClick) {
-                      suppressCoverClick = false;
-                      return;
-                    }
-                    onplay(i);
-                  }}
+                  data-pick
+                  data-play
                 >
                   <span class="block {isActive ? 'text-[#a5c8f3]' : 'text-fg'}">
                     {#if isActive}

@@ -31,6 +31,10 @@ export interface MenuTarget {
   anchorTop?: number;
   /** Attached when the opener already holds the row, avoiding a re-lookup. */
   track?: Track;
+  selection?: Track[];
+  selectedRefs?: string[];
+  moreOnly?: boolean;
+  onAction?: () => void;
   playlist?: Playlist;
   album?: Album;
   queueIndex?: number;
@@ -141,7 +145,7 @@ export const contextMenu = $state({
   anchor: null as HTMLElement | null,
 });
 
-export function openContextMenu(e: MouseEvent, target: MenuTarget): void {
+export function openContextMenu(e: MouseEvent, target: MenuTarget, anchor = e.currentTarget): void {
   // Block the webview menu and stop inner rows from opening an outer card's menu.
   e.preventDefault();
   e.stopPropagation();
@@ -149,7 +153,7 @@ export function openContextMenu(e: MouseEvent, target: MenuTarget): void {
   contextMenu.x = e.clientX;
   contextMenu.y = e.clientY;
   contextMenu.target = target;
-  contextMenu.anchor = e.currentTarget as HTMLElement | null;
+  contextMenu.anchor = anchor as HTMLElement | null;
 }
 
 /** Restore focus only on pick or Escape; outside clicks already moved focus. */
@@ -161,4 +165,11 @@ export function closeContextMenu(restoreFocus = false): void {
   if (restoreFocus && anchor?.isConnected) {
     anchor.focus();
   }
+}
+
+export function activateMenuItem(item: MenuItem, onAction?: () => void) {
+  if (item.disabled || !item.run) return;
+  closeContextMenu(true);
+  item.run();
+  onAction?.();
 }

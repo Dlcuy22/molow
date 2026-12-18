@@ -16,8 +16,10 @@ import type { MenuItem, MenuTarget } from "./context-menu.svelte";
 export interface MenuDeps {
   playlists: Playlist[];
   next: (refs: string[]) => void;
+  cache?: (refs: string[], remove: boolean) => void;
   last: (refs: string[]) => void;
   like: (track: Track, liked: boolean) => void;
+  likeMany?: (tracks: Track[], liked: boolean) => void;
   addToPlaylist: (playlistID: string, refs: string[]) => void;
   removeFromPlaylist?: (playlist: Playlist, refs: string[]) => void;
   createPlaylistWithTracks?: (refs: string[]) => void;
@@ -91,6 +93,15 @@ function addToPlaylistItem(refs: string[], deps: MenuDeps, disabled = false): Me
       emptyLabel: "No playlists found",
     },
   };
+}
+
+function offlineItems(deps: MenuDeps, refs: () => Promise<string[]>): MenuItem[] {
+  if (!deps.cache) return [];
+  return ["Cache", "Remove cache"].map((label, i) => ({
+    kind: "item",
+    label,
+    run: () => void refs().then((rows) => deps.cache?.(rows, i === 1)),
+  }));
 }
 
 function trackItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
@@ -433,6 +444,28 @@ function queueEmptyItems(deps: MenuDeps): MenuItem[] {
 }
 
 export function menuItemsFor(target: MenuTarget, deps: MenuDeps): MenuItem[] {
+  if (target.selection) {
+    const tracks = target.selection.filter(t => t.ref && (t.flags & FLAG_PLAYABLE));
+    const refs = target.selectedRefs ?? tracks.map(t => t.ref);
+    const items: MenuItem[] = [];
+    if (refs.length) {
+      if (!target.moreOnly) items.push({ kind:"item", label:"Play selected", run:() => deps.play(refs) });
+      items.push({ kind:"item", label:"Play next", run:() => deps.next(refs) });
+      if (!target.moreOnly) items.push({ kind:"item", label:"Add to queue", run:() => deps.last(refs) });
+      const add = addToPlaylistItem(refs, deps);
+      if (add) items.push(add);
+    }
+    const unique = [...new Map(tracks.filter(t => t.libraryId).map(t => [t.ref,t])).values()];
+    if (unique.length && deps.likeMany) {
+      items.push(
+        { kind:"item", label:"Like", run:() => deps.likeMany?.(unique,true) },
+        { kind:"item", label:"Unlike", run:() => deps.likeMany?.(unique,false) },
+      );
+    }
+    const remote = refs.filter(r => /^(ytm|navidrome):/.test(r));
+    if (remote.length) items.push(...offlineItems(deps, async () => remote));
+    return items;
+  }
   switch (target.kind) {
     case "track":
       return trackItems(target, deps);

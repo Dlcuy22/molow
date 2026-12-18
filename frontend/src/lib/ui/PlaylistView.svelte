@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { trackList } from "../track-selection";
   import { untrack } from "svelte";
   import ArrowLeft from "phosphor-svelte/lib/ArrowLeft";
   import CaretDown from "phosphor-svelte/lib/CaretDown";
@@ -403,6 +404,11 @@
       <div
         id="playlist-tracks-scroll"
         bind:this={listEl}
+        use:trackList={{
+          scope: `${playlist.id}:${sortBy}`, rows: sortedTracks,
+          play: i => onplayTrack(sortedTracks[i], i, sortedTracks),
+          playGroup: rows => onplayTrack(rows[0], 0, rows),
+        }}
         class="scroll-none min-h-0 flex-1 overflow-y-auto pb-6 pr-[22px] @max-[680px]:overflow-visible"
         onpointerdown={() => smoothScroll.stop()}
         ontouchstart={() => smoothScroll.stop()}
@@ -452,12 +458,13 @@
                   ? 'bg-selected'
                   : 'hover:bg-row-hover'}"
                 oncontextmenu={(e) => openTrackMenu(e, track)}
+                data-track-index={i}
               >
                 <button
                   class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-sm text-left focus-visible:ring-2 focus-visible:ring-focus"
-                  onclick={() => onplayTrack(track, i, sortedTracks)}
+                  data-pick
                 >
-                  <span class="group/cover relative size-10 shrink-0 overflow-hidden rounded-[4px]">
+                  <span data-play class="group/cover relative size-10 shrink-0 overflow-hidden rounded-[4px]">
                     <Cover id={track.coverId} src={track.imageUrl ?? ""} size={40} radius={0} class="block" />
                     <span
                       class="pointer-events-none absolute inset-0 grid place-items-center bg-black/50 text-fg opacity-0 transition-opacity group-hover/cover:opacity-100"

@@ -5,7 +5,43 @@ import QueueIcon from "phosphor-svelte/lib/QueueIcon";
 import RowsPlusBottomIcon from "phosphor-svelte/lib/RowsPlusBottomIcon";
 import { FLAG_LIKEABLE, FLAG_PLAYABLE, type Album, type Playlist, type Track } from "../types";
 import { menuItemsFor, type MenuDeps } from "./menu-items";
-import type { MenuTarget } from "./context-menu.svelte";
+import { activateMenuItem, type MenuTarget } from "./context-menu.svelte";
+
+it("keeps selection until a More action is chosen, including playlist submenus", () => {
+  let cleared = false;
+  const items = menuItemsFor({
+    kind:"track", label:"Group", id:"a", libraryId:"lib", selection:[track(), track()],
+    moreOnly:true,
+  }, deps({playlists:[playlist()]}));
+  expect(items.map(item => item.label)).not.toContain("Play selected");
+  expect(items.map(item => item.label)).not.toContain("Add to queue");
+  const add = items.find(item => item.label === "Add to playlist")!;
+  const clear = () => { cleared = true; };
+  activateMenuItem(add, clear);
+  expect(cleared).toBe(false);
+  activateMenuItem(add.submenu!.items[0], clear);
+  expect(cleared).toBe(true);
+});
+
+it("offers bulk caching only when the host supports it", () => {
+  const target: MenuTarget = {
+    kind: "track", label: "Group", id: "a", libraryId: "lib",
+    selection: [track({ref: "ytm:lib:a"}), track()],
+  };
+  const labels = (options: MenuDeps) => menuItemsFor(target, options).map(item => item.label);
+  expect(labels(deps())).not.toContain("Cache");
+  expect(labels(deps({cache: () => {}}))).toContain("Cache");
+});
+
+it("plays selected occurrences in order, omitting unavailable tracks", () => {
+  let played: string[] = [];
+  const items = menuItemsFor({
+    kind: "track", label: "Group", id: "a", libraryId: "lib",
+    selection: [track({ref:"a"}), track({flags:0}), track({ref:"b"}), track({ref:"a"})],
+  }, deps({play: refs => played = refs}));
+  for (const item of items) if (item.kind === "item" && item.label === "Play selected") item.run?.();
+  expect(played).toEqual(["a","b","a"]);
+});
 
 function track(over: Partial<Track> = {}): Track {
   return {

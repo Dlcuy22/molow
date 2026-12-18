@@ -700,3 +700,10 @@ body {
     animation: none;
   }
 }
+[data-track-index] {
+  user-select: none;
+}
+[data-track-index][data-picked] {
+  background-color: color-mix(in srgb, var(--color-accent) 18%, transparent);
+  box-shadow: inset 3px 0 var(--color-accent);
+}

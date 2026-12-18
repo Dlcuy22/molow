@@ -11,6 +11,7 @@
 
 <script lang="ts">
   import { tick } from "svelte";
+  import { trackList } from "../lib/track-selection";
   import { fade, scale } from "svelte/transition";
   import { flip } from "svelte/animate";
   import { cubicIn, cubicOut } from "svelte/easing";
@@ -882,6 +883,34 @@
     };
   });
 
+  const selectionRows = $derived(filter === "history" ? historyEntries.map(historyEntryToTrack) : displayedTracks);
+  async function fullList(): Promise<Track[]> {
+    if (filter !== "history") {
+      if (tracksCursor && !isSearchingTracks) {
+        await onloadMoreTracks(tracksTotal);
+        await tick();
+      }
+      return displayedTracks;
+    }
+    const id = library?.id ?? "";
+    const entries = [...historyEntries];
+    while (entries.length < historyTotal) {
+      const page = await onloadHistory(id, 200, entries.length);
+      if (!page.entries.length) break;
+      entries.push(...page.entries);
+    }
+    return entries.map(historyEntryToTrack);
+  }
+
+  async function playRow(index: number, track: Track) {
+    try {
+      const rows = await fullList();
+      if (rows[index]?.ref === track.ref) onplayPlaylistTrack(track, index, rows);
+    } catch (error) {
+      showToast({key:"load-list", kind:"message", label:String(error), icon:WarningCircle});
+    }
+  }
+
   function handleLikeTrackRow(track: Track, nextLiked: boolean) {
     if (remoteSearchTracks.length > 0) {
       remoteSearchTracks = remoteSearchTracks.map((row) =>
@@ -1245,6 +1274,14 @@
     <div
       id="library-page-list"
       bind:this={scroller}
+      use:trackList={{
+        scope: `${library?.id}:${filter}:${trimmedTrackQuery}`,
+        rows: selectionRows,
+        total: filter === "history" ? historyTotal : effectiveTracksTotal,
+        all: fullList,
+        play: i => playRow(i, selectionRows[i]),
+        playGroup: rows => onplayPlaylistTrack(rows[0], 0, rows),
+      }}
       class="scroll-none h-full overflow-y-auto px-6 pb-6"
       onscroll={handleScrollerScroll}
       onpointerdown={() => smoothScroll.stop()}
@@ -1419,12 +1456,13 @@
                           ? 'bg-fg/[0.07]'
                           : 'hover:bg-row-hover'}"
                           style="height: {TRACK_ROW_HEIGHT}px;"
+                          data-track-index={rowIndex}
                           oncontextmenu={(e) => openTrackMenu(e, track)}
                         >
                           <button
                             type="button"
                             class="grid min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-sm py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {trackRowCols}"
-                            onclick={() => onplay(track)}
+                            data-pick
                           >
                             <span
                               class="pr-2 text-right text-[12px] tabular-nums {active
@@ -1435,7 +1473,7 @@
                             </span>
 
                             <span class="flex min-w-0 items-center gap-3">
-                              <span class="group/cover relative size-10 shrink-0 overflow-hidden rounded-[4px]">
+                              <span data-play class="group/cover relative size-10 shrink-0 overflow-hidden rounded-[4px]">
                                 <Cover id={track.coverId} src={track.imageUrl ?? ""} size={40} radius={0} class="block" />
                                 <span
                                   class="pointer-events-none absolute inset-0 grid place-items-center bg-black/50 text-fg opacity-0 transition-opacity group-hover/cover:opacity-100"
@@ -1536,7 +1574,7 @@
                             type="button"
                             tabindex="-1"
                             class="w-[60px] shrink-0 cursor-pointer text-right text-[12px] tabular-nums text-muted"
-                            onclick={() => onplay(track)}
+                            data-pick
                           >
                             {track.durationMs > 0 ? formatTime(track.durationMs) : "--:--"}
                           </button>
@@ -1595,7 +1633,8 @@
                   style="transform: translateY({virtualHistoryWindow.offsetY}px);"
                   role="list"
                 >
-                  {#each visibleHistoryEntries as entry (entry.id)}
+                  {#each visibleHistoryEntries as entry, localIndex (entry.id)}
+                    {@const historyIndex = virtualHistoryWindow.startIndex + localIndex}
                     {@const track = historyEntryToTrack(entry)}
                     {@const active = currentPath !== "" && entry.ref === currentPath}
                     {@const ytmArtistClickable = Boolean(onopenTrackArtist && entry.ref.startsWith("ytm:") && entry.artist)}
@@ -1604,14 +1643,15 @@
                         ? 'bg-fg/[0.07]'
                         : 'hover:bg-row-hover'}"
                       style="height: 52px;"
+                      data-track-index={historyIndex}
                       oncontextmenu={(e) => openTrackMenu(e, track)}
                     >
                       <button
                         type="button"
                         class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                        onclick={() => onplay(track)}
+                        data-pick
                       >
-                        <span class="group/cover relative size-10 shrink-0 overflow-hidden rounded-[4px]">
+                        <span data-play class="group/cover relative size-10 shrink-0 overflow-hidden rounded-[4px]">
                           <Cover id={entry.coverId} src={entry.imageUrl ?? ""} size={40} radius={0} class="block" />
                           <span
                             class="pointer-events-none absolute inset-0 grid place-items-center bg-black/50 text-fg opacity-0 transition-opacity group-hover/cover:opacity-100"

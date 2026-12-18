@@ -72,6 +72,24 @@ it("offers one cache action based on current availability each time the menu ope
   expect(await actions("/song.mp3")).toEqual([]);
 });
 
+it("offers grouped cache action for selected remote tracks", async () => {
+  const rows = menuItemsFor(
+    {
+      kind: "track",
+      label: "Group",
+      id: "group",
+      libraryId: "lib",
+      selection: [track({ref: "ytm:a"}), track({ref: "ytm:b"})],
+    },
+    deps({
+      cachedRefs: async refs => refs.slice(0, 1),
+      cache: () => {},
+    }),
+  );
+  const resolved = await Promise.all(rows.map(row => row.resolve?.() ?? row));
+  expect(resolved.map(row => row.label)).toContain("Download");
+});
+
 it("caches only missing remote tracks in a partially cached playlist", async () => {
   const calls: [string[], boolean][] = [];
   const rows = menuItemsFor(

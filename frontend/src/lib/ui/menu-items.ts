@@ -498,6 +498,9 @@ export function menuItemsFor(target: MenuTarget, deps: MenuDeps): MenuItem[] {
         });
       }
     }
+    if (refs.length) {
+      items.push(...offlineItems(deps, async () => refs, true));
+    }
     return items;
   }
   switch (target.kind) {

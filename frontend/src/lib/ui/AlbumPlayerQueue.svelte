@@ -713,6 +713,7 @@
                       class="flex h-[52px] w-full shrink-0 cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left transition-colors hover:bg-fg/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                       data-track-index={i}
                       data-pick
+                      data-play
                       oncontextmenu={(e) => openRowMenu(e, row, "upNextTrack")}
                     >
                       <span class="relative shrink-0">

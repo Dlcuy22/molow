@@ -117,6 +117,7 @@
           onmouseenter={() => (selected = i)}
           data-track-index={i}
           data-pick
+          data-play
           oncontextmenu={(e) =>
             openContextMenu(e, {
               kind: "track",

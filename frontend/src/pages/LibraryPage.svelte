@@ -902,15 +902,6 @@
     return entries.map(historyEntryToTrack);
   }
 
-  async function playRow(index: number, track: Track) {
-    try {
-      const rows = await fullList();
-      if (rows[index]?.ref === track.ref) onplayPlaylistTrack(track, index, rows);
-    } catch (error) {
-      showToast({key:"load-list", kind:"message", label:String(error), icon:WarningCircle});
-    }
-  }
-
   function handleLikeTrackRow(track: Track, nextLiked: boolean) {
     if (remoteSearchTracks.length > 0) {
       remoteSearchTracks = remoteSearchTracks.map((row) =>
@@ -1279,7 +1270,7 @@
         rows: selectionRows,
         total: filter === "history" ? historyTotal : effectiveTracksTotal,
         all: fullList,
-        play: i => playRow(i, selectionRows[i]),
+        play: i => onplay(selectionRows[i]),
         playGroup: rows => onplayPlaylistTrack(rows[0], 0, rows),
       }}
       class="scroll-none h-full overflow-y-auto px-6 pb-6"

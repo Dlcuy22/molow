@@ -17,7 +17,7 @@ export interface MenuDeps {
   playlists: Playlist[];
   next: (refs: string[]) => void;
   cache?: (refs: string[], remove: boolean) => void;
-  cachedRefs?: (refs: string[]) => Promise<string[]>;
+  cachedRefs?: (refs: string[], protectedOnly: boolean) => Promise<string[]>;
   last: (refs: string[]) => void;
   like: (track: Track, liked: boolean) => void;
   likeMany?: (tracks: Track[], liked: boolean) => void;
@@ -96,22 +96,22 @@ function addToPlaylistItem(refs: string[], deps: MenuDeps, disabled = false): Me
   };
 }
 
-function offlineItems(deps: MenuDeps, refs: () => Promise<string[]>): MenuItem[] {
+function offlineItems(deps: MenuDeps, refs: () => Promise<string[]>, group = false): MenuItem[] {
   const { cache, cachedRefs } = deps;
   if (!cache || !cachedRefs) return [];
   return [{
-    kind: "item", label: "Checking cache…", disabled: true,
+    kind: "item", label: "Checking downloads…", disabled: true,
     resolve: async () => {
-      const unavailable: MenuItem = { kind: "item", label: "Cache unavailable", disabled: true };
+      const unavailable: MenuItem = { kind: "item", label: "Download unavailable", disabled: true };
       try {
         const remote = (await refs()).filter(ref => /^(ytm|navidrome):/.test(ref));
         if (!remote.length) return unavailable;
-        const saved = new Set(await cachedRefs(remote));
+        const saved = new Set(await cachedRefs(remote, group));
         const missing = remote.filter(ref => !saved.has(ref));
         const remove = missing.length === 0;
         return {
           kind: "item",
-          label: remove ? "Remove cache" : "Cache",
+          label: remove ? "Remove download" : "Download",
           run: () => cache(remove ? remote : missing, remove),
         };
       } catch {
@@ -211,7 +211,7 @@ function catalogueItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
     },
   ];
   if (deps.libraryKindFor?.(album.libraryId) !== "local") {
-    items.push(...offlineItems(deps, () => deps.albumRefs(album)));
+    items.push(...offlineItems(deps, () => deps.albumRefs(album), true));
   }
   if (canPin) {
     items.push(
@@ -256,7 +256,7 @@ function playlistItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
 
   const isLocal = deps.libraryKindFor?.(list.libraryId) === "local";
   if (!empty && !list.sourcePath) {
-    queueRows.splice(-1, 0, ...offlineItems(deps, () => deps.playlistRefs(list)));
+    queueRows.splice(-1, 0, ...offlineItems(deps, () => deps.playlistRefs(list), true));
   }
   const hasWatchedSource = isLocal && (Boolean(list.sourcePath) || Boolean(list.remoteId));
   const watchRow: MenuItem[] = hasWatchedSource

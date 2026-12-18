@@ -355,6 +355,8 @@ func (s *Store) Protect(key string) error {
 	return nil
 }
 
+var ErrInUse = errors.New("track is in use")
+
 func (s *Store) Remove(key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -363,7 +365,7 @@ func (s *Store) Remove(key string) error {
 		return nil
 	}
 	if s.inUse[key] > 0 {
-		return errors.New("track is in use")
+		return ErrInUse
 	}
 	if err := os.Remove(s.entryPath(elem.Value.(*entry))); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err

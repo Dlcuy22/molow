@@ -26,10 +26,15 @@ func trackTransfer(ctx context.Context, tracker *trackcache.StreamTracker, ref s
 	tracker.Track(ref, b)
 }
 
-func (s *PlayerService) CachedTrackRefs(refs []string) []string {
+func (s *PlayerService) CachedTrackRefs(refs []string, protectedOnly bool) []string {
 	cached := make([]string, 0, len(refs))
 	for _, ref := range refs {
 		if key := cacheKeyFor(ref); key != "" && s.tracks.Has(key) {
+			if protectedOnly {
+				if meta, ok := s.tracks.Meta(key); !ok || !meta.Protected {
+					continue
+				}
+			}
 			cached = append(cached, ref)
 		}
 	}
@@ -67,11 +72,11 @@ func (s *PlayerService) changeCopies(refs []string, remove bool) error {
 		id = s.activeLibraryIDValue()
 	}
 	activity := ActivityEvent{
-		ID: "cache:" + id, LibraryID: id, Kind: "cache", Title: "Caching tracks",
+		ID: "cache:" + id, LibraryID: id, Kind: "cache", Title: "Downloading tracks",
 		State: "running", Total: len(pending),
 	}
 	if remove {
-		activity.Title = "Removing cached tracks"
+		activity.Title = "Removing downloads"
 	}
 	s.offlineMu.Lock()
 	defer s.offlineMu.Unlock()
@@ -86,7 +91,9 @@ func (s *PlayerService) changeCopies(refs []string, remove bool) error {
 		} else {
 			err = s.saveCopy(ref, key)
 		}
-		if err != nil {
+		if errors.Is(err, trackcache.ErrInUse) {
+			failures = append(failures, errors.New("Cannot remove while track is playing"))
+		} else if err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", ref, err))
 		}
 	}
@@ -94,7 +101,7 @@ func (s *PlayerService) changeCopies(refs []string, remove bool) error {
 	activity.State = "done"
 	activity.Detail = "Downloads saved or in progress"
 	if remove {
-		activity.Detail = "Cache removed"
+		activity.Detail = "Download removed"
 	}
 	err := errors.Join(failures...)
 	if err != nil {

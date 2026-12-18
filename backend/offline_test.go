@@ -35,7 +35,7 @@ func TestOfflineDownloadAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	refs := []string{"ytm:offline1", "navidrome:" + lib.ID + ":song"}
-	if got := s.CachedTrackRefs(refs); len(got) != 0 {
+	if got := s.CachedTrackRefs(refs, false); len(got) != 0 {
 		t.Fatalf("before download: %v", got)
 	}
 	_ = s.tracks.SetMaxBytes(0)
@@ -43,7 +43,7 @@ func TestOfflineDownloadAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv.Close()
-	if got := s.CachedTrackRefs(append(refs, "ytm:missing", "/song.mp3")); len(got) != 2 || got[0] != refs[0] || got[1] != refs[1] {
+	if got := s.CachedTrackRefs(append(refs, "ytm:missing", "/song.mp3"), true); len(got) != 2 || got[0] != refs[0] || got[1] != refs[1] {
 		t.Fatalf("cached refs: %v", got)
 	}
 	for _, ref := range refs {
@@ -86,6 +86,18 @@ func TestOfflinePromotion(t *testing.T) {
 	s := &PlayerService{tracks: store}
 	for key, ref := range map[string]string{"song": "ytm:lib:song", navidromeStableHash("navidrome:lib:song"): "navidrome:lib:song"} {
 		commitCachedTrack(t, store, dir, key, trackcache.Meta{Ref: ref})
+		if len(s.CachedTrackRefs([]string{ref}, false)) != 1 || len(s.CachedTrackRefs([]string{ref}, true)) != 0 {
+			t.Fatal("automatic copy must be removable but not protected")
+		}
+		r, _, ok := store.Get(key)
+		if !ok {
+			t.Fatal("missing copy")
+		}
+		err := s.RemoveCachedTracks([]string{ref})
+		r.Close()
+		if err == nil || err.Error() != "Cannot remove while track is playing" {
+			t.Fatalf("playing track removal: %v", err)
+		}
 		if err := s.CacheTracks([]string{ref}); err != nil {
 			t.Fatal(err)
 		}

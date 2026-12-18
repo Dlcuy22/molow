@@ -107,8 +107,8 @@ export function CacheTracks(refs: string[] | null): $CancellablePromise<void> {
     return $Call.ByID(1608447241, refs);
 }
 
-export function CachedTrackRefs(refs: string[] | null): $CancellablePromise<string[] | null> {
-    return $Call.ByID(346873116, refs);
+export function CachedTrackRefs(refs: string[] | null, protectedOnly: boolean): $CancellablePromise<string[] | null> {
+    return $Call.ByID(346873116, refs, protectedOnly);
 }
 
 /**

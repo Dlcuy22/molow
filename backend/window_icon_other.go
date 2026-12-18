@@ -1,4 +1,4 @@
-//go:build !linux || server || !cgo || gtk3
+//go:build !linux || server || (!cgo && !purego) || gtk3
 
 package backend
 

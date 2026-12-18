@@ -12,12 +12,12 @@
   let {
     left = 12,
     onclose = () => {},
-    onplay = (_rows: Track[], _index: number) => {},
+    onplay = (_t: Track) => {},
     onopenArtist,
   }: {
     left?: number;
     onclose?: () => void;
-    onplay?: (rows: Track[], index: number) => void;
+    onplay?: (t: Track) => void;
     onopenArtist?: (t: Track) => void;
   } = $props();
 
@@ -59,7 +59,7 @@
       selected = Math.max(0, selected - 1);
     } else if (e.key === "Enter" && results[selected]) {
       e.preventDefault();
-      onplay(results, selected);
+      onplay(results[selected]);
       onclose();
     }
   }
@@ -111,7 +111,7 @@
           class:bg-selected={i === selected}
           onmouseenter={() => (selected = i)}
           onclick={() => {
-            onplay(results, i);
+            onplay(row);
             onclose();
           }}
           oncontextmenu={(e) =>

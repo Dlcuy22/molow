@@ -1419,8 +1419,9 @@
         <SearchOverlay
           left={12}
           onclose={() => (searchOpen = false)}
-          onplay={(rows, index) => {
-            playPlaylistTracks(rows, index);
+          onplay={(t) => {
+            playlistPlayback = null;
+            void playTrack(t);
             searchOpen = false;
           }}
           onopenArtist={(t) => openYtmArtistFromTrack(t.ref, t.artist)}

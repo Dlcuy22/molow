@@ -1658,19 +1658,42 @@ func (s *PlayerService) AddToPlaylist(libraryID, playlistID string, refs []strin
 	if err != nil {
 		return err
 	}
-	if len(refs) == 1 && s.libStore != nil && !isYTMRef(refs[0]) {
-		if has, err := s.libStore.PlaylistHasTrack(playlistID, refs[0]); err == nil && has {
-			if lists, err := s.libStore.Playlists(libraryID); err == nil {
+	store, _ := s.libraryStore()
+	seen := make(map[string]bool)
+	pending := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		key := ref
+		if _, ytmPlaylist := writer.(*ytmSource); ytmPlaylist && isYTMRef(ref) {
+			key = library.ScopedRemoteRef(library.KindYTM, libraryID, ytmID(ref))
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if store != nil {
+			has, err := store.PlaylistHasTrack(playlistID, key)
+			if err != nil {
+				return err
+			}
+			if has {
+				continue
+			}
+		}
+		pending = append(pending, ref)
+	}
+	if len(pending) == 0 {
+		if store != nil {
+			if lists, err := store.Playlists(libraryID); err == nil {
 				for _, pl := range lists {
 					if pl.ID == playlistID && pl.Name != "" {
 						return fmt.Errorf("library: already in %q", pl.Name)
 					}
 				}
 			}
-			return fmt.Errorf("library: already in that playlist")
 		}
+		return fmt.Errorf("library: already in that playlist")
 	}
-	if err := writer.AddToPlaylist(s.ctx, playlistID, refs); err != nil {
+	if err := writer.AddToPlaylist(s.ctx, playlistID, pending); err != nil {
 		return err
 	}
 	s.refreshPlaylistCover(playlistID)

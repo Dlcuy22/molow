@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { trackList } from "../track-selection";
   import ArrowLeft from "phosphor-svelte/lib/ArrowLeft";
   import CaretLeft from "phosphor-svelte/lib/CaretLeft";
   import Heart from "phosphor-svelte/lib/Heart";
@@ -108,6 +109,11 @@
 <div
   id="ytm-artist-scroll"
   bind:this={scrollEl}
+  use:trackList={{
+    scope: artist?.name ?? "", rows: topSongs,
+    play: i => onplayTrack(topSongs[i], i, topSongs),
+    playGroup: rows => onplayTrack(rows[0], 0, rows),
+  }}
   class="scroll-none flex h-full min-h-0 flex-col overflow-y-auto pb-10"
   onpointerdown={() => smoothScroll.stop()}
   ontouchstart={() => smoothScroll.stop()}
@@ -293,13 +299,14 @@
                   ? 'bg-selected'
                   : 'hover:bg-row-hover'}"
                 oncontextmenu={(e) => openTrackMenu(e, track)}
+                data-track-index={i}
               >
                 <button
                   type="button"
                   class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                  onclick={() => onplayTrack(track, i, topSongs)}
+                  data-pick
                 >
-                  <span class="group/cover relative size-9 shrink-0 overflow-hidden rounded-[4px]">
+                  <span data-play class="group/cover relative size-9 shrink-0 overflow-hidden rounded-[4px]">
                     <Cover
                       id={track.coverId}
                       src={track.imageUrl ?? ""}

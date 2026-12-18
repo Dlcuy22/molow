@@ -5,7 +5,50 @@ import QueueIcon from "phosphor-svelte/lib/QueueIcon";
 import RowsPlusBottomIcon from "phosphor-svelte/lib/RowsPlusBottomIcon";
 import { FLAG_LIKEABLE, FLAG_PLAYABLE, type Album, type Playlist, type Track } from "../types";
 import { menuItemsFor, type MenuDeps } from "./menu-items";
-import type { MenuTarget } from "./context-menu.svelte";
+import { activateMenuItem, type MenuTarget } from "./context-menu.svelte";
+
+it("keeps selection until a More action is chosen, including playlist submenus", () => {
+  let cleared = false;
+  const items = menuItemsFor({
+    kind:"track", label:"Group", id:"a", libraryId:"lib", selection:[track(), track()],
+    moreOnly:true,
+  }, deps({playlists:[playlist()]}));
+  expect(items.map(item => item.label)).not.toContain("Play selected");
+  expect(items.map(item => item.label)).not.toContain("Add to queue");
+  const add = items.find(item => item.label === "Add to playlist")!;
+  const clear = () => { cleared = true; };
+  activateMenuItem(add, clear);
+  expect(cleared).toBe(false);
+  activateMenuItem(add.submenu!.items[0], clear);
+  expect(cleared).toBe(true);
+});
+
+it("offers only applicable bulk likes and limits each action to 50 distinct changes", () => {
+  const calls: string[][] = [];
+  const actions = (selection: Track[]) => menuItemsFor(
+    {kind:"track", label:"Group", id:"a", libraryId:"lib", selection},
+    deps({likeMany: rows => calls.push(rows.map(row => row.ref))}),
+  ).filter(row => /^(Like|Unlike)/.test(row.label ?? ""));
+  const a = track({ref:"a"});
+  const b = track({ref:"b", liked:true});
+  expect(actions([a]).map(row => row.label)).toEqual(["Like"]);
+  expect(actions([b]).map(row => row.label)).toEqual(["Unlike"]);
+  actions([a, a, b, track({flags:FLAG_PLAYABLE})]).forEach(row => row.run?.());
+  expect(calls).toEqual([["a"], ["b"]]);
+  const rows = Array.from({length:51}, (_, i) => track({ref:String(i)}));
+  expect(actions(rows)[0].disabled).toBe(true);
+  expect(actions(rows.slice(1))[0].disabled).toBeFalsy();
+});
+
+it("plays selected occurrences in order, omitting unavailable tracks", () => {
+  let played: string[] = [];
+  const items = menuItemsFor({
+    kind: "track", label: "Group", id: "a", libraryId: "lib",
+    selection: [track({ref:"a"}), track({flags:0}), track({ref:"b"}), track({ref:"a"})],
+  }, deps({play: refs => played = refs}));
+  for (const item of items) if (item.kind === "item" && item.label === "Play selected") item.run?.();
+  expect(played).toEqual(["a","b","a"]);
+});
 
 function track(over: Partial<Track> = {}): Track {
   return {

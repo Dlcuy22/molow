@@ -8,7 +8,7 @@ import MusicNotesPlusIcon from "phosphor-svelte/lib/MusicNotesPlusIcon";
 import QueueIcon from "phosphor-svelte/lib/QueueIcon";
 import RowsPlusBottomIcon from "phosphor-svelte/lib/RowsPlusBottomIcon";
 import Trash from "phosphor-svelte/lib/Trash";
-import { FLAG_LIKEABLE, FLAG_PLAYABLE, type Album, type Playlist, type Track } from "../types";
+import { FLAG_LIKEABLE, FLAG_PLAYABLE, MAX_BATCH_LIKES, type Album, type Playlist, type Track } from "../types";
 import type { LibraryAuthStatus } from "../auth";
 import type { MenuItem, MenuTarget } from "./context-menu.svelte";
 
@@ -18,6 +18,7 @@ export interface MenuDeps {
   next: (refs: string[]) => void;
   last: (refs: string[]) => void;
   like: (track: Track, liked: boolean) => void;
+  likeMany?: (tracks: Track[], liked: boolean) => void;
   addToPlaylist: (playlistID: string, refs: string[]) => void;
   removeFromPlaylist?: (playlist: Playlist, refs: string[]) => void;
   createPlaylistWithTracks?: (refs: string[]) => void;
@@ -433,6 +434,36 @@ function queueEmptyItems(deps: MenuDeps): MenuItem[] {
 }
 
 export function menuItemsFor(target: MenuTarget, deps: MenuDeps): MenuItem[] {
+  if (target.selection) {
+    const tracks = target.selection.filter(t => t.ref && (t.flags & FLAG_PLAYABLE));
+    const refs = target.selectedRefs ?? tracks.map(t => t.ref);
+    const items: MenuItem[] = [];
+    if (refs.length) {
+      if (!target.moreOnly) items.push({ kind:"item", label:"Play selected", run:() => deps.play(refs) });
+      items.push({ kind:"item", label:"Play next", run:() => deps.next(refs) });
+      if (!target.moreOnly) items.push({ kind:"item", label:"Add to queue", run:() => deps.last(refs) });
+      const add = addToPlaylistItem(refs, deps);
+      if (add) items.push(add);
+    }
+    const { likeMany } = deps;
+    if (likeMany) {
+      const eligible = tracks.filter(t => t.libraryId && (t.flags & FLAG_LIKEABLE));
+      const unique = [...new Map(eligible.map(t => [t.ref, t])).values()];
+      for (const liked of [true, false]) {
+        const changes = unique.filter(t => t.liked !== liked);
+        if (!changes.length) continue;
+        const label = liked ? "Like" : "Unlike";
+        const disabled = changes.length > MAX_BATCH_LIKES;
+        items.push({
+          kind: "item",
+          label: disabled ? `${label} (max ${MAX_BATCH_LIKES})` : label,
+          disabled,
+          run: disabled ? undefined : () => likeMany(changes, liked),
+        });
+      }
+    }
+    return items;
+  }
   switch (target.kind) {
     case "track":
       return trackItems(target, deps);

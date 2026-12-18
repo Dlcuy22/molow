@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { trackList } from "../track-selection";
   import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
   import { fly } from "svelte/transition";
   import { cubicInOut } from "svelte/easing";
@@ -95,6 +96,10 @@
   <div
     id="search-results-scroll"
     bind:this={scrollEl}
+    use:trackList={{
+      scope: query, rows: results,
+      play: i => { onplay(results[i]); onclose(); },
+    }}
     class="scroll-none h-[254px] overflow-y-auto p-2"
   >
     {#if query.trim() === ""}
@@ -105,15 +110,14 @@
       <h3 class="px-2 pb-1 pt-1 text-[10px] font-medium uppercase tracking-[0.06em] text-muted">
         Songs
       </h3>
-      {#each results as row, i (row.ref)}
+      {#each results as row, i (row.ref + ":" + i)}
         <button
           class="flex h-11 w-full items-center gap-2 rounded-md pl-2 pr-2 text-left"
           class:bg-selected={i === selected}
           onmouseenter={() => (selected = i)}
-          onclick={() => {
-            onplay(row);
-            onclose();
-          }}
+          data-track-index={i}
+          data-pick
+          data-play
           oncontextmenu={(e) =>
             openContextMenu(e, {
               kind: "track",

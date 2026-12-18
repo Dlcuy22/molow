@@ -899,6 +899,10 @@ export function SetLiked(libraryID: string, ref: string, liked: boolean): $Cance
     return $Call.ByID(2942672408, libraryID, ref, liked);
 }
 
+export function SetLikedBatch(queue: $models.LikeTarget[] | null, liked: boolean): $CancellablePromise<string[] | null> {
+    return $Call.ByID(667347056, queue, liked);
+}
+
 /**
  * SetLyricsProviderOrder persists a custom provider priority order and updates
  * the active preset to "custom" unless the resulting order matches a preset.

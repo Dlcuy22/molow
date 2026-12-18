@@ -5,6 +5,7 @@ const libraryFeedCall = vi.fn();
 const librarySearchCall = vi.fn();
 const playlistsCall = vi.fn();
 const setLikedCall = vi.fn();
+const batchCall = vi.fn();
 
 vi.mock("../../bindings/github.com/dlcuy22/molow/backend", () => ({
   PlayerService: {
@@ -14,6 +15,7 @@ vi.mock("../../bindings/github.com/dlcuy22/molow/backend", () => ({
       librarySearchCall(id, query, limit),
     Playlists: (id: string) => playlistsCall(id),
     SetLiked: (id: string, ref: string, liked: boolean) => setLikedCall(id, ref, liked),
+    SetLikedBatch: (...args: unknown[]) => batchCall(...args),
   },
 }));
 
@@ -28,6 +30,7 @@ import {
   searchLibraryTracks,
   searchPage,
   setLiked,
+  setLikedBatch,
 } from "./library";
 
 function makeTrackPage(offset: number, count: number, total: number, year = 0) {
@@ -260,6 +263,23 @@ describe("loadMoreLibraryTracks", () => {
     expect(libraryFeedCall).toHaveBeenCalledTimes(3);
     expect(get(libraryPage).shelves[0]?.items).toHaveLength(150);
     expect(get(libraryPage).shelves[0]?.cursor).toBe("");
+  });
+
+  it("patches a batch once, rolls back failed refs and refreshes home once", async () => {
+    playlistsCall.mockResolvedValue([]);
+    libraryFeedCall.mockResolvedValue(makeTrackPage(0, 2, 2));
+    await loadLibrary("tracks");
+    libraryFeedCall.mockClear();
+    batchCall.mockResolvedValue(["local:1"]);
+    const states: boolean[][] = [];
+    const stop = libraryPage.subscribe(page => states.push(page.shelves[0].items.map(t => t.liked)));
+    const rows = get(libraryPage).shelves[0].items;
+    expect(await setLikedBatch(rows, true)).toBe(1);
+    stop();
+    expect(states).toEqual([[false,false], [true,true], [true,false]]);
+    expect(batchCall).toHaveBeenCalledTimes(1);
+    expect(libraryFeedCall).toHaveBeenCalledTimes(1);
+    expect(setLikedCall).not.toHaveBeenCalled();
   });
 
   it("updates liked state in place without truncating paginated tracks", async () => {

@@ -5,6 +5,7 @@
   import Check from "phosphor-svelte/lib/Check";
   import MagnifyingGlassIcon from "phosphor-svelte/lib/MagnifyingGlassIcon";
   import {
+    activateMenuItem,
     closeContextMenu,
     computeMenuPosition,
     contextMenu,
@@ -21,11 +22,13 @@
   let {
     target,
     items,
+    onaction,
     iconSize = DEFAULT_ICON_SIZE,
     iconWeight,
   }: {
     target: MenuTarget;
     items: MenuItem[];
+    onaction?: () => void;
     iconSize?: number | string;
     iconWeight?: IconWeight;
   } = $props();
@@ -323,9 +326,7 @@
       void focusSubmenuStart();
       return;
     }
-    const run = row.run;
-    closeContextMenu(true);
-    run?.();
+    activateMenuItem(row, onaction);
   }
 </script>
 
@@ -454,12 +455,7 @@
           : 'hover:bg-hover focus:bg-hover'}"
         role="menuitem"
         aria-disabled={action.disabled ? "true" : undefined}
-        onclick={() => {
-          if (action.disabled) return;
-          const run = action.run;
-          closeContextMenu(true);
-          run?.();
-        }}
+        onclick={() => activateMenuItem(action, onaction)}
       >
         {#if action.icon}
           {@const ActionIcon = action.icon}
@@ -502,12 +498,7 @@
             class:text-disabled={sub.disabled}
             role="menuitem"
             aria-disabled={sub.disabled ? "true" : undefined}
-            onclick={() => {
-              if (sub.disabled) return;
-              const run = sub.run;
-              closeContextMenu(true);
-              run?.();
-            }}
+            onclick={() => activateMenuItem(sub, onaction)}
           >
             <span class="min-w-0 flex-1 truncate">{sub.label}</span>
             {#if sub.hint}

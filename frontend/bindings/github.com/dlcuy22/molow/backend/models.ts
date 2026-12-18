@@ -230,6 +230,11 @@ export interface HistoryResult {
     "total": number;
 }
 
+export interface LikeTarget {
+    "libraryId": string;
+    "ref": string;
+}
+
 /**
  * LibraryAuthStatus summarizes authentication and health state for one remote
  * library row shown in Settings -> Integration and context menus.

@@ -23,14 +23,21 @@ it("keeps selection until a More action is chosen, including playlist submenus",
   expect(cleared).toBe(true);
 });
 
-it("offers bulk caching only when the host supports it", () => {
-  const target: MenuTarget = {
-    kind: "track", label: "Group", id: "a", libraryId: "lib",
-    selection: [track({ref: "ytm:lib:a"}), track()],
-  };
-  const labels = (options: MenuDeps) => menuItemsFor(target, options).map(item => item.label);
-  expect(labels(deps())).not.toContain("Cache");
-  expect(labels(deps({cache: () => {}}))).toContain("Cache");
+it("offers only applicable bulk likes and limits each action to 50 distinct changes", () => {
+  const calls: string[][] = [];
+  const actions = (selection: Track[]) => menuItemsFor(
+    {kind:"track", label:"Group", id:"a", libraryId:"lib", selection},
+    deps({likeMany: rows => calls.push(rows.map(row => row.ref))}),
+  ).filter(row => /^(Like|Unlike)/.test(row.label ?? ""));
+  const a = track({ref:"a"});
+  const b = track({ref:"b", liked:true});
+  expect(actions([a]).map(row => row.label)).toEqual(["Like"]);
+  expect(actions([b]).map(row => row.label)).toEqual(["Unlike"]);
+  actions([a, a, b, track({flags:FLAG_PLAYABLE})]).forEach(row => row.run?.());
+  expect(calls).toEqual([["a"], ["b"]]);
+  const rows = Array.from({length:51}, (_, i) => track({ref:String(i)}));
+  expect(actions(rows)[0].disabled).toBe(true);
+  expect(actions(rows.slice(1))[0].disabled).toBeFalsy();
 });
 
 it("plays selected occurrences in order, omitting unavailable tracks", () => {

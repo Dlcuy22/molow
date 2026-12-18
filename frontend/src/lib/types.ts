@@ -214,5 +214,6 @@ export interface Accent {
 
 export const FLAG_PLAYABLE = 1 << 0;
 export const FLAG_LIKEABLE = 1 << 1;
+export const MAX_BATCH_LIKES = 50;
 export const FLAG_PLAYLIST_ADDABLE = 1 << 2;
 export const FLAG_SAVED = 1 << 3;

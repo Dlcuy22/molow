@@ -176,6 +176,9 @@ type PlayerService struct {
 	// romanizer owns the lyric dictionary and its load/unload lifecycle.
 	romanizer *romanizer
 
+	likeBatchMu sync.Mutex
+	nextYTMLike time.Time
+
 	// libMu guards the catalogue handle, source registry, active selection, and syncers.
 	libMu           sync.Mutex
 	libStore        *sqlite.Store

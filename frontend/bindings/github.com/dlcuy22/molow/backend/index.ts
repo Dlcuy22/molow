@@ -25,6 +25,7 @@ export type {
     HistoryEntry,
     HistoryResult,
     LibraryAuthStatus,
+    LikeTarget,
     LibraryProgress,
     LogFileClear,
     LyricsCacheClear,

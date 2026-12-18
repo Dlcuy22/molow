@@ -52,6 +52,7 @@
     albumRefs,
     playlistRefs,
     setLiked,
+    setLikedBatch,
     queueNext,
     queueLast,
     queueAndPlayLast,
@@ -767,10 +768,7 @@
     last: (refs) => void queueLast(refs),
     like: (track, liked) => handleLikeTrack(track, liked),
     likeMany: async (tracks, liked) => {
-      let failed = 0;
-      for (const track of tracks) {
-        if (!(await setLiked(track, liked))) failed++;
-      }
+      const failed = await setLikedBatch(tracks, liked);
       if (failed) showToast({key:"bulk-like", kind:"message", label:`${failed} of ${tracks.length} tracks failed`, icon:WarningCircle});
     },
     addToPlaylist: (id, refs) => void addToPlaylist(id, refs),

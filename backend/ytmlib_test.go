@@ -617,6 +617,58 @@ func TestReSignInNormalizesBogusYTMAccountIDAndAllowsEmptyRecordedChannel(t *tes
 	}
 }
 
+func TestLikedBatch(t *testing.T) {
+	for _, stop := range []error{ytm.ErrRateLimited, ytm.ErrSessionExpired, &ytm.InnerTubeError{ResponseCode: 429}} {
+		svc, store := newYTMTestService(t)
+		var calls []string
+		var events []ActivityEvent
+		svc.emitHook = func(name string, data any) {
+			if name == eventActivity {
+				events = append(events, data.(ActivityEvent))
+			}
+		}
+		svc.ytmOpsOverride = func(ops *ytmAccountOps) {
+			ops.setSongLiked = func(_ context.Context, id string, _ ytm.SongLikedStatus) error {
+				calls = append(calls, id)
+				switch id {
+				case "bad":
+					return errors.New("unavailable")
+				case "stop":
+					return stop
+				}
+				return nil
+			}
+		}
+		id, err := svc.ensureYTMLibrary(&Credentials{CookieHeader: "SAPISID=s; SID=id", ChannelID: "UCbatch", Name: "Batch"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.UpsertRemoteTrack(id, library.KindYTM, sqlite.TrackRow{NativeID: "saved", Title: "Saved"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SetLiked(library.ScopedRemoteRef(library.KindYTM, id, "saved"), true); err != nil {
+			t.Fatal(err)
+		}
+		var queue []LikeTarget
+		for _, name := range []string{"saved", "bad", "ok", "stop", "last"} {
+			queue = append(queue, LikeTarget{LibraryID: id, Ref: "ytm:" + name})
+		}
+		if _, err := svc.SetLikedBatch(make([]LikeTarget, 51), true); err == nil {
+			t.Fatal("accepted oversized batch")
+		}
+		failed, err := svc.SetLikedBatch(queue, true)
+		if err != nil || !slices.Equal(failed, []string{"ytm:bad", "ytm:stop", "ytm:last"}) {
+			t.Fatalf("failed refs: %v, %v", failed, err)
+		}
+		if !slices.Equal(calls, []string{"bad", "ok", "stop"}) {
+			t.Fatalf("remote calls: %v", calls)
+		}
+		if len(events) < 3 || events[0].State != "running" || events[len(events)-1].State != "error" {
+			t.Fatalf("progress: %v", events)
+		}
+	}
+}
+
 func TestToggleLikeRoutesToActiveYTMLibraryAndUpsertsTrack(t *testing.T) {
 	svc, store := newYTMTestService(t)
 	svc.ytmMgr.probeCredsFn = func(context.Context, *ytm.Client) error { return nil }

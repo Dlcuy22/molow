@@ -25,6 +25,7 @@ import type {
   Video as GenVideo,
   SpeedItem as GenSpeedItem,
 } from "../../bindings/github.com/dlcuy22/molow/internal/library/models";
+import { MAX_BATCH_LIKES } from "./types";
 import type { Album, Artist, HistoryEntry, HistoryResult, LibraryInfo, Lyrics, Page, Playlist, Shelf, SpeedItem, Track, YtmVideo } from "./types";
 import { connectActivity, upsertActivity } from "./activity";
 import { appSettings, player, sessionState } from "./store";
@@ -637,7 +638,7 @@ function trackRowKey(track: Track): string {
   return `${track.libraryId}\0${track.nativeId}\0${track.ref}`;
 }
 
-function patchPageTracksLiked(page: Page, ref: string, liked: boolean): Page {
+function patchPageTracksLiked(page: Page, refs: Set<string>, liked: boolean): Page {
   let changed = false;
   const shelves = page.shelves.map((shelf) => {
     if (shelf.items.length === 0) {
@@ -645,7 +646,7 @@ function patchPageTracksLiked(page: Page, ref: string, liked: boolean): Page {
     }
     let shelfChanged = false;
     const items = shelf.items.map((row) => {
-      if (row.ref !== ref || row.liked === liked) {
+      if (!refs.has(row.ref) || row.liked === liked) {
         return row;
       }
       shelfChanged = true;
@@ -1586,49 +1587,70 @@ export function defaultShelfAction(refs: string[]): ShelfQueueAction {
   return setting === "next" ? "next" : setting === "clear" ? "clear" : "queue";
 }
 
-/** Writes the explicit target state instead of toggling against stale store state. */
-export async function setLiked(track: Track, liked: boolean): Promise<boolean> {
-  if (track.ref === "") {
-    return false;
-  }
-  const previous = track.liked;
+function patchLikes(refs: Set<string>, liked: boolean, ids: Set<string>) {
   activePlaylistTracks.update((rows) =>
-    rows.map((row) => (row.ref === track.ref ? { ...row, liked } : row)),
+    rows.map((row) => (refs.has(row.ref) ? { ...row, liked } : row)),
   );
-  libraryPage.update((page) => patchPageTracksLiked(page, track.ref, liked));
-  const tracksCacheKey = `${track.libraryId}:tracks`;
-  const cachedTracks = libraryTabCache.get(tracksCacheKey);
-  if (cachedTracks) {
-    libraryTabCache.set(tracksCacheKey, patchPageTracksLiked(cachedTracks, track.ref, liked));
+  libraryPage.update(page => patchPageTracksLiked(page, refs, liked));
+  searchPage.update(page => patchPageTracksLiked(page, refs, liked));
+  for (const id of ids) {
+    const key = `${id}:tracks`;
+    const cached = libraryTabCache.get(key);
+    if (cached) libraryTabCache.set(key, patchPageTracksLiked(cached, refs, liked));
   }
-  try {
-    await PlayerService.SetLiked(track.libraryId, track.ref, liked);
-    if (currentLibraryTab === "tracks" && get(libraryId) === track.libraryId) {
-      const prefix = `${track.libraryId}:`;
+}
+
+async function refreshLikes(ids: Set<string>) {
+  const active = get(libraryId);
+  for (const id of ids) {
+    if (currentLibraryTab === "tracks" && active === id) {
+      const prefix = `${id}:`;
       for (const key of libraryTabCache.keys()) {
-        if (key.startsWith(prefix) && key !== tracksCacheKey) {
+        if (key.startsWith(prefix) && key !== `${id}:tracks`) {
           libraryTabCache.delete(key);
         }
       }
-      await loadHome();
     } else {
-      invalidateLibraryCache(track.libraryId);
-      await Promise.all([loadHome(), loadLibrary(currentLibraryTab, { force: true, silent: true })]);
+      invalidateLibraryCache(id);
     }
+  }
+  if (!ids.has(active)) return;
+  // Keep all pages already loaded in Tracks.
+  if (currentLibraryTab === "tracks") return loadHome();
+  await Promise.all([loadHome(), loadLibrary(currentLibraryTab, { force: true, silent: true })]);
+}
 
-    return true;
+export async function setLikedBatch(tracks: Track[], liked: boolean): Promise<number> {
+  const queue = tracks.filter(t => t.ref && t.liked !== liked).map(({libraryId, ref}) => ({libraryId, ref}));
+  if (!queue.length || queue.length > MAX_BATCH_LIKES) return queue.length;
+  const ids = new Set(queue.map(t => t.libraryId));
+  const refs = new Set(queue.map(t => t.ref));
+  patchLikes(refs, liked, ids);
+  let failed: Set<string>;
+  try {
+    failed = new Set(await PlayerService.SetLikedBatch(queue, liked) ?? []);
   } catch {
-    activePlaylistTracks.update((rows) =>
-      rows.map((row) => (row.ref === track.ref ? { ...row, liked: previous } : row)),
-    );
-    libraryPage.update((page) => patchPageTracksLiked(page, track.ref, previous));
-    const latestCached = libraryTabCache.get(tracksCacheKey);
-    if (latestCached) {
-      libraryTabCache.set(tracksCacheKey, patchPageTracksLiked(latestCached, track.ref, previous));
-    }
+    failed = refs;
+  }
+  if (failed.size) patchLikes(failed, !liked, ids);
+  await refreshLikes(ids);
+  return failed.size;
+}
 
+/** Writes the explicit target state instead of toggling against stale store state. */
+export async function setLiked(track: Track, liked: boolean): Promise<boolean> {
+  if (!track.ref) return false;
+  const refs = new Set([track.ref]);
+  const ids = new Set([track.libraryId]);
+  patchLikes(refs, liked, ids);
+  try {
+    await PlayerService.SetLiked(track.libraryId, track.ref, liked);
+  } catch {
+    patchLikes(refs, track.liked, ids);
     return false;
   }
+  await refreshLikes(ids);
+  return true;
 }
 
 export async function addToPlaylist(playlistID: string, refs: string[]): Promise<void> {

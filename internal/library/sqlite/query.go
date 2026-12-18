@@ -55,26 +55,92 @@ func scanTrack(rows *sql.Rows) (library.Track, error) {
 
 // Tracks returns the catalogue in album order: artist, album, disc, track.
 func (s *Store) Tracks(libraryID string, limit, offset int) ([]library.Track, int, error) {
-	total, err := s.count(`SELECT COUNT(*) FROM track t WHERE t.library_id = ?`, libraryID)
+	return s.QueryTracks(libraryID, TrackQuery{}, limit, offset, nil)
+}
+
+type TrackQuery struct {
+	Field   string `json:"field"`
+	Desc    bool   `json:"desc"`
+	Liked   bool   `json:"liked"`
+	Offline bool   `json:"offline"`
+	Search  string `json:"search"`
+}
+
+// QueryTracks applies the list order before slicing. Only availability queries
+// require checking files beyond the requested page.
+func (s *Store) QueryTracks(libraryID string, q TrackQuery, limit, offset int, available func(string) bool) ([]library.Track, int, error) {
+	where := ` WHERE t.library_id = ?`
+	args := []any{libraryID}
+	if q.Liked {
+		where += ` AND l.ref IS NOT NULL`
+	}
+	for _, word := range strings.Fields(q.Search) {
+		where += ` AND instr(lower(t.title || ' ' || t.artist || ' ' || t.album || ' ' || COALESCE(NULLIF(t.year,0),'')),lower(?)) > 0`
+		args = append(args, word)
+	}
+	order := `t.artist COLLATE NOCASE, t.album COLLATE NOCASE,
+	          COALESCE(NULLIF(t.disc_no, 0), 1),
+	          CASE WHEN t.track_no > 0 THEN 0 ELSE 1 END,
+	          t.track_no, t.title COLLATE NOCASE`
+	field := map[string]string{"title": "t.title COLLATE NOCASE", "artist": "t.artist COLLATE NOCASE", "album": "t.album COLLATE NOCASE", "duration": "t.duration_ms", "year": "t.year=0, t.year", "added": "t.added_at", "liked": "liked"}[q.Field]
+	if field != "" {
+		if q.Desc {
+			field += " DESC"
+		}
+		order = field + ", " + order
+	}
+	order += ", t.id"
+	full := q.Offline || q.Field == "cached"
+	countFrom := ` FROM track t`
+	if q.Liked {
+		countFrom = trackFrom
+	}
+	total, err := s.count(`SELECT COUNT(*)`+countFrom+where, args...)
 	if err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.db.Query(
-		`SELECT`+trackColumns+trackFrom+
-			` WHERE t.library_id = ?
-			 ORDER BY t.artist COLLATE NOCASE, t.album COLLATE NOCASE,
-			          COALESCE(NULLIF(t.disc_no, 0), 1),
-			          CASE WHEN t.track_no > 0 THEN 0 ELSE 1 END,
-			          t.track_no, t.title COLLATE NOCASE
-			 LIMIT ? OFFSET ?`,
-		libraryID, limit, offset,
-	)
+	query := `SELECT` + trackColumns + trackFrom + where + " ORDER BY " + order
+	if !full {
+		query += " LIMIT ? OFFSET ?"
+		args = append(args, limit, offset)
+	}
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer rows.Close()
 
-	return collectTracks(rows, total)
+	items, _, err := collectTracks(rows, total)
+	if err != nil {
+		return nil, 0, err
+	}
+	if available != nil {
+		for i := range items {
+			items[i].Cached = available(items[i].Ref)
+		}
+	}
+	if full {
+		if q.Offline {
+			items = slices.DeleteFunc(items, func(t library.Track) bool { return !t.Cached })
+		}
+		if q.Field == "cached" {
+			slices.SortStableFunc(items, func(a, b library.Track) int {
+				if a.Cached == b.Cached {
+					return 0
+				}
+				if a.Cached == q.Desc {
+					return -1
+				}
+				return 1
+			})
+		}
+		total = len(items)
+		items = items[min(total, max(offset, 0)):]
+		if limit >= 0 {
+			items = items[:min(len(items), limit)]
+		}
+	}
+	return items, total, nil
 }
 
 // RecentTracks returns the newest-first tracks for libraryID.

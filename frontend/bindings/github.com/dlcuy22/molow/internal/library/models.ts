@@ -232,6 +232,7 @@ export interface Track {
     "coverId"?: string;
     "imageUrl"?: string;
     "liked": boolean;
+    "cached"?: boolean;
     "flags": Flags;
 }
 

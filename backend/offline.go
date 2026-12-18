@@ -26,6 +26,16 @@ func trackTransfer(ctx context.Context, tracker *trackcache.StreamTracker, ref s
 	tracker.Track(ref, b)
 }
 
+func (s *PlayerService) CachedTrackRefs(refs []string) []string {
+	cached := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		if key := cacheKeyFor(ref); key != "" && s.tracks.Has(key) {
+			cached = append(cached, ref)
+		}
+	}
+	return cached
+}
+
 func (s *PlayerService) CacheTracks(refs []string) error {
 	return s.changeCopies(refs, false)
 }

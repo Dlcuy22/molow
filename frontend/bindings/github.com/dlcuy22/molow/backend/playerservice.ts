@@ -107,6 +107,10 @@ export function CacheTracks(refs: string[] | null): $CancellablePromise<void> {
     return $Call.ByID(1608447241, refs);
 }
 
+export function CachedTrackRefs(refs: string[] | null): $CancellablePromise<string[] | null> {
+    return $Call.ByID(346873116, refs);
+}
+
 /**
  * CheckForUpdates runs a manual check from the About tab. Network failures
  * come back in the status, not as a rejected call, so the tab can show them

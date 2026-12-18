@@ -17,6 +17,7 @@ export interface MenuDeps {
   playlists: Playlist[];
   next: (refs: string[]) => void;
   cache?: (refs: string[], remove: boolean) => void;
+  cachedRefs?: (refs: string[]) => Promise<string[]>;
   last: (refs: string[]) => void;
   like: (track: Track, liked: boolean) => void;
   likeMany?: (tracks: Track[], liked: boolean) => void;
@@ -96,12 +97,28 @@ function addToPlaylistItem(refs: string[], deps: MenuDeps, disabled = false): Me
 }
 
 function offlineItems(deps: MenuDeps, refs: () => Promise<string[]>): MenuItem[] {
-  if (!deps.cache) return [];
-  return ["Cache", "Remove cache"].map((label, i) => ({
-    kind: "item",
-    label,
-    run: () => void refs().then((rows) => deps.cache?.(rows, i === 1)),
-  }));
+  const { cache, cachedRefs } = deps;
+  if (!cache || !cachedRefs) return [];
+  return [{
+    kind: "item", label: "Checking cache…", disabled: true,
+    resolve: async () => {
+      const unavailable: MenuItem = { kind: "item", label: "Cache unavailable", disabled: true };
+      try {
+        const remote = (await refs()).filter(ref => /^(ytm|navidrome):/.test(ref));
+        if (!remote.length) return unavailable;
+        const saved = new Set(await cachedRefs(remote));
+        const missing = remote.filter(ref => !saved.has(ref));
+        const remove = missing.length === 0;
+        return {
+          kind: "item",
+          label: remove ? "Remove cache" : "Cache",
+          run: () => cache(remove ? remote : missing, remove),
+        };
+      } catch {
+        return unavailable;
+      }
+    },
+  }];
 }
 
 function trackItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {

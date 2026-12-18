@@ -770,6 +770,7 @@
   const menuDeps = $derived<MenuDeps>({
     playlists: $libraryPlaylists,
     next: (refs) => void queueNext(refs),
+    cachedRefs: async refs => (await PlayerService.CachedTrackRefs(refs)) ?? [],
     cache: async (refs, remove) => {
       const key = "offline";
       try {

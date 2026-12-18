@@ -35,11 +35,17 @@ func TestOfflineDownloadAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	refs := []string{"ytm:offline1", "navidrome:" + lib.ID + ":song"}
+	if got := s.CachedTrackRefs(refs); len(got) != 0 {
+		t.Fatalf("before download: %v", got)
+	}
 	_ = s.tracks.SetMaxBytes(0)
 	if err := s.CacheTracks(refs); err != nil {
 		t.Fatal(err)
 	}
 	srv.Close()
+	if got := s.CachedTrackRefs(append(refs, "ytm:missing", "/song.mp3")); len(got) != 2 || got[0] != refs[0] || got[1] != refs[1] {
+		t.Fatalf("cached refs: %v", got)
+	}
 	for _, ref := range refs {
 		src, err := s.sources.Open(s.ctx, ref)
 		if err != nil {

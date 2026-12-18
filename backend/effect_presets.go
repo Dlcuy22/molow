@@ -182,7 +182,7 @@ func (s *PlayerService) ApplyEffectPreset(stageID, source, name string) error {
 		return err
 	}
 
-	return s.command(func() error {
+	return s.editEffect(func() error {
 		for i, band := range f.Bands {
 			for _, kv := range []struct {
 				key   string

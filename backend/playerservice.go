@@ -168,10 +168,11 @@ type PlayerService struct {
 	appSettings   AppSettings
 
 	// stateMu guards debounced session state (lock stateSaveMu before stateMu when holding both).
-	stateSaveMu sync.Mutex
-	stateMu     sync.Mutex
-	state       SessionState
-	stateTimer  *time.Timer
+	stateSaveMu  sync.Mutex
+	stateMu      sync.Mutex
+	state        SessionState
+	stateTimer   *time.Timer
+	effectsDirty bool
 
 	// romanizer owns the lyric dictionary and its load/unload lifecycle.
 	romanizer *romanizer
@@ -348,6 +349,7 @@ func (s *PlayerService) ServiceStartup(_ context.Context, _ application.ServiceO
 	}
 	s.applyAppSettingsLocked()
 	s.state = loadSessionState(s.logger())
+	s.restoreEffects()
 	s.autoMix.setDisabled(s.state.AutoMixDisabled)
 	if s.state.Volume > 0 {
 		s.player.SetVolume(s.state.Volume)
@@ -1707,7 +1709,9 @@ func (s *PlayerService) SessionState() SessionState {
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
 
-	return normalizeSessionState(s.state)
+	state := normalizeSessionState(s.state)
+	state.Effects = nil // The editor reads the live chain through EffectChain.
+	return state
 }
 
 // SetPins replaces the pinned catalogue rows and writes the state document immediately.
@@ -1804,6 +1808,9 @@ func (s *PlayerService) saveStateNow() {
 	if s.stateTimer != nil {
 		s.stateTimer.Stop()
 		s.stateTimer = nil
+	}
+	if s.effectsDirty {
+		s.snapshotEffectsLocked()
 	}
 	snapshot := s.state
 	if len(s.state.Pins) > 0 {

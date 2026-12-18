@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/dlcuy22/molo"
@@ -1457,6 +1458,68 @@ func (s *PlayerService) LibraryArtistTracks(id, artist string) ([]library.Track,
 func (s *PlayerService) PlayRefs(refs []string) error {
 	s.autoMix.resetMix()
 	return s.command(func() error { return s.player.PlayQueue(refs) })
+}
+
+// PlayRefsAt starts the requested occurrence, retaining both sides of the list.
+func (s *PlayerService) PlayRefsAt(refs []string, index int) error {
+	if index < 0 || index >= len(refs) || refs[index] == "" {
+		return molo.ErrIndexOutOfRange
+	}
+	s.playListMu.Lock()
+	defer s.playListMu.Unlock()
+	at := index
+	for _, ref := range refs[:index] {
+		if ref == "" {
+			at--
+		}
+	}
+	queue := queuedRefs(refs)
+	s.autoMix.resetMix()
+	return s.command(func() error {
+		shuffle := s.player.Shuffled()
+		// The decoder publishes the index it opened with, even if the row
+		// moved while loading. Open at the final position from the start.
+		if at > 0 && !shuffle {
+			if err := s.player.ClearQueue(); err != nil {
+				return err
+			}
+			if err := s.player.InsertQueue(0, queue); err != nil {
+				return err
+			}
+			return waitForQueueIndex(func() error { return s.player.PlayIndex(at) })
+		}
+		// Shuffle keeps the chosen track at zero. Restore catalogue order
+		// before enabling it so disabling shuffle recovers the original list.
+		if at > 0 {
+			copy(queue[1:at+1], queue[:at])
+			queue[0] = refs[index]
+		}
+		if err := s.player.PlayQueue(queue); err != nil {
+			return err
+		}
+		if at > 0 {
+			if err := waitForQueueIndex(func() error { return s.player.MoveQueue(0, at) }); err != nil {
+				return err
+			}
+		}
+		if shuffle {
+			return s.player.SetShuffle(true)
+		}
+		return nil
+	})
+}
+
+// Queue edits execute in FIFO order, but indexed commands validate against
+// the last published length before they can enter the command queue.
+func waitForQueueIndex(command func() error) error {
+	deadline := time.Now().Add(time.Second)
+	for {
+		err := command()
+		if !errors.Is(err, molo.ErrIndexOutOfRange) || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 // QueueRefsNext inserts refs after the active track, or starts playback if idle.

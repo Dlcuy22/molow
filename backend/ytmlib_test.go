@@ -1066,6 +1066,7 @@ func TestYTMAddToPlaylistSyncsUnscopedRefAndReportsDuplicates(t *testing.T) {
 
 	var gotPrivacies []ytm.PlaylistPrivacy
 	var dupMode ytm.DedupeMode
+	var batches [][]string
 	returnDup := false
 
 	svc.ytmOpsOverride = func(ops *ytmAccountOps) {
@@ -1073,7 +1074,8 @@ func TestYTMAddToPlaylistSyncsUnscopedRefAndReportsDuplicates(t *testing.T) {
 			gotPrivacies = append(gotPrivacies, opts.Privacy)
 			return "PLpub", nil
 		}
-		ops.addSongsToPlaylist = func(_ context.Context, _ string, _ []string, mode ytm.DedupeMode) error {
+		ops.addSongsToPlaylist = func(_ context.Context, _ string, ids []string, mode ytm.DedupeMode) error {
+			batches = append(batches, ids)
 			dupMode = mode
 			if returnDup {
 				return ytm.ErrDuplicates
@@ -1109,8 +1111,18 @@ func TestYTMAddToPlaylistSyncsUnscopedRefAndReportsDuplicates(t *testing.T) {
 		t.Fatalf("PlaylistTracks = (%+v, %v), want [Unscoped Song]", tracks, err)
 	}
 
+	refs := []string{tracks[0].Ref, "ytm:vidE2b", "ytm:new", "ytm:new"}
+	if err := svc.AddToPlaylist(libID, pl.ID, refs); err != nil {
+		t.Fatal(err)
+	}
+	if len(batches) != 2 || strings.Join(batches[1], ",") != "new" {
+		t.Fatalf("unexpected remote additions: %v", batches)
+	}
+	if err := svc.AddToPlaylist(libID, pl.ID, refs); err == nil || !strings.Contains(err.Error(), "already in") || len(batches) != 2 {
+		t.Fatalf("duplicate batch: %v, calls: %v", err, batches)
+	}
 	returnDup = true
-	if err := svc.AddToPlaylist(libID, pl.ID, []string{"ytm:vidE2b"}); err == nil || !strings.Contains(err.Error(), "already in") {
+	if err := svc.AddToPlaylist(libID, pl.ID, []string{"ytm:remoteOnly"}); err == nil || !strings.Contains(err.Error(), "already in") {
 		t.Fatalf("duplicate AddToPlaylist = %v, want already in error", err)
 	}
 }

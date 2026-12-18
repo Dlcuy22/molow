@@ -9,8 +9,17 @@ import {
   formatCompletionMessage,
   resetActivities,
   spinnerStepMs,
+  syncPhase,
   upsertActivity,
 } from "./activity";
+
+it("returns to refresh after success but keeps errors accessible", () => {
+  expect(syncPhase(0, 0, false)).toBe("idle");
+  expect(syncPhase(2, 1, true)).toBe("running");
+  expect(syncPhase(0, 0, true)).toBe("success");
+  expect(syncPhase(0, 0, false)).toBe("idle");
+  expect(syncPhase(0, 1, false)).toBe("error");
+});
 
 describe("spinnerStepMs", () => {
   it("runs at normal 200ms speed for small batches of 2-4 tasks", () => {

@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 
@@ -170,6 +171,60 @@ func (s *PlayerService) EffectMeters() ([]EffectMetersInfo, error) {
 	return out, nil
 }
 
+// Defer the pipeline snapshot and serialization until the slider settles.
+func (s *PlayerService) recordEffects() {
+	s.updateSessionState(false, func(*SessionState) bool {
+		s.effectsDirty = true
+		return true
+	})
+}
+
+// Called with stateMu held. Leave unavailable stages on disk until an edit.
+func (s *PlayerService) snapshotEffectsLocked() {
+	stages := s.player.Pipeline().Post
+	if len(stages) == 0 {
+		s.state.Effects = nil
+	} else if data, err := json.Marshal(stages); err != nil {
+		s.logger().Warn("effects: cannot save chain", "error", err)
+		return
+	} else {
+		s.state.Effects = data
+	}
+	s.effectsDirty = false
+}
+
+func (s *PlayerService) restoreEffects() {
+	if len(s.state.Effects) == 0 {
+		return
+	}
+	var stages []dsp.Spec
+	if err := json.Unmarshal(s.state.Effects, &stages); err != nil {
+		s.logger().Warn("effects: cannot read chain", "error", err)
+		return
+	}
+	if err := s.player.ApplyPipeline(dsp.Pipeline{Post: stages}); err == nil {
+		return
+	}
+	// A missing script or changed parameter should only cost its own stage.
+	var valid []dsp.Spec
+	for _, stage := range stages {
+		next := append(valid, stage)
+		if err := s.player.ApplyPipeline(dsp.Pipeline{Post: next}); err != nil {
+			s.logger().Warn("effects: skipping stage", "id", stage.ID, "error", err)
+			continue
+		}
+		valid = next
+	}
+}
+
+func (s *PlayerService) editEffect(fn func() error) error {
+	if err := s.command(fn); err != nil {
+		return err
+	}
+	s.recordEffects()
+	return nil
+}
+
 // AddEffect appends a stage and returns its ID. The stage is live when this
 // returns, so the caller can set a parameter on it immediately.
 func (s *PlayerService) AddEffect(kind, impl string) (string, error) {
@@ -178,7 +233,11 @@ func (s *PlayerService) AddEffect(kind, impl string) (string, error) {
 		return "", err
 	}
 
-	return s.commandID(func() (string, error) { return fx.AddEffect(kind, impl) })
+	id, err := s.commandID(func() (string, error) { return fx.AddEffect(kind, impl) })
+	if err == nil {
+		s.recordEffects()
+	}
+	return id, err
 }
 
 // RemoveEffect drops the stage with id.
@@ -188,7 +247,7 @@ func (s *PlayerService) RemoveEffect(id string) error {
 		return err
 	}
 
-	return s.command(func() error { return fx.RemoveEffect(id) })
+	return s.editEffect(func() error { return fx.RemoveEffect(id) })
 }
 
 // MoveEffect moves the stage with id to index to in processing order. The index
@@ -199,7 +258,7 @@ func (s *PlayerService) MoveEffect(id string, to int) error {
 		return err
 	}
 
-	return s.command(func() error { return fx.MoveEffect(id, to) })
+	return s.editEffect(func() error { return fx.MoveEffect(id, to) })
 }
 
 // SetEffectParam applies one parameter to the live effect. It does not rebuild
@@ -210,7 +269,7 @@ func (s *PlayerService) SetEffectParam(id, key string, value any) error {
 		return err
 	}
 
-	return s.command(func() error { return fx.SetEffectParam(id, key, value) })
+	return s.editEffect(func() error { return fx.SetEffectParam(id, key, value) })
 }
 
 // SetEffectBypass toggles the standard bypass parameter of the live effect.
@@ -220,7 +279,7 @@ func (s *PlayerService) SetEffectBypass(id string, bypassed bool) error {
 		return err
 	}
 
-	return s.command(func() error { return fx.SetEffectBypass(id, bypassed) })
+	return s.editEffect(func() error { return fx.SetEffectBypass(id, bypassed) })
 }
 
 // OpenEffectWindow shows the effect window from the main window. The window is
@@ -292,6 +351,7 @@ func (s *PlayerService) applyPresetBytes(data []byte) (PresetImportResult, error
 	if err := s.player.ApplyPipeline(pipeline); err != nil {
 		return PresetImportResult{}, s.fail(err)
 	}
+	s.recordEffects()
 	if warnings == nil {
 		warnings = []string{}
 	}

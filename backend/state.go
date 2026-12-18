@@ -35,6 +35,8 @@ type SessionState struct {
 	DefaultLibrary  string  `json:"defaultLibraryId"`
 	TranslateLyrics bool    `json:"translateLyrics"`
 	AutoMixDisabled bool    `json:"autoMixDisabled"`
+	// Decode effect stages separately so an incompatible plugin cannot reset other preferences.
+	Effects json.RawMessage `json:"effects,omitempty"`
 	// UpdateSkippedVersion is the nightly version the user chose to skip,
 	// and UpdateLastCheckedAt throttles the startup update check.
 	UpdateSkippedVersion string    `json:"updateSkippedVersion"`

@@ -17,6 +17,7 @@ const jpopPresetPath = "/home/kasaki/Downloads/Jpop bass boosted.json"
 // chain, in the preset's own order. It is the no-audio end-to-end for the
 // feature, on the fake backend.
 func TestImportEasyEffectsPresetInstallsTheChain(t *testing.T) {
+	isolateConfig(t)
 	data, err := os.ReadFile(jpopPresetPath)
 	if err != nil {
 		t.Skipf("preset fixture not present: %v", err)
@@ -29,6 +30,7 @@ func TestImportEasyEffectsPresetInstallsTheChain(t *testing.T) {
 	defer p.Close()
 
 	svc := &PlayerService{player: p}
+	stopStateTimer(t, svc)
 
 	res, err := svc.ImportEasyEffectsPresetData(string(data))
 	if err != nil {
@@ -106,6 +108,7 @@ func TestImportEasyEffectsPresetRejectsBadJSON(t *testing.T) {
 // kernel loads and wires it once the kernel is registered, which is the path a
 // user takes after adding their impulse response.
 func TestImportEasyEffectsPresetWithKernel(t *testing.T) {
+	isolateConfig(t)
 	data, err := os.ReadFile(jpopPresetPath)
 	if err != nil {
 		t.Skipf("preset fixture not present: %v", err)
@@ -127,6 +130,7 @@ func TestImportEasyEffectsPresetWithKernel(t *testing.T) {
 	defer p.Close()
 
 	svc := &PlayerService{player: p}
+	stopStateTimer(t, svc)
 	if _, err := svc.ImportEasyEffectsPresetData(string(data)); err != nil {
 		t.Fatalf("ImportEasyEffectsPresetData: %v", err)
 	}

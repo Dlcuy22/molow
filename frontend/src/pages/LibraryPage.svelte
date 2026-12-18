@@ -14,7 +14,6 @@
   import { fade, scale } from "svelte/transition";
   import { flip } from "svelte/animate";
   import { cubicIn, cubicOut } from "svelte/easing";
-  import ArrowsClockwise from "phosphor-svelte/lib/ArrowsClockwise";
   import CaretDown from "phosphor-svelte/lib/CaretDown";
   import Clock from "phosphor-svelte/lib/Clock";
   import Heart from "phosphor-svelte/lib/Heart";
@@ -189,7 +188,6 @@
     return "";
   });
 
-  let refreshTipHidden = $state(false);
   let refreshShaking = $state(false);
   let refreshShakeTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -204,7 +202,6 @@
   }
 
   async function handleRefreshClick(e: MouseEvent) {
-    refreshTipHidden = true;
     if (e.detail !== 0) {
       (e.currentTarget as HTMLButtonElement).blur();
     }
@@ -1060,39 +1057,15 @@
     </div>
     {#if library}
       <div class="mt-1.5 flex shrink-0 items-center">
-        {#if canRefresh}
-          <div class="relative mr-2">
-            <button
-              type="button"
-              class="peer grid size-8 shrink-0 place-items-center rounded-md border border-line/60 bg-surface text-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-              class:opacity-60={refreshBlockedReason !== ""}
-              class:animate-refresh-shake={refreshShaking}
-              class:motion-reduce:animate-none={refreshShaking}
-              aria-label={refreshDesc}
-              aria-disabled={refreshBlockedReason !== "" ? "true" : undefined}
-              data-refresh
-              onclick={(e) => void handleRefreshClick(e)}
-              onpointerleave={() => (refreshTipHidden = false)}
-              onblur={() => (refreshTipHidden = false)}
-              onanimationend={() => (refreshShaking = false)}
-            >
-              <ArrowsClockwise
-                size="15"
-                class={isRefreshing ? "animate-spin motion-reduce:animate-none" : ""}
-                aria-hidden="true"
-              />
-            </button>
-            <div
-              role="tooltip"
-              class="pointer-events-none absolute right-0 top-10 z-40 whitespace-nowrap rounded-md border border-line/60 bg-surface px-2.5 py-1 text-[11px] font-medium text-fg opacity-0 shadow-menu transition-opacity duration-150 motion-reduce:transition-none {refreshTipHidden
-                ? ''
-                : 'peer-hover:opacity-100 peer-focus-visible:opacity-100'}"
-            >
-              {refreshDesc}
-            </div>
-          </div>
-        {/if}
-        <LibraryActivity libraryId={library.id} />
+        <div class:animate-refresh-shake={refreshShaking} class:motion-reduce:animate-none={refreshShaking}>
+          <LibraryActivity
+            libraryId={library.id}
+            refreshing={isRefreshing}
+            refreshLabel={refreshDesc}
+            blocked={refreshBlockedReason}
+            onrefresh={canRefresh ? handleRefreshClick : undefined}
+          />
+        </div>
         <button
           class="flex h-8 shrink-0 items-center gap-2 rounded-md bg-fg px-3 text-bg-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           aria-haspopup="menu"

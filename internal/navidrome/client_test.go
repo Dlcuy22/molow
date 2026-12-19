@@ -242,3 +242,121 @@ func TestClientBlocksCrossOriginRedirect(t *testing.T) {
 		t.Fatalf("expected blocked cross-origin redirect error, got: %v", err)
 	}
 }
+
+func TestCreatePlaylistEnforcesPrivateAndOwner(t *testing.T) {
+	tests := []struct {
+		name           string
+		createResp     map[string]any
+		playlistsResp  []map[string]any
+		updateErr      bool
+		wantID         string
+		wantOwner      string
+		wantUpdateCall bool
+		wantUpdateID   string
+		wantErr        bool
+	}{
+		{
+			name:           "public true and missing owner triggers updatePlaylist",
+			createResp:     map[string]any{"status": "ok", "playlist": map[string]any{"id": "pl-1", "name": "Mix", "public": true}},
+			wantID:         "pl-1",
+			wantOwner:      "alice",
+			wantUpdateCall: true,
+			wantUpdateID:   "pl-1",
+		},
+		{
+			name:           "omitted owner and public triggers updatePlaylist",
+			createResp:     map[string]any{"status": "ok", "playlist": map[string]any{"id": "pl-2", "name": "Mix"}},
+			wantID:         "pl-2",
+			wantOwner:      "alice",
+			wantUpdateCall: true,
+			wantUpdateID:   "pl-2",
+		},
+		{
+			name:           "already private with owner skips updatePlaylist",
+			createResp:     map[string]any{"status": "ok", "playlist": map[string]any{"id": "pl-3", "name": "Mix", "owner": "alice", "public": false}},
+			wantID:         "pl-3",
+			wantOwner:      "alice",
+			wantUpdateCall: false,
+		},
+		{
+			name:       "getPlaylists fallback picks authenticated user playlist",
+			createResp: map[string]any{"status": "ok"},
+			playlistsResp: []map[string]any{
+				{"id": "pl-bob", "name": "Mix", "owner": "bob", "public": true},
+				{"id": "pl-alice", "name": "Mix", "owner": "alice", "public": true},
+			},
+			wantID:         "pl-alice",
+			wantOwner:      "alice",
+			wantUpdateCall: true,
+			wantUpdateID:   "pl-alice",
+		},
+		{
+			name:           "updatePlaylist failure returns error",
+			createResp:     map[string]any{"status": "ok", "playlist": map[string]any{"id": "pl-4", "name": "Mix", "public": true}},
+			updateErr:      true,
+			wantUpdateCall: true,
+			wantUpdateID:   "pl-4",
+			wantErr:        true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var (
+				updateCalled bool
+				updateID     string
+				updatePublic string
+			)
+			_, c := newTestServer(t, func(method string, q map[string][]string, _ *http.Request) (int, any) {
+				switch method {
+				case "createPlaylist":
+					return 200, tc.createResp
+				case "getPlaylists":
+					return 200, map[string]any{
+						"status":    "ok",
+						"playlists": map[string]any{"playlist": tc.playlistsResp},
+					}
+				case "updatePlaylist":
+					updateCalled = true
+					if len(q["playlistId"]) > 0 {
+						updateID = q["playlistId"][0]
+					}
+					if len(q["public"]) > 0 {
+						updatePublic = q["public"][0]
+					}
+					if tc.updateErr {
+						return 200, map[string]any{
+							"status": "failed",
+							"error":  map[string]any{"code": 50, "message": "not allowed"},
+						}
+					}
+					return 200, map[string]any{"status": "ok"}
+				default:
+					return 200, map[string]any{"status": "ok"}
+				}
+			})
+
+			pl, err := c.CreatePlaylist(context.Background(), "Mix", []string{"sg-1"})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("CreatePlaylist err = %v, wantErr=%v", err, tc.wantErr)
+			}
+			if updateCalled != tc.wantUpdateCall {
+				t.Fatalf("updatePlaylist called = %v, want %v", updateCalled, tc.wantUpdateCall)
+			}
+			if tc.wantUpdateCall {
+				if updateID != tc.wantUpdateID || updatePublic != "false" {
+					t.Fatalf("updatePlaylist = (id=%q, public=%q), want (id=%q, public=\"false\")", updateID, updatePublic, tc.wantUpdateID)
+				}
+			}
+			if tc.wantErr {
+				return
+			}
+			if pl.ID != tc.wantID || pl.Owner != tc.wantOwner {
+				t.Fatalf("CreatePlaylist = %+v, want ID=%q Owner=%q", pl, tc.wantID, tc.wantOwner)
+			}
+			if pl.Public == nil || *pl.Public {
+				t.Fatalf("CreatePlaylist Public = %v, want false", pl.Public)
+			}
+		})
+	}
+}

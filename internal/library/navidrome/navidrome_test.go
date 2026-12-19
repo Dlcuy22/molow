@@ -21,9 +21,10 @@ import (
 
 func TestSourceSyncAndPlaylistMutation(t *testing.T) {
 	var (
-		starredID string
-		created   bool
-		renamed   string
+		starredID      string
+		created        bool
+		createdPrivate bool
+		renamed        string
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		method := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/rest/"), ".view")
@@ -86,6 +87,9 @@ func TestSourceSyncAndPlaylistMutation(t *testing.T) {
 				},
 			})
 		case "updatePlaylist":
+			if r.URL.Query().Get("playlistId") == "pl2" && r.URL.Query().Get("public") == "false" {
+				createdPrivate = true
+			}
 			if name := r.URL.Query().Get("name"); name != "" {
 				renamed = name
 			}
@@ -140,11 +144,69 @@ func TestSourceSyncAndPlaylistMutation(t *testing.T) {
 	}
 
 	pl, err := src.CreatePlaylist(context.Background(), "Roadtrip")
-	if err != nil || !created || pl.RemoteID != "pl2" {
-		t.Fatalf("CreatePlaylist = %+v, created=%v, err=%v", pl, created, err)
+	if err != nil || !created || !createdPrivate || pl.RemoteID != "pl2" || !pl.Owned {
+		t.Fatalf("CreatePlaylist = %+v, created=%v, createdPrivate=%v, err=%v", pl, created, createdPrivate, err)
 	}
 	if err := src.RenamePlaylist(context.Background(), pl.ID, "Renamed"); err != nil || renamed != "Renamed" {
 		t.Fatalf("RenamePlaylist = %v, renamed=%q", err, renamed)
+	}
+}
+
+func TestSourceCreatePlaylistSkipsSQLiteWhenPrivateUpdateFails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		method := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/rest/"), ".view")
+		w.Header().Set("Content-Type", "application/json")
+		switch method {
+		case "createPlaylist":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"subsonic-response": map[string]any{
+					"status":   "ok",
+					"playlist": map[string]any{"id": "pl-pub", "name": r.URL.Query().Get("name"), "public": true},
+				},
+			})
+		case "updatePlaylist":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"subsonic-response": map[string]any{
+					"status": "failed",
+					"error":  map[string]any{"code": 50, "message": "not allowed"},
+				},
+			})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"subsonic-response": map[string]any{"status": "ok"}})
+		}
+	}))
+	defer srv.Close()
+
+	store, err := sqlite.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	lib, err := store.AddLibrary(library.Library{
+		ID:   "navidrome_srv_err",
+		Kind: library.KindNavidrome,
+		Name: "Home Navidrome",
+		Root: srv.URL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := nd.NewClient(nd.Config{ServerURL: srv.URL, Username: "u", Password: "p"}, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := New(store, lib, nil, client, nil)
+
+	if _, err := src.CreatePlaylist(context.Background(), "Roadtrip"); err == nil {
+		t.Fatal("CreatePlaylist = nil, want error when enforcing public=false fails")
+	}
+	lists, err := src.Playlists(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lists) != 0 {
+		t.Fatalf("Playlists = %+v, want none stored after failed CreatePlaylist", lists)
 	}
 }
 

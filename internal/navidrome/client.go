@@ -109,6 +109,7 @@ type Playlist struct {
 	Name      string `json:"name"`
 	Comment   string `json:"comment"`
 	Owner     string `json:"owner"`
+	Public    *bool  `json:"public,omitempty"`
 	SongCount int    `json:"songCount"`
 	Duration  int    `json:"duration"`
 	CoverArt  string `json:"coverArt"`
@@ -218,6 +219,9 @@ func NewClient(cfg Config, httpClient *http.Client) (*Client, error) {
 
 // BaseURL returns the normalized server base URL.
 func (c *Client) BaseURL() string { return c.baseURL }
+
+// Username returns the authenticated Subsonic username.
+func (c *Client) Username() string { return c.user }
 
 func sameOriginRedirectPolicy(baseURL string) func(req *http.Request, via []*http.Request) error {
 	parsedBase, err := url.Parse(baseURL)
@@ -462,7 +466,7 @@ func (c *Client) GetPlaylist(ctx context.Context, id string) (Playlist, error) {
 	return *env.Root.Playlist, nil
 }
 
-// CreatePlaylist creates a playlist on the server and returns the created row.
+// CreatePlaylist creates a non-public playlist owned by the authenticated user.
 func (c *Client) CreatePlaylist(ctx context.Context, name string, songIDs []string) (Playlist, error) {
 	q := url.Values{"name": {name}}
 	for _, id := range songIDs {
@@ -474,26 +478,52 @@ func (c *Client) CreatePlaylist(ctx context.Context, name string, songIDs []stri
 	if err != nil {
 		return Playlist{}, err
 	}
+	var pl Playlist
 	if env.Root.Playlist != nil {
-		return *env.Root.Playlist, nil
-	}
-	lists, err := c.GetPlaylists(ctx)
-	if err == nil {
-		for _, pl := range lists {
-			if pl.Name == name {
-				return pl, nil
+		pl = *env.Root.Playlist
+	} else if lists, listErr := c.GetPlaylists(ctx); listErr == nil {
+		for _, candidate := range lists {
+			if candidate.Name == name && (candidate.Owner == "" || strings.EqualFold(candidate.Owner, c.user)) {
+				pl = candidate
+				break
 			}
 		}
 	}
+	if strings.TrimSpace(pl.Name) == "" {
+		pl.Name = name
+	}
+	if strings.TrimSpace(pl.Owner) == "" {
+		pl.Owner = c.user
+	}
+	// OpenSubsonic createPlaylist has no public parameter, so force private visibility separately.
+	if pl.ID != "" && (pl.Public == nil || *pl.Public) {
+		if err := c.SetPlaylistPublic(ctx, pl.ID, false); err != nil {
+			return Playlist{}, err
+		}
+		isPublic := false
+		pl.Public = &isPublic
+	}
 
-	return Playlist{Name: name}, nil
+	return pl, nil
 }
 
 // UpdatePlaylist mutates a playlist's name, added songs, or removed positions.
 func (c *Client) UpdatePlaylist(ctx context.Context, playlistID string, name *string, addIDs []string, removeIndexes []int) error {
+	return c.updatePlaylist(ctx, playlistID, name, nil, addIDs, removeIndexes)
+}
+
+// SetPlaylistPublic updates whether a playlist is visible to other users.
+func (c *Client) SetPlaylistPublic(ctx context.Context, playlistID string, public bool) error {
+	return c.updatePlaylist(ctx, playlistID, nil, &public, nil, nil)
+}
+
+func (c *Client) updatePlaylist(ctx context.Context, playlistID string, name *string, public *bool, addIDs []string, removeIndexes []int) error {
 	q := url.Values{"playlistId": {playlistID}}
 	if name != nil {
 		q.Set("name", *name)
+	}
+	if public != nil {
+		q.Set("public", strconv.FormatBool(*public))
 	}
 	for _, id := range addIDs {
 		if id != "" {

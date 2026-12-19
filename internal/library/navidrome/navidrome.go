@@ -305,7 +305,7 @@ func (s *Source) PlaylistTracks(ctx context.Context, id, cursor string, limit in
 	return s.Feed(ctx, "playlist:"+id, strconv.Itoa(offset), limit)
 }
 
-// CreatePlaylist creates a playlist on Navidrome and mirrors it in SQLite.
+// CreatePlaylist creates a private playlist on Navidrome and mirrors it in SQLite.
 func (s *Source) CreatePlaylist(ctx context.Context, name string) (library.Playlist, error) {
 	client := s.getClient()
 	if client == nil {

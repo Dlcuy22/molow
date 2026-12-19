@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 While the major version stays at 0, a minor release may break the settings file
 without a deprecation cycle.
 
-## [UNRELEASED]
+## [0.10.0] - 2026-12-20
 
 ### Added
 
@@ -25,6 +25,13 @@ without a deprecation cycle.
 - Multi-track selection across libraries and playlists: select rows in display
   order to play, queue, add to a playlist, batch like/unlike (paced up to 50
   changes per action with rollback on failure), or download/remove downloads.
+- Queue multi-select and group drag-to-reorder across both the Album Player
+  queue and docked Queue window: select queue rows with `Shift+drag` (or
+  `Shift`/`Ctrl+click`), hold and drag any selected row after releasing
+  `Shift` to merge selected tracks into one animated tile and drop them
+  together, remove selected tracks via the selection bar, right-click menu, or
+  `Delete`/`Backspace`, and execute batch moves and removals atomically via
+  `MoveQueueIndices` and `RemoveQueueIndices`.
 - Persistent offline downloads and a per-library Downloaded auto playlist:
   download single remote tracks to `Music/MoLow` or albums and playlists to
   `Music/MoLow/<name>` with embedded metadata and cover art via the new
@@ -55,7 +62,10 @@ without a deprecation cycle.
 - Automatic playback cache now defaults to 1 GB (moved `Unlimited` after
   `4 GB` in Settings) and is tracked separately from persistent Downloaded
   files.
-- Dependencies: `dlcuy22/tag` v0.1.0 and `ytm-go` v1.13.0.
+- Plain left-click drag anywhere on a queue row reorders tracks again, while
+  `Shift+drag` selects a range across both queues and Up Next.
+- Multi-track selection bar now pops in and slides out with toast-style motion.
+- Dependencies: `molo` v1.6.0, `dlcuy22/tag` v0.1.0, and `ytm-go` v1.13.0.
 
 ### Fixed
 
@@ -402,7 +412,9 @@ First release.
 - Builds for Linux, Windows, and macOS, plus a server build that runs the same
   backend as an HTTP server.
 
-[Unreleased]: https://github.com/Dlcuy22/molow/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/Dlcuy22/molow/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/Dlcuy22/molow/compare/v0.9.0...v0.10.0
+[0.9.0]: https://github.com/Dlcuy22/molow/releases/tag/v0.9.0
 [0.6.0]: https://github.com/Dlcuy22/molow/releases/tag/v0.6.0
 [0.5.0]: https://github.com/Dlcuy22/molow/releases/tag/v0.5.0
 [0.4.0]: https://github.com/Dlcuy22/molow/releases/tag/v0.4.0

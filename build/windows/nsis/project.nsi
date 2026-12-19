@@ -41,7 +41,7 @@ Unicode true
 !define INFO_PROJECTNAME "molow"
 !define INFO_COMPANYNAME "Asrian Putra"
 !define INFO_PRODUCTNAME "MoLow"
-!define INFO_PRODUCTVERSION "0.9.0"
+!define INFO_PRODUCTVERSION "0.10.0"
 !define INFO_COPYRIGHT "(c) 2026, Asrian Putra"
 !define PRODUCT_EXECUTABLE "molow.exe"
 

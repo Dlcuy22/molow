@@ -22,6 +22,17 @@ without a deprecation cycle.
   when signed in, sharing plays to YouTube Music reports tracks to the
   signed-in account, and new Pause listening history and Share plays with
   YouTube Music settings control both.
+- Multi-track selection across libraries and playlists: select rows in display
+  order to play, queue, add to a playlist, batch like/unlike (paced up to 50
+  changes per action with rollback on failure), or download/remove downloads.
+- Persistent offline downloads and a per-library Downloaded auto playlist:
+  download single remote tracks to `Music/MoLow` or albums and playlists to
+  `Music/MoLow/<name>` with embedded metadata and cover art via the new
+  `dlcuy22/tag` module (including WebM-to-Ogg Opus remuxing, audio duration
+  probing, cached/single-copy reuse, and live download progress toasts).
+- Catalogue Tracks tab sorting and filtering before pagination: sort by title,
+  artist, album, duration, year, added, liked, or cached state, and filter by
+  search text, liked tracks, or offline availability.
 
 ### Changed
 
@@ -32,11 +43,19 @@ without a deprecation cycle.
 - Card interactions were reworked: tiles lift and press, cover frames zoom on
   hover, card play buttons slide in, and album and video artist credits open
   the artist view.
+- Starting playback mid-list in playlists and YouTube Music artist views now
+  preserves the full surrounding list in the queue while single clicks in
+  History and the Tracks tab still queue only the chosen track.
+- The library refresh button now displays live sync progress, completion
+  status, and retry feedback on scan or sync failures.
 - Track row hover uses the shared `row-hover` token across Home, Library,
   playlists, and YouTube Music artist views.
 - Artist " - Topic" suffix trimming moved from individual surfaces to snapshot
   and queue row assembly, so every surface receives the trimmed name.
-- Dependencies: ytm-go v1.12.0.
+- Automatic playback cache now defaults to 1 GB (moved `Unlimited` after
+  `4 GB` in Settings) and is tracked separately from persistent Downloaded
+  files.
+- Dependencies: `dlcuy22/tag` v0.1.0 and `ytm-go` v1.13.0.
 
 ### Fixed
 
@@ -44,6 +63,18 @@ without a deprecation cycle.
   retries on the next request instead of staying blank for the session.
 - YouTube Music queue rows without cached metadata hydrate in the background
   once per ref, filling in title, artist, and cover after the queue appears.
+- Linux purego builds now set the GTK4 window icon name under Wayland.
+- Audio effect pipeline stages and parameters now persist in session state and
+  restore across restarts, skipping unavailable stages cleanly.
+- Batch playlist additions filter out tracks already in the playlist first so
+  all-duplicate requests report the existing playlist instead of a false
+  success toast.
+- YouTube Music play-history reporting resolves `signatureTimestamp` and falls
+  back when `/player` omits a playback tracking URL instead of failing with
+  `invalid playback tracking URL: `.
+- Play-history recording no longer stores unscoped remote tracks under a
+  mismatched remote library, and remote sync prunes any existing cross-kind
+  rows.
 
 ## [0.9.0] - 2026-12-16
 

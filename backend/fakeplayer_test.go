@@ -2,6 +2,7 @@ package backend
 
 import (
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -230,14 +231,70 @@ func (f *fakePlayer) MoveQueue(from, to int) error {
 	return nil
 }
 
-func (f *fakePlayer) RemoveQueue(index int) error {
-	f.record("removeQueue")
+func (f *fakePlayer) MoveQueueIndices(indices []int, to int) error {
+	f.record("moveGroup")
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if index < 0 || index >= len(f.queue) {
+	if len(indices) == 0 {
 		return molo.ErrIndexOutOfRange
 	}
-	f.queue = append(f.queue[:index], f.queue[index+1:]...)
+	sorted := append([]int(nil), indices...)
+	slices.Sort(sorted)
+	sel := make(map[int]bool, len(sorted))
+	var moved []string
+	for _, idx := range sorted {
+		if idx < 0 || idx >= len(f.queue) {
+			return molo.ErrIndexOutOfRange
+		}
+		if !sel[idx] {
+			sel[idx] = true
+			moved = append(moved, f.queue[idx])
+		}
+	}
+	if to < 0 || to > len(f.queue)-len(moved) {
+		return molo.ErrIndexOutOfRange
+	}
+	rest := make([]string, 0, len(f.queue)-len(moved))
+	for i, r := range f.queue {
+		if !sel[i] {
+			rest = append(rest, r)
+		}
+	}
+	f.queue = append(append(append([]string(nil), rest[:to]...), moved...), rest[to:]...)
+
+	return nil
+}
+
+func (f *fakePlayer) RemoveQueue(index int) error {
+	f.record("removeQueue")
+	return f.removeQueueIndicesLocked(index, []int{index})
+}
+
+func (f *fakePlayer) RemoveQueueIndices(indices []int) error {
+	f.record("removeQueueIndices")
+	return f.removeQueueIndicesLocked(-1, indices)
+}
+
+func (f *fakePlayer) removeQueueIndicesLocked(_ int, indices []int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(indices) == 0 {
+		return molo.ErrIndexOutOfRange
+	}
+	sel := make(map[int]bool, len(indices))
+	for _, idx := range indices {
+		if idx < 0 || idx >= len(f.queue) {
+			return molo.ErrIndexOutOfRange
+		}
+		sel[idx] = true
+	}
+	next := make([]string, 0, len(f.queue))
+	for i, r := range f.queue {
+		if !sel[i] {
+			next = append(next, r)
+		}
+	}
+	f.queue = next
 	if len(f.queue) == 0 {
 		f.state = molo.Idle
 		f.path = ""

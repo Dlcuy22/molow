@@ -522,6 +522,13 @@ export function MoveQueue($from: number, to: number): $CancellablePromise<void> 
     return $Call.ByID(472364727, $from, to);
 }
 
+/**
+ * MoveQueueIndices gathers the entries at indices into a contiguous block at to.
+ */
+export function MoveQueueIndices(indices: number[] | null, to: number): $CancellablePromise<void> {
+    return $Call.ByID(1031996500, indices, to);
+}
+
 export function Next(): $CancellablePromise<void> {
     return $Call.ByID(2449464548);
 }
@@ -787,6 +794,13 @@ export function RemoveLibrary(id: string): $CancellablePromise<void> {
  */
 export function RemoveQueue(index: number): $CancellablePromise<void> {
     return $Call.ByID(776929700, index);
+}
+
+/**
+ * RemoveQueueIndices drops all specified entries from the engine queue at once.
+ */
+export function RemoveQueueIndices(indices: number[] | null): $CancellablePromise<void> {
+    return $Call.ByID(1069366081, indices);
 }
 
 /**

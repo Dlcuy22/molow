@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -540,5 +541,30 @@ func TestSeekLoadingTracksDownloadProgressAndClearsOnSeeked(t *testing.T) {
 	snap = svc.Snapshot()
 	if snap.SeekLoading || snap.StreamDownloadedBytes != 0 || snap.StreamTotalBytes != 0 {
 		t.Fatalf("expected cleared seek loading after Seeked, got %+v", snap)
+	}
+}
+
+func TestPlayerServiceMoveAndRemoveQueueIndices(t *testing.T) {
+	isolateConfig(t)
+
+	svc := newPlayerService()
+	fp := newFakePlayer()
+	svc.player = fp
+
+	if err := fp.PlayQueue([]string{"a", "b", "c", "d", "e"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.MoveQueueIndices([]int{1, 3}, 0); err != nil {
+		t.Fatalf("MoveQueueIndices: %v", err)
+	}
+	if got := fp.Queue(); !slices.Equal(got, []string{"b", "d", "a", "c", "e"}) {
+		t.Fatalf("Queue after MoveQueueIndices = %v", got)
+	}
+
+	if err := svc.RemoveQueueIndices([]int{0, 2, 4}); err != nil {
+		t.Fatalf("RemoveQueueIndices: %v", err)
+	}
+	if got := fp.Queue(); !slices.Equal(got, []string{"d", "c"}) {
+		t.Fatalf("Queue after RemoveQueueIndices = %v", got)
 	}
 }

@@ -107,6 +107,17 @@ func (f *autoMixFakePlayer) RemoveQueue(index int) error {
 	if err := f.fakePlayer.RemoveQueue(index); err != nil {
 		return err
 	}
+	return f.syncIndexAfterRemove([]int{index})
+}
+
+func (f *autoMixFakePlayer) RemoveQueueIndices(indices []int) error {
+	if err := f.fakePlayer.RemoveQueueIndices(indices); err != nil {
+		return err
+	}
+	return f.syncIndexAfterRemove(indices)
+}
+
+func (f *autoMixFakePlayer) syncIndexAfterRemove(indices []int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.fakePlayer.mu.Lock()
@@ -115,9 +126,14 @@ func (f *autoMixFakePlayer) RemoveQueue(index int) error {
 		f.queueIdx = -1
 		return nil
 	}
-	if index < f.queueIdx {
-		f.queueIdx--
-	} else if f.queueIdx >= len(f.fakePlayer.queue) {
+	removedBefore := 0
+	for _, idx := range indices {
+		if idx < f.queueIdx {
+			removedBefore++
+		}
+	}
+	f.queueIdx -= removedBefore
+	if f.queueIdx >= len(f.fakePlayer.queue) {
 		f.queueIdx = len(f.fakePlayer.queue) - 1
 	}
 	f.fakePlayer.path = f.fakePlayer.queue[f.queueIdx]

@@ -1922,10 +1922,21 @@ func (s *PlayerService) MoveQueue(from, to int) error {
 	return s.command(func() error { return s.player.MoveQueue(from, to) })
 }
 
+// MoveQueueIndices gathers the entries at indices into a contiguous block at to.
+func (s *PlayerService) MoveQueueIndices(indices []int, to int) error {
+	return s.command(func() error { return s.player.MoveQueueIndices(indices, to) })
+}
+
 // RemoveQueue drops one entry from the engine queue.
 func (s *PlayerService) RemoveQueue(index int) error {
 	s.autoMix.clearPendingEOF()
 	return s.command(func() error { return s.player.RemoveQueue(index) })
+}
+
+// RemoveQueueIndices drops all specified entries from the engine queue at once.
+func (s *PlayerService) RemoveQueueIndices(indices []int) error {
+	s.autoMix.clearPendingEOF()
+	return s.command(func() error { return s.player.RemoveQueueIndices(indices) })
 }
 
 // ClearQueue clears both the engine queue and staged Up Next recommendations.

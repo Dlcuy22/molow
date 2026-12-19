@@ -1,3 +1,6 @@
 [submodule "molo"]
 	path = molo
 	url = https://github.com/dlcuy22/molo.git
+[submodule "tag"]
+	path = tag
+	url = https://github.com/Dlcuy22/tag.git

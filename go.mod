@@ -5,6 +5,7 @@ go 1.27.1
 require (
 	github.com/coder/websocket v1.8.15
 	github.com/dlcuy22/molo v1.2.0
+	github.com/dlcuy22/tag v0.1.0
 	github.com/dlcuy22/ytm-go v1.12.0
 	github.com/ebitengine/purego v0.11.2
 	github.com/fsnotify/fsnotify v1.10.1
@@ -24,6 +25,8 @@ require (
 )
 
 replace github.com/dlcuy22/molo => ./molo
+
+replace github.com/dlcuy22/tag => ./tag
 
 require (
 	github.com/dhowden/tag v0.0.0-20240417053706-3d75831295e8 // indirect

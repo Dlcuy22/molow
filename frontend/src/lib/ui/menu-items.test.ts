@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import DownloadSimpleIcon from "phosphor-svelte/lib/DownloadSimpleIcon";
 import ListPlusIcon from "phosphor-svelte/lib/ListPlusIcon";
 import MusicNotesPlusIcon from "phosphor-svelte/lib/MusicNotesPlusIcon";
 import QueueIcon from "phosphor-svelte/lib/QueueIcon";
@@ -6,6 +7,7 @@ import RowsPlusBottomIcon from "phosphor-svelte/lib/RowsPlusBottomIcon";
 import { FLAG_LIKEABLE, FLAG_PLAYABLE, type Album, type Playlist, type Track } from "../types";
 import { menuItemsFor, type MenuDeps } from "./menu-items";
 import { activateMenuItem, type MenuTarget } from "./context-menu.svelte";
+import RemoveDownloadIcon from "./RemoveDownloadIcon.svelte";
 
 it("keeps selection until a More action is chosen, including playlist submenus", () => {
   let cleared = false;
@@ -64,9 +66,13 @@ it("offers one cache action based on current availability each time the menu ope
   const ref = "ytm:lib:v";
   const add = await actions(ref);
   expect(add.map(item => item.label)).toEqual(["Download"]);
+  expect(add[0].icon).toBe(DownloadSimpleIcon);
+  expect(add[0].weight).toBe("bold");
   add[0].run?.();
   const remove = await actions(ref);
   expect(remove.map(item => item.label)).toEqual(["Remove download"]);
+  expect(remove[0].icon).toBe(RemoveDownloadIcon);
+  expect(remove[0].weight).toBe("bold");
   remove[0].run?.();
   expect(saved.size).toBe(0);
   expect(await actions("/song.mp3")).toEqual([]);
@@ -90,19 +96,64 @@ it("offers grouped cache action for selected remote tracks", async () => {
   expect(resolved.map(row => row.label)).toContain("Download");
 });
 
-it("caches only missing remote tracks in a partially cached playlist", async () => {
-  const calls: [string[], boolean][] = [];
+it("caches only missing remote tracks in a partially cached playlist and forwards folder name", async () => {
+  const calls: [string[], boolean, string | undefined][] = [];
   const rows = menuItemsFor(
     {kind:"playlist", id:"p", label:"Mix", libraryId:"lib", playlist:playlist({trackCount:3})},
     deps({
       playlistRefs: async () => ["ytm:a", "ytm:b", "/song.mp3"],
-      cachedRefs: async (refs, protectedOnly) => protectedOnly ? ["ytm:a"] : refs,
-      cache: (refs, remove) => calls.push([refs, remove]),
+      cachedRefs: async () => ["ytm:a"],
+      cache: (refs, remove, folder) => calls.push([refs, remove, folder]),
     }),
   );
   const items = await Promise.all(rows.map(row => row.resolve?.() ?? row));
   items.find(item => item.label === "Download")?.run?.();
-  expect(calls).toEqual([[["ytm:b"], false]]);
+  expect(calls).toEqual([[["ytm:b"], false, "Mix"]]);
+});
+
+it("forwards album name as folder when downloading an album", async () => {
+  const calls: [string[], boolean, string | undefined][] = [];
+  const rows = menuItemsFor(
+    {
+      kind: "catalogue",
+      id: "alb:1",
+      label: "Album One",
+      libraryId: "ytm:1",
+      album: { id: "alb:1", libraryId: "ytm:1", name: "Album One", artist: "Artist", coverId: "", songCount: 2, durationMs: 1000, year: 2026 },
+    },
+    deps({
+      libraryKindFor: () => "ytm",
+      albumRefs: async () => ["ytm:1:a", "ytm:1:b"],
+      cachedRefs: async () => [],
+      cache: (refs, remove, folder) => calls.push([refs, remove, folder]),
+    }),
+  );
+  const items = await Promise.all(rows.map(row => row.resolve?.() ?? row));
+  items.find(item => item.label === "Download")?.run?.();
+  expect(calls).toEqual([[["ytm:1:a", "ytm:1:b"], false, "Album One"]]);
+});
+
+it("checks folder-specific downloads and forwards folder on playlist removal", async () => {
+  const seenChecks: [string[], string | undefined][] = [];
+  const calls: [string[], boolean, string | undefined][] = [];
+  const folderSaved = new Set<string>(["ytm:a", "ytm:b"]);
+  const target = {kind:"playlist" as const, id:"p", label:"Mix", libraryId:"lib", playlist:playlist({trackCount:2})};
+
+  const rows = menuItemsFor(
+    target,
+    deps({
+      playlistRefs: async () => ["ytm:a", "ytm:b"],
+      cachedRefs: async (refs, folder) => {
+        seenChecks.push([refs, folder]);
+        return folder === "Mix" ? refs.filter(r => folderSaved.has(r)) : [];
+      },
+      cache: (refs, remove, folder) => calls.push([refs, remove, folder]),
+    }),
+  );
+  const items = await Promise.all(rows.map(row => row.resolve?.() ?? row));
+  items.find(item => item.label === "Remove download")?.run?.();
+  expect(seenChecks).toEqual([[["ytm:a", "ytm:b"], "Mix"]]);
+  expect(calls).toEqual([[["ytm:a", "ytm:b"], true, "Mix"]]);
 });
 
 function track(over: Partial<Track> = {}): Track {

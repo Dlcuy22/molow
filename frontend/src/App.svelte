@@ -387,6 +387,77 @@
     }),
   );
 
+  interface DownloadEventPayload {
+    id: string;
+    libraryId: string;
+    action: "download" | "remove";
+    state: "running" | "done" | "error";
+    done: number;
+    total: number;
+    bytes: number;
+    totalBytes: number;
+    trackTitle?: string;
+    detail?: string;
+  }
+
+  function formatDownloadBytes(bytes: number): string {
+    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  onMount(() =>
+    Events.On("molo:download", (ev) => {
+      const p = ev.data as DownloadEventPayload | null;
+      if (!p) return;
+      const key = "download";
+      if (p.state === "running") {
+        const title = p.trackTitle || (p.action === "remove" ? "Removing downloads" : "Downloading tracks");
+        const count = p.total > 1 ? ` (${Math.min(p.done + 1, p.total)}/${p.total})` : "";
+        let value = 0;
+        let text = "";
+        let indeterminate = false;
+        if (p.totalBytes > 0) {
+          const trackFrac = Math.min(1, p.bytes / p.totalBytes);
+          value = p.total > 1 ? (p.done + trackFrac) / p.total : trackFrac;
+          text = `${Math.round(trackFrac * 100)}%`;
+        } else if (p.total > 1) {
+          value = p.done / p.total;
+          text = `${p.done}/${p.total}`;
+          indeterminate = p.done === 0;
+        } else {
+          indeterminate = true;
+          text = p.bytes > 0 ? formatDownloadBytes(p.bytes) : "";
+        }
+        showToast({
+          key,
+          kind: "progress",
+          label: `${title}${count}`,
+          icon: DownloadSimple,
+          value,
+          text,
+          indeterminate,
+          persistent: true,
+        });
+        return;
+      }
+      if (p.state === "error") {
+        showToast({
+          key,
+          kind: "message",
+          label: p.detail || "Download failed",
+          icon: WarningCircle,
+        });
+        return;
+      }
+      showToast({
+        key,
+        kind: "message",
+        label: p.detail || (p.action === "remove" ? "Download removed" : "Download saved"),
+        icon: DownloadSimple,
+      });
+    }),
+  );
+
   // Pick up a late sidecar write silently without re-triggering the spinner.
   onMount(() =>
     Events.On("molo:lyrics", (ev) => {
@@ -769,19 +840,28 @@
   const menuDeps = $derived<MenuDeps>({
     playlists: $libraryPlaylists,
     next: (refs) => void queueNext(refs),
-    cachedRefs: async (refs, protectedOnly) => (await PlayerService.CachedTrackRefs(refs, protectedOnly)) ?? [],
-    cache: async (refs, remove) => {
-      const key = "offline";
+    cachedRefs: async (refs, folder = "") =>
+      (folder
+        ? await PlayerService.DownloadedTrackRefsInFolder(refs, folder)
+        : await PlayerService.DownloadedTrackRefs(refs)) ?? [],
+    cache: async (refs, remove, folder = "") => {
       try {
         if (remove) {
-          await PlayerService.RemoveCachedTracks(refs);
+          if (folder) {
+            await PlayerService.RemoveDownloadedTracksFromFolder(refs, folder);
+          } else {
+            await PlayerService.RemoveDownloadedTracks(refs);
+          }
         } else {
-          showToast({ key, kind: "message", label: "Downloading tracks…", icon: DownloadSimple });
-          await PlayerService.CacheTracks(refs);
+          await PlayerService.DownloadTracks(refs, folder);
         }
-        showToast({ key, kind: "message", label: remove ? "Download removed" : "Downloads saved or in progress", icon: DownloadSimple });
       } catch (error) {
-        showToast({ key, kind: "message", label: error instanceof Error ? error.message : String(error), icon: WarningCircle });
+        showToast({
+          key: "download",
+          kind: "message",
+          label: error instanceof Error ? error.message : String(error),
+          icon: WarningCircle,
+        });
       }
     },
     last: (refs) => void queueLast(refs),

@@ -106,14 +106,6 @@ export function ArtistAvatar(artistID: string): $CancellablePromise<string> {
     return $Call.ByID(1506369619, artistID);
 }
 
-export function CacheTracks(refs: string[] | null): $CancellablePromise<void> {
-    return $Call.ByID(1608447241, refs);
-}
-
-export function CachedTrackRefs(refs: string[] | null, protectedOnly: boolean): $CancellablePromise<string[] | null> {
-    return $Call.ByID(346873116, refs, protectedOnly);
-}
-
 /**
  * CheckForUpdates runs a manual check from the About tab. Network failures
  * come back in the status, not as a rejected call, so the tab can show them
@@ -260,6 +252,30 @@ export function DeletePlaylist(libraryID: string, playlistID: string): $Cancella
  */
 export function DiscordStatus(): $CancellablePromise<$models.DiscordStatus> {
     return $Call.ByID(1204598453);
+}
+
+/**
+ * DownloadTracks saves remote tracks to Music/MoLow (or Music/MoLow/<folder> for
+ * an album or playlist) with embedded tags and cover art.
+ */
+export function DownloadTracks(refs: string[] | null, folder: string): $CancellablePromise<void> {
+    return $Call.ByID(1933099357, refs, folder);
+}
+
+/**
+ * DownloadedTrackRefs returns the subset of refs currently downloaded on disk
+ * in any folder.
+ */
+export function DownloadedTrackRefs(refs: string[] | null): $CancellablePromise<string[] | null> {
+    return $Call.ByID(6287965, refs);
+}
+
+/**
+ * DownloadedTrackRefsInFolder returns the subset of refs currently downloaded
+ * inside folder (or any folder when folder is blank).
+ */
+export function DownloadedTrackRefsInFolder(refs: string[] | null, folder: string): $CancellablePromise<string[] | null> {
+    return $Call.ByID(748632166, refs, folder);
 }
 
 /**
@@ -732,8 +748,20 @@ export function RefreshLibraryHome(id: string): $CancellablePromise<library$0.Pa
     return $Call.ByID(2709429872, id);
 }
 
-export function RemoveCachedTracks(refs: string[] | null): $CancellablePromise<void> {
-    return $Call.ByID(1692680895, refs);
+/**
+ * RemoveDownloadedTracks deletes downloaded files across all folders unless
+ * open for playback.
+ */
+export function RemoveDownloadedTracks(refs: string[] | null): $CancellablePromise<void> {
+    return $Call.ByID(2397978016, refs);
+}
+
+/**
+ * RemoveDownloadedTracksFromFolder deletes downloaded copies inside folder
+ * (or all folders when folder is blank) unless open for playback.
+ */
+export function RemoveDownloadedTracksFromFolder(refs: string[] | null, folder: string): $CancellablePromise<void> {
+    return $Call.ByID(351750676, refs, folder);
 }
 
 /**
@@ -918,6 +946,10 @@ export function SetLiked(libraryID: string, ref: string, liked: boolean): $Cance
     return $Call.ByID(2942672408, libraryID, ref, liked);
 }
 
+/**
+ * SetLikedBatch drains one ordered queue at a time. Return failed and unstarted
+ * refs so the UI can keep successful edits even if the session expires.
+ */
 export function SetLikedBatch(queue: $models.LikeTarget[] | null, liked: boolean): $CancellablePromise<string[] | null> {
     return $Call.ByID(667347056, queue, liked);
 }
@@ -1085,6 +1117,10 @@ export function TogglePause(): $CancellablePromise<void> {
     return $Call.ByID(3793670105);
 }
 
+/**
+ * TrackCacheUsage reports storage consumed by automatic playback cache and
+ * manual downloaded tracks.
+ */
 export function TrackCacheUsage(): $CancellablePromise<{ [_ in string]?: number } | null> {
     return $Call.ByID(666984053);
 }

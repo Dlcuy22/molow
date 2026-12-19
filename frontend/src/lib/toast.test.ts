@@ -138,4 +138,16 @@ describe("toast expiry", () => {
     vi.advanceTimersByTime(TOAST_TTL.bar);
     expect(keys()).toEqual([]);
   });
+
+  it("keeps a progress card open until updated or cleared", () => {
+    showToast({ key: "download", kind: "progress", label: "Song", value: 0.4, text: "40%", persistent: true });
+    vi.advanceTimersByTime(TOAST_TTL.message * 5);
+    expect(keys()).toEqual(["download"]);
+    expect(get(toasts)[0].value).toBe(0.4);
+
+    showToast({ key: "download", kind: "message", label: "Download saved" });
+    expect(get(toasts)[0].kind).toBe("message");
+    clearToast(get(toasts)[0].id);
+    expect(keys()).toEqual([]);
+  });
 });

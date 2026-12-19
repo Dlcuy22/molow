@@ -3,6 +3,9 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as json$0 from "../../../../encoding/json/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as library$0 from "../internal/library/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -230,11 +233,6 @@ export interface HistoryResult {
     "total": number;
 }
 
-export interface LikeTarget {
-    "libraryId": string;
-    "ref": string;
-}
-
 /**
  * LibraryAuthStatus summarizes authentication and health state for one remote
  * library row shown in Settings -> Integration and context menus.
@@ -258,6 +256,11 @@ export interface LibraryProgress {
     "done": number;
     "total": number;
     "state": string;
+}
+
+export interface LikeTarget {
+    "libraryId": string;
+    "ref": string;
 }
 
 /**
@@ -486,6 +489,11 @@ export interface SessionState {
     "defaultLibraryId": string;
     "translateLyrics": boolean;
     "autoMixDisabled": boolean;
+
+    /**
+     * Decode effect stages separately so an incompatible plugin cannot reset other preferences.
+     */
+    "effects"?: json$0.RawMessage;
 
     /**
      * UpdateSkippedVersion is the nightly version the user chose to skip,

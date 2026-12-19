@@ -36,6 +36,10 @@
     maxWidth?: number;
     /** The live level, 0..1. Its presence switches the card to meter mode. */
     progress?: number;
+    /** Indeterminate sliding fill when total progress is unknown. */
+    indeterminate?: boolean;
+    /** Fixed pixel width override for meter mode. */
+    meterWidth?: number;
     /** The readout beside the message, e.g. the percentage. Meter mode only. */
     value?: string;
     /** Eases the meter between levels. The countdown bar never takes it: it is
@@ -54,6 +58,8 @@
     duration = 3000,
     maxWidth,
     progress,
+    indeterminate = false,
+    meterWidth: meterWidthProp = 176,
     value,
     eased = false,
     onclose,
@@ -61,10 +67,8 @@
 
   const stacked = $derived(layout === "stacked");
   // Meter mode has its own row shape and its own bottom bar; it never stacks.
-  const meter = $derived(progress !== undefined);
-  // A fixed width, because a w-fit card would breathe as the percentage text
-  // changes width ("5%" into "100%") and the meter under it with it.
-  const meterWidth = 176;
+  const meter = $derived(progress !== undefined || indeterminate);
+  const meterWidth = $derived(meterWidthProp);
   // One style attribute, because a second would replace the first.
   const style = $derived(
     `--toast-duration: ${duration}ms${
@@ -88,7 +92,7 @@
       lastProgress = progress;
       remaining = duration;
     }
-    if (paused) {
+    if (duration <= 0 || paused) {
       return;
     }
     startedAt = performance.now();
@@ -126,7 +130,9 @@
       <Icon size={16} {...iconProps} aria-hidden="true" />
     {/if}
     <span class="min-w-0 truncate text-muted">{message}</span>
-    <span class="ml-auto tabular-nums">{value}</span>
+    {#if value}
+      <span class="ml-auto shrink-0 tabular-nums">{value}</span>
+    {/if}
   {:else}
     {#if icon}
       {@const Icon = icon}
@@ -140,12 +146,16 @@
     <!-- The level, not the time. The fill eases between values when the card
          opts in; the countdown bar is an animation on its own class and never
          takes that rule. -->
-    <span class="absolute inset-x-0 bottom-0 h-[3px] bg-track" aria-hidden="true">
-      <span
-        class="toast-fill block h-full bg-accent"
-        class:eased={eased}
-        style="width: {Math.round((progress ?? 0) * 100)}%"
-      ></span>
+    <span class="absolute inset-x-0 bottom-0 h-[3px] bg-track overflow-hidden" aria-hidden="true">
+      {#if indeterminate}
+        <span class="toast-fill-indeterminate block h-full w-1/3 bg-accent"></span>
+      {:else}
+        <span
+          class="toast-fill block h-full bg-accent"
+          class:eased={eased}
+          style="width: {Math.round((progress ?? 0) * 100)}%"
+        ></span>
+      {/if}
     </span>
   {:else}
     <span
@@ -174,6 +184,19 @@
      cannot reach it. */
   .toast-fill.eased {
     transition: width 120ms ease-out;
+  }
+
+  .toast-fill-indeterminate {
+    animation: toast-sweep 1.2s ease-in-out infinite;
+  }
+
+  @keyframes toast-sweep {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(300%);
+    }
   }
 
   @keyframes toast-drain {

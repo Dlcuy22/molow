@@ -1,6 +1,7 @@
 // Catalogue rows omit Rename and Delete because neither is reversible without
 // modifying or removing audio files on disk.
 
+import DownloadSimpleIcon from "phosphor-svelte/lib/DownloadSimpleIcon";
 import Heart from "phosphor-svelte/lib/Heart";
 import LinkIcon from "phosphor-svelte/lib/LinkIcon";
 import ListPlusIcon from "phosphor-svelte/lib/ListPlusIcon";
@@ -11,13 +12,14 @@ import Trash from "phosphor-svelte/lib/Trash";
 import { FLAG_LIKEABLE, FLAG_PLAYABLE, MAX_BATCH_LIKES, type Album, type Playlist, type Track } from "../types";
 import type { LibraryAuthStatus } from "../auth";
 import type { MenuItem, MenuTarget } from "./context-menu.svelte";
+import RemoveDownloadIcon from "./RemoveDownloadIcon.svelte";
 
 /** Injected app callbacks to keep this module free of store import cycles. */
 export interface MenuDeps {
   playlists: Playlist[];
   next: (refs: string[]) => void;
-  cache?: (refs: string[], remove: boolean) => void;
-  cachedRefs?: (refs: string[], protectedOnly: boolean) => Promise<string[]>;
+  cache?: (refs: string[], remove: boolean, folder?: string) => void;
+  cachedRefs?: (refs: string[], folder?: string) => Promise<string[]>;
   last: (refs: string[]) => void;
   like: (track: Track, liked: boolean) => void;
   likeMany?: (tracks: Track[], liked: boolean) => void;
@@ -96,23 +98,25 @@ function addToPlaylistItem(refs: string[], deps: MenuDeps, disabled = false): Me
   };
 }
 
-function offlineItems(deps: MenuDeps, refs: () => Promise<string[]>, group = false): MenuItem[] {
+function offlineItems(deps: MenuDeps, refs: () => Promise<string[]>, folder = ""): MenuItem[] {
   const { cache, cachedRefs } = deps;
   if (!cache || !cachedRefs) return [];
   return [{
-    kind: "item", label: "Checking downloads…", disabled: true,
+    kind: "item", label: "Checking downloads…", icon: DownloadSimpleIcon, weight: "bold", disabled: true,
     resolve: async () => {
-      const unavailable: MenuItem = { kind: "item", label: "Download unavailable", disabled: true };
+      const unavailable: MenuItem = { kind: "item", label: "Download unavailable", icon: DownloadSimpleIcon, weight: "bold", disabled: true };
       try {
         const remote = (await refs()).filter(ref => /^(ytm|navidrome):/.test(ref));
         if (!remote.length) return unavailable;
-        const saved = new Set(await cachedRefs(remote, group));
+        const saved = new Set(await cachedRefs(remote, folder));
         const missing = remote.filter(ref => !saved.has(ref));
         const remove = missing.length === 0;
         return {
           kind: "item",
           label: remove ? "Remove download" : "Download",
-          run: () => cache(remove ? remote : missing, remove),
+          icon: remove ? RemoveDownloadIcon : DownloadSimpleIcon,
+          weight: "bold",
+          run: () => cache(remove ? remote : missing, remove, folder),
         };
       } catch {
         return unavailable;
@@ -211,7 +215,7 @@ function catalogueItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
     },
   ];
   if (deps.libraryKindFor?.(album.libraryId) !== "local") {
-    items.push(...offlineItems(deps, () => deps.albumRefs(album), true));
+    items.push(...offlineItems(deps, () => deps.albumRefs(album), album.name));
   }
   if (canPin) {
     items.push(
@@ -256,7 +260,7 @@ function playlistItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
 
   const isLocal = deps.libraryKindFor?.(list.libraryId) === "local";
   if (!empty && !list.sourcePath) {
-    queueRows.splice(-1, 0, ...offlineItems(deps, () => deps.playlistRefs(list), true));
+    queueRows.splice(-1, 0, ...offlineItems(deps, () => deps.playlistRefs(list), list.virtual ? "" : list.name));
   }
   const hasWatchedSource = isLocal && (Boolean(list.sourcePath) || Boolean(list.remoteId));
   const watchRow: MenuItem[] = hasWatchedSource
@@ -499,7 +503,7 @@ export function menuItemsFor(target: MenuTarget, deps: MenuDeps): MenuItem[] {
       }
     }
     if (refs.length) {
-      items.push(...offlineItems(deps, async () => refs, true));
+      items.push(...offlineItems(deps, async () => refs));
     }
     return items;
   }

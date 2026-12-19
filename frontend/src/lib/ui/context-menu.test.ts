@@ -5,6 +5,7 @@ import ListPlusIcon from "phosphor-svelte/lib/ListPlusIcon";
 import Play from "phosphor-svelte/lib/Play";
 import Trash from "phosphor-svelte/lib/Trash";
 import ContextMenu from "./ContextMenu.svelte";
+import RemoveDownloadIcon from "./RemoveDownloadIcon.svelte";
 import { menuItemsFor } from "./menu-items";
 import {
   computeMenuPosition,
@@ -119,6 +120,19 @@ describe("ContextMenu icons", () => {
     expect(body).toContain('aria-expanded="false"');
     expect(body).toContain('width="16" height="16"');
     expect(body).toContain('width="12" height="12"');
+  });
+
+  it("renders RemoveDownloadIcon with Phosphor path and rectangular slash", () => {
+    const { body } = render(ContextMenu, {
+      props: {
+        target,
+        items: [{ kind: "item", label: "Remove download", icon: RemoveDownloadIcon, weight: "bold" }],
+      },
+    });
+
+    expect(body).toContain("Remove download");
+    expect(body).toContain('width="16" height="16"');
+    expect(body).toContain('transform="rotate(45 128 128)"');
   });
 });
 

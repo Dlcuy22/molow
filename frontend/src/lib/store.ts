@@ -171,7 +171,7 @@ export const appSettings = writable<AppSettings>({
     pauseListenHistory: false,
     shareHistoryToYTM: false,
   },
-  stream: { trackCacheMaxMb: -1, downloadSizeUnit: "mb", searchYTMAnonymously: true },
+  stream: { trackCacheMaxMb: 1024, downloadSizeUnit: "mb", searchYTMAnonymously: true },
   general: { bgGenerator: "image", bgShader: false, visualizerEnabled: true, visualizerStyle: "minimal", visualizerDelayMs: 25, logLevel: "info", logFileEnabled: false, logFile: "", ytmTrackAction: "play", closeAction: "tray", checkForUpdates: true, overlayEnabled: false, overlayOpacity: 20 },
   discord: { enabled: false },
 });

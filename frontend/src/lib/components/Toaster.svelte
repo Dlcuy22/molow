@@ -43,7 +43,7 @@
     if (cur === null) {
       return "";
     }
-    if (cur.kind === "bar") {
+    if (cur.kind === "bar" || cur.kind === "progress") {
       return `${cur.label} ${cur.text ?? ""}`.trim();
     }
     if (cur.kind === "art") {
@@ -100,6 +100,19 @@
           progress={t.value}
           eased
           duration={TOAST_TTL.bar}
+          onclose={() => clearToast(t.id)}
+        />
+      {:else if t.kind === "progress"}
+        <Toast
+          message={t.label}
+          icon={t.icon}
+          iconProps={t.iconProps}
+          value={t.text}
+          progress={t.value ?? 0}
+          indeterminate={t.indeterminate}
+          meterWidth={260}
+          eased
+          duration={t.persistent ? 0 : TOAST_TTL.message}
           onclose={() => clearToast(t.id)}
         />
       {:else if t.kind === "tile"}

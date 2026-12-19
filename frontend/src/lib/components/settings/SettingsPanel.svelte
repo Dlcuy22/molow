@@ -1,7 +1,7 @@
 <script lang="ts">
   import { appSettings, commands, discordStatus, overlaySupported, spectrumConfig, spectrumSchema } from "../../store";
   import { get } from "svelte/store";
-  import { Browser } from "@wailsio/runtime";
+  import { Browser, Events } from "@wailsio/runtime";
   import {
     authBusy,
     connectedLibraries,
@@ -460,26 +460,30 @@
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
 
-  const trackCacheMaxMb = $derived($appSettings.stream?.trackCacheMaxMb ?? -1);
+  const trackCacheMaxMb = $derived($appSettings.stream?.trackCacheMaxMb ?? 1024);
   let cacheUsage = $state("");
   function refreshCacheUsage() {
     void PlayerService.TrackCacheUsage().then((usage) => {
       const mb = (bytes = 0) => (bytes / 1048576).toFixed(1);
-      cacheUsage = `${mb(usage?.automatic)} MB automatic · ${mb(usage?.protected)} MB protected`;
+      cacheUsage = `${mb(usage?.automatic)} MB automatic · ${mb(usage?.downloaded)} MB Downloaded`;
     }).catch(() => { cacheUsage = ""; });
   }
   $effect(() => {
-    if (tab === "stream") refreshCacheUsage();
+    if (tab !== "stream") return;
+    refreshCacheUsage();
+    return Events.On("molo:cache", () => {
+      refreshCacheUsage();
+    });
   });
   const trackCacheOptions = $derived.by(() => {
     const base = [
-      { value: "-1", label: "Unlimited" },
       { value: "0", label: "Off" },
       { value: "256", label: "256 MB" },
       { value: "512", label: "512 MB" },
       { value: "1024", label: "1 GB" },
       { value: "2048", label: "2 GB" },
       { value: "4096", label: "4 GB" },
+      { value: "-1", label: "Unlimited" },
     ];
     const current = String(trackCacheMaxMb);
     if (base.some((o) => o.value === current)) {
@@ -1494,7 +1498,7 @@
               <div class="divide-y divide-line">
                 <SettingRow
                   label="Track cache limit"
-                  description={cacheUsage || "Limit automatic downloads only."}
+                  description={cacheUsage || "Limit automatic cache only."}
                 >
                   {#snippet control()}
                     <Picker
@@ -1509,7 +1513,7 @@
 
                 <SettingRow
                   label="Clear automatic cache"
-                  description="Keep manual downloads and tracks currently playing."
+                  description="Keep Downloaded tracks and tracks currently playing."
                 >
                   {#snippet control()}
                     <Button label="Clear" busyLabel="Clearing" onclick={clearTrackCache} />

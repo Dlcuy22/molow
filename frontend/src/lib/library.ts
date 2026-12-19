@@ -1951,12 +1951,20 @@ export function connectLibrary(): () => void {
   const offCache = Events.On("molo:cache", () => {
     clearTimeout(cacheTimer);
     cacheTimer = setTimeout(() => {
-      if (
-        currentLibraryTab === "tracks" &&
-        (trackQuery.offline || trackQuery.field === "cached")
-      ) {
-        const id = get(libraryId);
-        if (id !== "") {
+      for (const key of libraryTabCache.keys()) {
+        if (key.endsWith(":all") || key.endsWith(":playlists")) {
+          libraryTabCache.delete(key);
+        }
+      }
+      libraryPlaylistsCache.clear();
+      const id = get(libraryId);
+      if (id !== "") {
+        if (currentLibraryTab === "all" || currentLibraryTab === "playlists") {
+          void loadLibrary(currentLibraryTab, { force: true, silent: true });
+        } else if (
+          currentLibraryTab === "tracks" &&
+          (trackQuery.offline || trackQuery.field === "cached")
+        ) {
           libraryTabCache.delete(`${id}:tracks`);
           void loadLibrary("tracks", { force: true, silent: true });
         }

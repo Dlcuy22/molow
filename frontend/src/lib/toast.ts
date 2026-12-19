@@ -7,7 +7,7 @@ import { get, writable, type Readable } from "svelte/store";
 import type { Component } from "svelte";
 
 /** ToastKind names the card layout. */
-export type ToastKind = "bar" | "tile" | "art" | "message";
+export type ToastKind = "bar" | "tile" | "art" | "message" | "progress";
 
 /** Toast is one card to show. */
 export interface Toast {
@@ -21,12 +21,16 @@ export interface Toast {
   /** Extra props for the icon component, when the glyph needs more than the
    *  size the card passes it. */
   iconProps?: Record<string, unknown>;
-  /** Fill fraction 0..1, for kind "bar" only. */
+  /** Fill fraction 0..1, for kind "bar" and "progress". */
   value?: number;
   /** The percentage or title, when a kind shows one. */
   text?: string;
   /** Icon-over-text layout, for message cards. */
   layout?: "inline" | "stacked";
+  /** Indeterminate sweep when the download size is not known yet. */
+  indeterminate?: boolean;
+  /** Keeps the card open without an auto-dismiss timer while running. */
+  persistent?: boolean;
   /** Shows a new card even when the key is already up, for a press that is its
    *  own event rather than a repeat of the last one. */
   stack?: boolean;
@@ -46,6 +50,7 @@ export const TOAST_TTL: Record<ToastKind, number> = {
   tile: 1200,
   art: 1500,
   message: 3000,
+  progress: 0,
 };
 
 const store = writable<ToastCard[]>([]);
@@ -68,7 +73,7 @@ function clearTimer(id: number): void {
 }
 
 function arm(card: ToastCard): void {
-  if (card.kind === "message") {
+  if (card.kind === "message" || card.kind === "progress" || card.persistent) {
     return;
   }
   const { id } = card;

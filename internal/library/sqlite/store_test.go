@@ -54,6 +54,60 @@ func seed(t *testing.T, s *Store) {
 	}
 }
 
+func TestTrackQueryBeyondFirstPage(t *testing.T) {
+	s := newTestStore(t)
+	seed(t, s)
+	_, err := s.db.Exec(`WITH RECURSIVE nums(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM nums WHERE n<205)
+		INSERT INTO track(library_id,kind,native_id,title,added_at)
+		SELECT 'local:test','ytm','video'||n,'Result '||n,n FROM nums`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetLiked("ytm:video205", true); err != nil {
+		t.Fatal(err)
+	}
+	q := TrackQuery{Search: "Result", Field: "added"}
+	items, total, err := s.QueryTracks("local:test", q, 10, 200, nil)
+	if err != nil || total != 205 || len(items) != 5 || items[4].Title != "Result 205" {
+		t.Fatal(total, err)
+	}
+	q.Liked, q.Offline = true, true
+	items, total, err = s.QueryTracks("local:test", q, 10, 0, func(ref string) bool { return ref == "ytm:video205" })
+	if err != nil || total != 1 || items[0].Title != "Result 205" {
+		t.Fatal(total, err)
+	}
+}
+
+func TestTrackQuery(t *testing.T) {
+	s := newTestStore(t)
+	seed(t, s)
+	if _, err := s.db.Exec(`UPDATE track SET year=2008 WHERE title!='First'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetLiked("/music/b/01.flac", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, desc := range []bool{true, false} {
+		q := TrackQuery{Field: "year", Desc: desc}
+		var titles []string
+		for i := 0; i < 3; i++ {
+			rows, total, err := s.QueryTracks("local:test", q, 1, i, nil)
+			if err != nil || total != 3 || len(rows) != 1 {
+				t.Fatal(total, err)
+			}
+			titles = append(titles, rows[0].Title)
+		}
+		if titles[2] != "First" || titles[0] == titles[1] {
+			t.Fatal(titles)
+		}
+	}
+	q := TrackQuery{Liked: true, Offline: true, Search: "arti 2008"}
+	rows, total, err := s.QueryTracks("local:test", q, -1, 0, func(ref string) bool { return ref == "/music/b/01.flac" })
+	if err != nil || total != 1 || rows[0].Title != "Third" {
+		t.Fatal(rows, err)
+	}
+}
+
 func TestRenameKeepsTrackAndLike(t *testing.T) {
 	s := newTestStore(t)
 	seed(t, s)

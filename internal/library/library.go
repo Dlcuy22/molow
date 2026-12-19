@@ -99,6 +99,7 @@ type Track struct {
 	CoverID     string `json:"coverId,omitempty"`
 	ImageURL    string `json:"imageUrl,omitempty"`
 	Liked       bool   `json:"liked"`
+	Cached      bool   `json:"cached,omitempty"`
 	Flags       Flags  `json:"flags"`
 }
 

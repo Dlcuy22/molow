@@ -18,6 +18,9 @@ import * as color$0 from "../internal/color/models.js";
 import * as library$0 from "../internal/library/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as sqlite$0 from "../internal/library/sqlite/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as lyrics$0 from "../internal/lyrics/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -449,6 +452,10 @@ export function LibraryFeed(id: string, tab: string, cursor: string, limit: numb
  */
 export function LibrarySearch(id: string, query: string, limit: number): $CancellablePromise<library$0.Page> {
     return $Call.ByID(3834651128, id, query, limit);
+}
+
+export function LibraryTrackQuery(id: string, q: sqlite$0.TrackQuery, limit: number, offset: number): $CancellablePromise<library$0.Page> {
+    return $Call.ByID(1957471625, id, q, limit, offset);
 }
 
 /**

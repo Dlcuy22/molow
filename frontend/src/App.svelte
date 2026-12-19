@@ -39,7 +39,6 @@
     loadMoreLibraryTracks,
     loadMoreLibraryAlbums,
     loadMoreLibraryArtists,
-    searchLibraryTracks,
     selectLibrary,
     openAlbumView,
     openArtistView,
@@ -1451,9 +1450,6 @@
           onloadMoreTracks={(minLoaded) => loadMoreLibraryTracks(minLoaded)}
           onloadMoreArtists={() => loadMoreLibraryArtists()}
           onloadMoreAlbums={() => loadMoreLibraryAlbums()}
-          onsearchTracks={(query) =>
-            activeLibraryInfo ? searchLibraryTracks(activeLibraryInfo.id, query) : Promise.resolve([])
-          }
         />
       {/if}
 

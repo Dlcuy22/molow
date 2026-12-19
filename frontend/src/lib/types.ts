@@ -3,6 +3,7 @@
 // a component never imports a generated model directly.
 
 export interface Track {
+  cached?: boolean;
   ref: string;
   libraryId: string;
   nativeId: string;

@@ -62,6 +62,36 @@ export function closeImportSongModal(): void {
 }
 
 let currentLibraryTab = "all";
+export const defaultTrackQuery = {
+  field: "order",
+  desc: false,
+  offline: false,
+  liked: false,
+  search: "",
+};
+export type TrackQuery = typeof defaultTrackQuery;
+let trackQuery = defaultTrackQuery;
+
+export function setTrackQuery(query: TrackQuery): void {
+  if (JSON.stringify(query) === JSON.stringify(trackQuery)) return;
+  trackQuery = query;
+  tracksMoreInFlight = null;
+  desiredTracksMin = 0;
+  for (const key of libraryTabCache.keys()) {
+    if (key.endsWith(":tracks")) libraryTabCache.delete(key);
+  }
+  if (currentLibraryTab === "tracks") {
+    void loadLibrary("tracks", { force: true });
+  }
+}
+
+function trackPage(id: string, cursor: string, limit: number) {
+  const { field, liked, offline, search } = trackQuery;
+  return field === "order" && !liked && !offline && !search
+    ? PlayerService.LibraryFeed(id, "tracks", cursor, limit)
+    : PlayerService.LibraryTrackQuery(id, trackQuery, limit, Number(cursor));
+}
+
 let playlistSeq = 0;
 let librarySeq = 0;
 let homeSeq = 0;
@@ -133,6 +163,7 @@ function toTrack(t: GenTrack): Track {
     coverId: t.coverId ?? "",
     imageUrl: t.imageUrl || undefined,
     liked: t.liked,
+    cached: t.cached ?? false,
     flags: Number(t.flags ?? 0),
     trackNo: t.trackNo ?? 0,
     year: t.year ?? 0,
@@ -591,6 +622,12 @@ export async function loadLibrary(
     return;
   }
   const cacheKey = `${id}:${tab}`;
+  if (tab !== "tracks" && trackQuery !== defaultTrackQuery) {
+    trackQuery = defaultTrackQuery;
+    for (const key of libraryTabCache.keys()) {
+      if (key.endsWith(":tracks")) libraryTabCache.delete(key);
+    }
+  }
   if (!force) {
     const cachedPage = getLRU(libraryTabCache, cacheKey);
     const cachedLists = getLRU(libraryPlaylistsCache, id);
@@ -608,8 +645,15 @@ export async function loadLibrary(
     libraryLoading.set(true);
   }
   try {
+    const currentTracks = tab === "tracks" && silent
+      ? get(libraryPage).shelves.find((shelf) => shelf.kind === "tracks")?.items.length ?? 0
+      : 0;
     const [page, lists] = await Promise.all([
-      PlayerService.LibraryFeed(id, tab, "", 60),
+      currentTracks > TRACKS_PAGE_SIZE
+        ? PlayerService.LibraryTrackQuery(id, trackQuery, currentTracks, 0)
+        : tab === "tracks"
+          ? trackPage(id, "", 60)
+          : PlayerService.LibraryFeed(id, tab, "", 60),
       PlayerService.Playlists(id).catch(() => []),
     ]);
     const mappedPage = toPage(page);
@@ -705,7 +749,7 @@ export async function loadMoreLibraryTracks(minLoaded = 0): Promise<void> {
         const remainingNeeded = desiredTracksMin - curShelf.items.length;
         const pageLimit = Math.min(200, Math.max(TRACKS_PAGE_SIZE, remainingNeeded));
         const nextPage = toPage(
-          await PlayerService.LibraryFeed(startLibId, "tracks", cursor, pageLimit),
+          await trackPage(startLibId, cursor, pageLimit),
         );
         if (
           startSeq !== librarySeq ||
@@ -1903,6 +1947,24 @@ export async function isLiked(path: string): Promise<boolean> {
 /** connectLibrary loads the registry, the first feed and the scan event. */
 export function connectLibrary(): () => void {
   const offActivity = connectActivity();
+  let cacheTimer: ReturnType<typeof setTimeout> | undefined;
+  const offCache = Events.On("molo:cache", () => {
+    clearTimeout(cacheTimer);
+    cacheTimer = setTimeout(() => {
+      if (
+        currentLibraryTab === "tracks" &&
+        (trackQuery.offline || trackQuery.field === "cached")
+      ) {
+        const id = get(libraryId);
+        if (id !== "") {
+          libraryTabCache.delete(`${id}:tracks`);
+          void loadLibrary("tracks", { force: true, silent: true });
+        }
+      }
+      const open = get(activePlaylist);
+      if (open?.virtual) void refreshActivePlaylistSilently(open);
+    }, 180);
+  });
   const off = Events.On("molo:library", (ev) => {
     const p = ev.data as { libraryId: string; done: number; total: number; state: string };
     if (p.libraryId === "" && p.state === "ready") {
@@ -1938,6 +2000,8 @@ export function connectLibrary(): () => void {
 
   return () => {
     off();
+    offCache();
+    clearTimeout(cacheTimer);
     offActivity();
   };
 }

@@ -324,3 +324,53 @@ func TestYTMOnTrackStartReportsWatchedOnlyWhenSharing(t *testing.T) {
 		t.Fatalf("watched = %v, want [vid9]", watched)
 	}
 }
+
+func TestRecordHistoryPlayDoesNotPolluteMismatchedRemoteLibrary(t *testing.T) {
+	svc, store := historyTestService(t)
+	if _, err := store.AddLibrary(library.Library{
+		ID: "navidrome_1", Kind: library.KindNavidrome, Name: "ND",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddLibrary(library.Library{
+		ID: "ytm_a", Kind: library.KindYTM, Name: "YTM A",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddLibrary(library.Library{
+		ID: "ytm_b", Kind: library.KindYTM, Name: "YTM B",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	svc.activeLibraryID = "navidrome_1"
+
+	svc.recordHistoryPlay(historyTrackMeta{
+		Ref: "ytm:ZdNd4r_TSIU", Title: "LOVELY BASTARDS", Artist: "ZWE1HVNDXR", DurationMs: 116_000,
+	}, 89_000, time.Now())
+
+	tracks, total, err := store.Tracks("navidrome_1", 20, 0)
+	if err != nil || total != 0 || len(tracks) != 0 {
+		t.Fatalf("navidrome tracks = (%+v, total=%d, err=%v), want 0", tracks, total, err)
+	}
+	if _, found, err := store.TrackByRef("ytm:navidrome_1:ZdNd4r_TSIU"); err != nil || found {
+		t.Fatalf("cross-kind ref should not exist: found=%v err=%v", found, err)
+	}
+	page, total, err := store.HistoryPage("", 10, 0)
+	if err != nil || total != 1 || len(page) != 1 {
+		t.Fatalf("global history = (%+v, total=%d, err=%v), want 1", page, total, err)
+	}
+	if page[0].LibraryID != "" || page[0].TrackID != 0 || page[0].Ref != "ytm:ZdNd4r_TSIU" {
+		t.Fatalf("unexpected play event = %+v", page[0])
+	}
+
+	// With a single YTM library available while Navidrome is active, attribute to that YTM library.
+	if err := store.RemoveLibrary("ytm_b"); err != nil {
+		t.Fatal(err)
+	}
+	svc.recordHistoryPlay(historyTrackMeta{
+		Ref: "ytm:SingleOnly", Title: "Single", Artist: "Art", DurationMs: 120_000,
+	}, 60_000, time.Now())
+	if _, found, err := store.TrackByRef("ytm:ytm_a:SingleOnly"); err != nil || !found {
+		t.Fatalf("expected unscoped YTM play to resolve to sole YTM library: found=%v err=%v", found, err)
+	}
+}

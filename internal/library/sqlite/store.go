@@ -910,6 +910,18 @@ func updateTrack(tx *sql.Tx, id int64, t TrackRow, now int64) error {
 	return err
 }
 
+func checkRemoteTrackLibrary(q rowQuerier, libraryID string, kind library.Kind) error {
+	var libKind string
+	if err := q.QueryRow(`SELECT kind FROM library WHERE id = ?`, libraryID).Scan(&libKind); err != nil {
+		return err
+	}
+	if libKind != string(library.KindLocal) && libKind != string(kind) {
+		return fmt.Errorf("library: cannot store %q track in %q library %q", kind, libKind, libraryID)
+	}
+
+	return nil
+}
+
 // UpsertRemoteTrack writes a track that has no file behind it, such as a
 // YouTube Music hit. A remote row has no track_file entry, which is what keeps
 // a scan from seeing it: MarkMissing only ever touches files.
@@ -917,6 +929,9 @@ func updateTrack(tx *sql.Tx, id int64, t TrackRow, now int64) error {
 // The identity is (library, native id), the same uniqueness the scanner uses,
 // so importing the same hit twice refreshes one row instead of duplicating it.
 func (s *Store) UpsertRemoteTrack(libraryID string, kind library.Kind, t TrackRow) (int64, error) {
+	if err := checkRemoteTrackLibrary(s.db, libraryID, kind); err != nil {
+		return 0, err
+	}
 	now := time.Now().Unix()
 	var id int64
 	err := s.db.QueryRow(
@@ -957,6 +972,10 @@ func (s *Store) UpsertRemoteTracks(libraryID string, kind library.Kind, items []
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	if err := checkRemoteTrackLibrary(tx, libraryID, kind); err != nil {
+		return err
+	}
 
 	now := time.Now().Unix()
 	upsertStmt, err := tx.Prepare(
@@ -1108,6 +1127,10 @@ func (s *Store) SyncRemoteTracks(libraryID string, kind library.Kind, items []Re
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if err := checkRemoteTrackLibrary(tx, libraryID, kind); err != nil {
+		return err
+	}
+
 	now := time.Now().Unix()
 	upsertStmt, err := tx.Prepare(
 		`INSERT INTO track
@@ -1215,8 +1238,8 @@ func (s *Store) SyncRemoteTracks(libraryID string, kind library.Kind, items []Re
 
 	if pruneMissing {
 		rows, err := tx.Query(
-			`SELECT id, native_id FROM track WHERE library_id = ? AND kind = ?`,
-			libraryID, kindStr,
+			`SELECT id, kind, native_id FROM track WHERE library_id = ?`,
+			libraryID,
 		)
 		if err != nil {
 			return err
@@ -1224,13 +1247,13 @@ func (s *Store) SyncRemoteTracks(libraryID string, kind library.Kind, items []Re
 		var dropIDs []int64
 		for rows.Next() {
 			var id int64
-			var nativeID string
-			if err := rows.Scan(&id, &nativeID); err != nil {
+			var rowKind, nativeID string
+			if err := rows.Scan(&id, &rowKind, &nativeID); err != nil {
 				_ = rows.Close()
 
 				return err
 			}
-			if _, keep := keepNative[nativeID]; !keep {
+			if _, keep := keepNative[nativeID]; rowKind != kindStr || !keep {
 				dropIDs = append(dropIDs, id)
 			}
 		}

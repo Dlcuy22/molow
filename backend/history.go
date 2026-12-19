@@ -120,7 +120,9 @@ func (s *PlayerService) recordHistoryPlay(meta historyTrackMeta, listenedMs int6
 		}
 	} else if kind, libID, native, ok := library.ParseRemoteRef(meta.Ref); ok {
 		if libID == "" {
-			libID = s.activeLibraryIDValue()
+			libID = s.resolveHistoryRemoteLibrary(kind)
+		} else if !s.libraryAcceptsTrackKind(libID, kind) {
+			libID = ""
 		}
 		if libID != "" {
 			id, err := s.libStore.UpsertRemoteTrack(libID, kind, sqlite.TrackRow{
@@ -144,12 +146,40 @@ func (s *PlayerService) recordHistoryPlay(meta historyTrackMeta, listenedMs int6
 		}
 	}
 	if ev.LibraryID == "" {
-		ev.LibraryID = s.activeLibraryIDValue()
+		if kind, _, _, ok := library.ParseRemoteRef(meta.Ref); ok {
+			ev.LibraryID = s.resolveHistoryRemoteLibrary(kind)
+		} else {
+			ev.LibraryID = s.activeLibraryIDValue()
+		}
 	}
 
 	if _, err := s.libStore.RecordPlay(ev); err != nil {
 		s.logger().Warn("history: record play failed", "ref", meta.Ref, "error", err)
 	}
+}
+
+func (s *PlayerService) libraryAcceptsTrackKind(libraryID string, kind library.Kind) bool {
+	if s == nil || s.libStore == nil || libraryID == "" {
+		return false
+	}
+	row, err := s.libStore.LibraryRow(libraryID)
+	if err != nil {
+		return false
+	}
+
+	return row.Kind == library.KindLocal || row.Kind == kind
+}
+
+func (s *PlayerService) resolveHistoryRemoteLibrary(kind library.Kind) string {
+	active := s.activeLibraryIDValue()
+	if s.libraryAcceptsTrackKind(active, kind) {
+		return active
+	}
+	if kind == library.KindYTM {
+		return s.ytmScopeLibrary()
+	}
+
+	return ""
 }
 
 // HistoryEntry is one served play row: the recorded snapshot plus how the

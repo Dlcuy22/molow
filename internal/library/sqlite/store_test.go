@@ -1580,3 +1580,49 @@ func TestSyncRemoteTracksBatchAndNoopUpdate(t *testing.T) {
 		t.Fatalf("FTS search after batch update = (%+v, err=%v)", hits, err)
 	}
 }
+
+func TestUpsertRemoteTrackRejectsCrossKindLibraries(t *testing.T) {
+	s := newTestStore(t)
+	if _, err := s.AddLibrary(library.Library{ID: "nd_1", Kind: library.KindNavidrome, Name: "ND"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddLibrary(library.Library{ID: "ytm_1", Kind: library.KindYTM, Name: "YTM"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddLibrary(library.Library{ID: "local_1", Kind: library.KindLocal, Name: "Local"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.UpsertRemoteTrack("nd_1", library.KindYTM, TrackRow{NativeID: "vid1", Title: "Stray"}); err == nil {
+		t.Fatal("expected error inserting YTM track into Navidrome library")
+	}
+	if err := s.UpsertRemoteTracks("nd_1", library.KindYTM, []TrackRow{{NativeID: "vid1", Title: "Stray"}}); err == nil {
+		t.Fatal("expected error batch inserting YTM track into Navidrome library")
+	}
+	if _, err := s.UpsertRemoteTrack("ytm_1", library.KindNavidrome, TrackRow{NativeID: "nd1", Title: "Stray"}); err == nil {
+		t.Fatal("expected error inserting Navidrome track into YTM library")
+	}
+	if _, err := s.UpsertRemoteTrack("local_1", library.KindYTM, TrackRow{NativeID: "vid1", Title: "Imported"}); err != nil {
+		t.Fatalf("local library should allow imported YTM track: %v", err)
+	}
+
+	// Simulate an existing legacy cross-kind row in nd_1; SyncRemoteTracks(pruneMissing) must prune it.
+	now := time.Now().Unix()
+	if _, err := s.db.Exec(
+		`INSERT INTO track (library_id, kind, native_id, title, added_at) VALUES ('nd_1', 'ytm', 'legacyYTM', 'Stray', ?)`,
+		now,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SyncRemoteTracks("nd_1", library.KindNavidrome, []RemoteTrackSync{{
+		Row: TrackRow{NativeID: "ndReal", Title: "Real"},
+	}}, true, nil); err != nil {
+		t.Fatalf("SyncRemoteTracks prune: %v", err)
+	}
+	if _, found, err := s.TrackByRef("ytm:nd_1:legacyYTM"); err != nil || found {
+		t.Fatalf("cross-kind row survived SyncRemoteTracks: found=%v err=%v", found, err)
+	}
+	if _, found, err := s.TrackByRef("navidrome:nd_1:ndReal"); err != nil || !found {
+		t.Fatalf("expected navidrome track after SyncRemoteTracks: found=%v err=%v", found, err)
+	}
+}

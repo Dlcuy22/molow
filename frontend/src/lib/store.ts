@@ -855,7 +855,10 @@ export const commands = {
     return invoke(PlayerService.Prev());
   },
   moveQueue: (from: number, to: number) => invoke(PlayerService.MoveQueue(from, to)),
+  moveQueueIndices: (indices: number[], to: number) =>
+    invoke(PlayerService.MoveQueueIndices(indices, to)),
   removeQueue: (index: number) => invoke(PlayerService.RemoveQueue(index)),
+  removeQueueIndices: (indices: number[]) => invoke(PlayerService.RemoveQueueIndices(indices)),
   clearQueue: () => {
     clearOptimisticPlay();
     return invoke(PlayerService.ClearQueue());

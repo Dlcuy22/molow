@@ -947,6 +947,7 @@
     setDefaultLibrary: (id) => commands.setDefaultLibraryId(id),
     likeQueueTrack,
     removeQueueTrack: (index) => void commands.removeQueue(index),
+    removeQueueIndices: (indices) => void commands.removeQueueIndices(indices),
     insertNextUpNext: (index) => void commands.insertNextUpNext(index),
     appendUpNext: (index) => void commands.appendUpNext(index),
     removeUpNext: (index) => void commands.removeUpNext(index),
@@ -1239,12 +1240,45 @@
       volumeHold.stop();
     };
   });
+  function anyOverlayOpen(): boolean {
+    return (
+      contextMenu.open ||
+      $importSongModal !== null ||
+      $signOutDialog !== null ||
+      $authDialog !== null ||
+      libraryDialog !== null ||
+      renaming !== null ||
+      creatingPlaylist !== null ||
+      confirming !== null ||
+      ipFlagErrorOpen ||
+      shortcutsOpen ||
+      settingsOpen ||
+      paletteOpen ||
+      hasActiveModal()
+    );
+  }
 </script>
 
 <svelte:window
   onpointerdown={outside}
   onkeydown={(e) => {
-    if (e.key !== "Escape" || e.defaultPrevented) return;
+    if (e.defaultPrevented) return;
+    if (e.key === "Delete" || e.key === "Backspace") {
+      if (
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !searchOpen &&
+        !anyOverlayOpen() &&
+        !shouldIgnoreTarget(e.target, e.key) &&
+        $activeSelection?.remove
+      ) {
+        e.preventDefault();
+        void $activeSelection.remove();
+      }
+      return;
+    }
+    if (e.key !== "Escape") return;
     // A surface opened over the sheet owns Escape, so the sheet does not
     // minimize under it. A dialog with focus closes itself and stops the
     // event; this chain covers a press while focus sits outside the dialog.
@@ -1554,6 +1588,8 @@
         showCoverBars={$appSettings.playback.queueCoverBars ?? true}
         onplay={(i) => commands.playIndex(i)}
         onmove={(from, to) => commands.moveQueue(from, to)}
+        onmoveGroup={(indices, to) => commands.moveQueueIndices(indices, to)}
+        onremoveGroup={(indices) => commands.removeQueueIndices(indices)}
         onopenArtist={(path, artist) => openYtmArtistFromTrack(path, artist)}
       />
     </main>

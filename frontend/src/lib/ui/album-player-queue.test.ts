@@ -1,10 +1,14 @@
+import { tick } from "svelte";
 import { get } from "svelte/store";
 import { describe, expect, it } from "vitest";
 import { render } from "svelte/server";
 import type { QueueRow } from "../../../bindings/github.com/dlcuy22/molow/backend/models";
 import { applySnapshot, EMPTY, player, sameQueueRows } from "../store";
+import { activeSelection, TrackSelection, TrackSelectionHandle, selectedTracks } from "../track-selection";
 import AlbumPlayerQueue from "./AlbumPlayerQueue.svelte";
 import QueueWindow from "./QueueWindow.svelte";
+import { QueueDragController } from "./queue-drag.svelte";
+import SelectionBar from "./SelectionBar.svelte";
 import {
   bucketSpectrum,
   computeVirtualRange,
@@ -223,6 +227,183 @@ describe("AlbumPlayerQueue", () => {
     );
     expect(dockQueue.body).toContain('data-drag-key="/m/2.flac#0"');
     expect(dockQueue.body).not.toContain("DotsSixVertical");
+    expect(albumQueue.body).toContain('role="listitem"');
+    expect(albumQueue.body.match(/data-pick/g)?.length).toBeGreaterThanOrEqual(4);
+    expect(dockQueue.body.match(/data-pick/g)?.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("renders Remove from queue instead of Play selected and Add to queue for queue selections", () => {
+    const state = new TrackSelection();
+    state.pick(0);
+    state.pick(1, true);
+    activeSelection.set(
+      selectedTracks(
+        state,
+        {
+          scope: "queue",
+          rows: [row({ index: 0, path: "/m/1.flac" }), row({ index: 1, path: "/m/2.flac" })],
+          play: () => {},
+          removeFromQueue: () => {},
+        },
+        () => state.clear(),
+      ),
+    );
+    try {
+      const queueBar = render(SelectionBar, { props: { expanded: false, append: () => {} } });
+      expect(queueBar.body).toContain("Remove from queue");
+      expect(queueBar.body).toContain('aria-label="More"');
+      expect(queueBar.body).not.toContain("Play selected");
+      expect(queueBar.body).not.toContain("Add to queue");
+
+      activeSelection.set(
+        selectedTracks(
+          state,
+          {
+            scope: "upNext",
+            rows: [row({ index: 0, path: "ytm:u1" }), row({ index: 1, path: "ytm:u2" })],
+            play: () => {},
+          },
+          () => state.clear(),
+        ),
+      );
+      const upNextBar = render(SelectionBar, { props: { expanded: true, append: () => {} } });
+      expect(upNextBar.body).toContain("Play selected");
+      expect(upNextBar.body).toContain("Add to queue");
+      expect(upNextBar.body).not.toContain("Remove from queue");
+    } finally {
+      activeSelection.set(null);
+    }
+  });
+
+  it("ignores Shift-drag for reorder and collapses/expands selected group on bare LMB drag", async () => {
+    let queue = [
+      row({ index: 0, path: "/m/a.flac", title: "A" }),
+      row({ index: 1, path: "/m/b.flac", title: "B" }),
+      row({ index: 2, path: "/m/c.flac", title: "C" }),
+      row({ index: 3, path: "/m/d.flac", title: "D" }),
+    ];
+
+    let selected = [0, 2];
+    let draggingGroup = false;
+    let draggedGroupKey: string | null = null;
+    let committedPaths: readonly string[] = [];
+    const handle = new TrackSelectionHandle();
+    handle.attach({
+      selectedIndices: () => [...selected],
+      clear: () => {
+        selected = [];
+      },
+      setDraggingGroup: (active, key = null) => {
+        draggingGroup = active;
+        draggedGroupKey = active ? key : null;
+      },
+      commitGroupReorder: (paths, nextIndices) => {
+        draggingGroup = false;
+        draggedGroupKey = null;
+        committedPaths = paths;
+        selected = [...nextIndices];
+      },
+    });
+
+    const singleMoves: Array<[number, number]> = [];
+    const groupMoves: Array<{ indices: number[]; to: number }> = [];
+    let controller!: QueueDragController;
+
+    const rowsEl = {
+      querySelectorAll: () =>
+        controller.keyList.map((key, idx) => ({
+          dataset: { dragKey: key },
+          getBoundingClientRect: () => ({ top: idx * 54, height: 52 }),
+        })),
+    } as unknown as HTMLElement;
+
+    controller = new QueueDragController({
+      initialRows: queue,
+      selection: handle,
+      getRows: () => queue,
+      getRowsContainer: () => rowsEl,
+      onMove: (from, to) => singleMoves.push([from, to]),
+      onMoveGroup: (indices, to) => groupMoves.push({ indices, to }),
+    });
+
+    // Holding Shift prevents reorder drag from starting so trackList handles range selection.
+    controller.startDrag(
+      {
+        button: 0,
+        shiftKey: true,
+        ctrlKey: false,
+        metaKey: false,
+        pointerId: 1,
+        clientX: 20,
+        clientY: 20,
+        target: null,
+        stopPropagation: () => {},
+      } as unknown as PointerEvent,
+      "/m/a.flac#0",
+      0,
+    );
+    expect(controller.pressedKey).toBeNull();
+    expect(controller.isGestureActive).toBe(false);
+
+    // Releasing Shift and dragging selected row #0 moves [0, 2] as a collapsed group.
+    controller.startDrag(
+      {
+        button: 0,
+        shiftKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        pointerId: 2,
+        clientX: 20,
+        clientY: 26,
+        target: null,
+        stopPropagation: () => {},
+      } as unknown as PointerEvent,
+      "/m/a.flac#0",
+      0,
+    );
+    expect(controller.pressedKey).toBe("/m/a.flac#0");
+
+    // Cross drag threshold vertically -> enters group collapse + awaits tick.
+    controller.onPointerMove({ clientX: 20, clientY: 34, buttons: 1 } as unknown as PointerEvent);
+    await tick();
+    expect(draggingGroup).toBe(true);
+    expect(draggedGroupKey).toBe("/m/a.flac#0");
+    expect(controller.activeGroupCount).toBe(2);
+    expect(controller.displayRows.map((r) => r.path)).toEqual(["/m/a.flac", "/m/b.flac", "/m/d.flac"]);
+
+    // Drag down past /m/d.flac to the end (slot 2 among remaining [/m/b, /m/d]).
+    controller.onPointerMove({ clientX: 20, clientY: 140, buttons: 1 } as unknown as PointerEvent);
+    controller.stopDrag(true);
+
+    expect(draggingGroup).toBe(false);
+    expect(draggedGroupKey).toBeNull();
+    expect(singleMoves).toEqual([]);
+    expect(groupMoves).toEqual([{ indices: [0, 2], to: 2 }]);
+    expect(selected).toEqual([2, 3]);
+    expect(committedPaths).toEqual(["/m/b.flac", "/m/d.flac", "/m/a.flac", "/m/c.flac"]);
+
+    // Stale pre-move snapshot arriving before molo processes MoveQueueIndices must not revert displayRows.
+    queue = queue.map((r) => ({ ...r }));
+    controller.syncRows(queue);
+    expect(controller.displayRows.map((r) => r.path)).toEqual([
+      "/m/b.flac",
+      "/m/d.flac",
+      "/m/a.flac",
+      "/m/c.flac",
+    ]);
+
+    // Matching moved snapshot is accepted cleanly once backend settles.
+    const movedSnapshot = [
+      row({ index: 0, path: "/m/b.flac", title: "B" }),
+      row({ index: 1, path: "/m/d.flac", title: "D" }),
+      row({ index: 2, path: "/m/a.flac", title: "A", active: true }),
+      row({ index: 3, path: "/m/c.flac", title: "C" }),
+    ];
+    queue = movedSnapshot;
+    controller.syncRows(movedSnapshot);
+    expect(controller.displayRows[2].active).toBe(true);
+    expect(selected).toEqual([2, 3]);
+    controller.cleanup();
   });
 
   it("matches AlbumPlayerQueue slide-out panel, spacing, cover bars, marquee, and slim scrollbar in QueueWindow", () => {

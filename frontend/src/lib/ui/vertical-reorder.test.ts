@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   capturePointer,
   classifyPendingDrag,
+  collapseSelectionForDrag,
+  expandSelectionAfterDrag,
+  isContiguousBlockAt,
+  measureSlots,
   moveItem,
   queueRowKeys,
   refreshDragSlots,
@@ -9,6 +13,7 @@ import {
   releasePointer,
   reorderFlip,
   resolveDragCommit,
+  resolveGroupDragCommit,
   sameQueuePaths,
   stepSlotDrag,
   type PendingSlotDrag,
@@ -92,9 +97,9 @@ describe("vertical-reorder helpers", () => {
   });
 
   it("emits pure translate3d FLIP frames and skips dragged or stationary rows", () => {
-    const fakeNode = (dragging = false) =>
+    const fakeNode = (attrs: Record<string, string> = {}) =>
       ({
-        getAttribute: (name: string) => (name === "data-dragging" && dragging ? "true" : null),
+        getAttribute: (name: string) => attrs[name] ?? null,
       }) as unknown as Element;
 
     const anim = {
@@ -102,14 +107,15 @@ describe("vertical-reorder helpers", () => {
       to: { top: 158 } as DOMRect,
     };
 
-    const active = reorderFlip(fakeNode(false), anim, true, 250);
+    const active = reorderFlip(fakeNode(), anim, true, 250);
     expect(active.duration).toBe(250);
     expect(active.css?.(0, 1)).toBe("transform: translate3d(0, -58px, 0);");
     expect(active.css?.(1, 0)).toBe("transform: translate3d(0, 0px, 0);");
 
-    expect(reorderFlip(fakeNode(true), anim, true, 250).duration).toBe(0);
+    expect(reorderFlip(fakeNode({ "data-dragging": "true" }), anim, true, 250).duration).toBe(0);
+    expect(reorderFlip(fakeNode({ "data-merging-target": "true" }), anim, true, 160).duration).toBe(0);
     expect(
-      reorderFlip(fakeNode(false), { from: { top: 100 } as DOMRect, to: { top: 100.2 } as DOMRect }).duration,
+      reorderFlip(fakeNode(), { from: { top: 100 } as DOMRect, to: { top: 100.2 } as DOMRect }).duration,
     ).toBe(0);
   });
 
@@ -199,5 +205,95 @@ describe("vertical-reorder helpers", () => {
     expect(() =>
       releasePointer({ releasePointerCapture: () => { throw new Error("gone"); } }, 1),
     ).not.toThrow();
+  });
+
+  it("collapses, drags, expands, and resolves multi-selected groups including duplicate paths and shifted queues", () => {
+    const rows = [
+      { index: 0, path: "a" },
+      { index: 1, path: "b" },
+      { index: 2, path: "c" },
+      { index: 3, path: "a" },
+      { index: 4, path: "d" },
+    ];
+
+    // Selecting all rows cannot collapse because no unselected slot remains to drag past.
+    expect(collapseSelectionForDrag(rows, [0, 1, 2, 3, 4], 1)).toBeNull();
+    // Grabbing an unselected row returns null.
+    expect(collapseSelectionForDrag(rows, [1, 3], 2)).toBeNull();
+
+    // Non-contiguous [1:b, 3:a#1] grabbed at index 3 (after two unselected items [0:a#0, 2:c]).
+    const group = collapseSelectionForDrag(rows, [3, 1], 3);
+    expect(group).not.toBeNull();
+    expect(group!.slotIndex).toBe(2);
+    expect(group!.grabbedKey).toBe("a#1");
+    expect(group!.collapsedKeys).toEqual(["a#0", "c#0", "a#1", "d#0"]);
+    expect(group!.collapsedRows.map((r) => [r.path, r.index])).toEqual([
+      ["a", 0],
+      ["c", 1],
+      ["a", 2],
+      ["d", 3],
+    ]);
+
+    // Simulate dragging the group card to slot 0 ([a#1, a#0, c#0, d#0]).
+    const movedRows = reindexQueueRows(moveItem(group!.collapsedRows, 2, 0));
+    const movedKeys = moveItem(group!.collapsedKeys, 2, 0);
+    const expanded = expandSelectionAfterDrag(group!, movedRows, movedKeys);
+    expect(expanded.targetSlotIdx).toBe(0);
+    expect(expanded.orderChanged).toBe(true);
+    expect(expanded.nextSelectedIndices).toEqual([0, 1]);
+    expect(expanded.expandedRows.map((r) => [r.path, r.index])).toEqual([
+      ["b", 0],
+      ["a", 1],
+      ["a", 2],
+      ["c", 3],
+      ["d", 4],
+    ]);
+
+    // Unshifted backend commit resolves [1, 3] -> 0.
+    expect(resolveGroupDragCommit(rows, group!, movedKeys, expanded.targetSlotIdx)).toEqual({
+      indices: [1, 3],
+      to: 0,
+    });
+
+    // Shifted backend queue (track "x" inserted at head before drop):
+    const shiftedBackend = [{ path: "x" }, ...rows];
+    expect(
+      resolveGroupDragCommit(shiftedBackend, group!, movedKeys, expanded.targetSlotIdx),
+    ).toEqual({
+      indices: [2, 4],
+      to: 1,
+    });
+
+    expect(isContiguousBlockAt([2, 3, 4], 2)).toBe(true);
+    expect(isContiguousBlockAt([1, 3], 1)).toBe(false);
+  });
+
+  it("uses layout offsets when measuring slots inside a relative container with active FLIP transforms", () => {
+    const container = {
+      clientTop: 0,
+      getBoundingClientRect: () => ({ top: 100 }),
+      querySelectorAll: () => [
+        {
+          dataset: { dragKey: "a#0" },
+          offsetTop: 0,
+          offsetHeight: 52,
+          offsetParent: container,
+          // Simulated stale FLIP transform rect (+216px down) that layout measurement must ignore.
+          getBoundingClientRect: () => ({ top: 316, height: 52 }),
+        },
+        {
+          dataset: { dragKey: "b#0" },
+          offsetTop: 54,
+          offsetHeight: 52,
+          offsetParent: container,
+          getBoundingClientRect: () => ({ top: 370, height: 52 }),
+        },
+      ],
+    } as unknown as Element;
+
+    expect(measureSlots(container, ":scope > div[data-drag-key]")).toEqual([
+      { key: "a#0", top: 100, height: 52, center: 126 },
+      { key: "b#0", top: 154, height: 52, center: 180 },
+    ]);
   });
 });

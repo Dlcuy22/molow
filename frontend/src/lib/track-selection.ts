@@ -39,6 +39,7 @@ export class TrackSelection {
   key(key: string, ctrl: boolean, count: number, editing = false) {
     if (editing) return false;
     if (key === "Enter") return this.selected.size > 1 ? "group" : "row";
+    if ((key === "Delete" || key === "Backspace") && this.selected.size > 0) return "delete";
     if (ctrl && key.toLowerCase() === "a") {
       this.revision++;
       this.selected = new Set(Array.from({length: count}, (_, i) => i));
@@ -53,6 +54,27 @@ export class TrackSelection {
 type Row = Track | {path: string};
 const ref = (r: Row) => "ref" in r ? r.ref : r.path;
 const playable = (r: Row) => !!ref(r) && (!("flags" in r) || !!(r.flags & FLAG_PLAYABLE));
+
+interface TrackSelectionApi {
+  selectedIndices(): number[];
+  clear(): void;
+  setDraggingGroup(active: boolean, draggedKey?: string | null): void;
+  commitGroupReorder(nextPaths: readonly string[], nextIndices: readonly number[]): void;
+}
+
+export class TrackSelectionHandle {
+  private api: TrackSelectionApi | null = null;
+  attach(api: TrackSelectionApi | null) { this.api = api; }
+  selectedIndices(): number[] { return this.api?.selectedIndices() ?? []; }
+  clear() { this.api?.clear(); }
+  setDraggingGroup(active: boolean, draggedKey: string | null = null) {
+    this.api?.setDraggingGroup(active, draggedKey);
+  }
+  commitGroupReorder(nextPaths: readonly string[], nextIndices: readonly number[]) {
+    this.api?.commitGroupReorder(nextPaths, nextIndices);
+  }
+}
+
 interface List {
   scope: string;
   rows: Row[];
@@ -60,6 +82,11 @@ interface List {
   all?: () => Promise<Track[]>;
   play: (index: number) => void;
   playGroup?: (rows: Track[]) => void;
+  removeFromQueue?: (indices: number[]) => void | Promise<void>;
+  shiftDrag?: boolean;
+  shouldIgnoreClick?: () => boolean;
+  menuVariant?: "solid" | "translucent";
+  handle?: TrackSelectionHandle;
   scroller?: HTMLElement | null;
 }
 
@@ -100,13 +127,23 @@ export function selectedTracks(state: TrackSelection, list: List, clear: () => v
       else await PlayerService.PlayRefs(refs);
     }).catch(report),
     queue: (append: (refs: string[]) => void) => run(append).catch(report),
+    remove: list.removeFromQueue
+      ? () => {
+          if (!current()) return;
+          const indices = [...state.selected].sort((a, b) => a - b);
+          if (!indices.length) return;
+          return Promise.resolve(list.removeFromQueue!(indices)).then(finish, report);
+        }
+      : undefined,
     menu: (event: MouseEvent, moreOnly = false) => {
       const anchor = event.currentTarget as HTMLElement;
       const anchorTop = moreOnly ? anchor.getBoundingClientRect().top : undefined;
+      const indices = list.removeFromQueue ? [...state.selected].sort((a, b) => a - b) : undefined;
       return run((refs, tracks) => {
         openContextMenu(event, {
           kind:"track", id:refs[0], libraryId:tracks[0]?.libraryId ?? "",
           label:`${state.selected.size} tracks`, selection:tracks, selectedRefs:refs,
+          queueIndices:indices, variant:list.menuVariant,
           moreOnly, onAction:finish, placement:moreOnly ? "above" : "cursor", anchorTop,
         }, anchor);
       }, true).catch(report);
@@ -122,6 +159,9 @@ export function trackList(node: HTMLElement, list: List) {
   let actions: ReturnType<typeof selectedTracks> | null = null;
   let frame = 0;
   let dragged = false;
+  let draggingGroup = false;
+  let draggedGroupKey: string | null = null;
+  let expectedPaths: string[] | null = null;
   const events = new AbortController();
   const options = { capture: true, signal: events.signal };
   const row = (target: EventTarget | null) =>
@@ -130,16 +170,28 @@ export function trackList(node: HTMLElement, list: List) {
 
   function paint() {
     node.querySelectorAll<HTMLElement>("[data-track-index]").forEach(el => {
-      const selected = state.selected.has(index(el));
+      // While collapsed into a single dragged card, unselected rows slide into the
+      // freed indices; only the dragged group card itself should stay highlighted.
+      const selected = draggingGroup
+        ? draggedGroupKey !== null && el.dataset.dragKey === draggedGroupKey
+        : state.selected.has(index(el));
       el.toggleAttribute("data-picked", selected);
       const button = el.matches("[data-pick]") ? el : el.querySelector("[data-pick]");
       button?.setAttribute("aria-pressed", String(selected));
     });
   }
   const observer = new MutationObserver(paint);
-  observer.observe(node, {childList:true, subtree:true, attributes:true, attributeFilter:["data-track-index"]});
+  observer.observe(node, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["data-track-index", "data-drag-key"],
+  });
 
   function clear() {
+    draggingGroup = false;
+    draggedGroupKey = null;
+    expectedPaths = null;
     state.clear();
     if (actions && get(activeSelection) === actions) activeSelection.set(null);
     actions = null;
@@ -154,6 +206,28 @@ export function trackList(node: HTMLElement, list: List) {
     paint();
   }
 
+  function attachHandle(target: List) {
+    target.handle?.attach({
+      selectedIndices: () => [...state.selected].sort((a, b) => a - b),
+      clear,
+      setDraggingGroup: (active: boolean, draggedKey: string | null = null) => {
+        draggingGroup = active;
+        draggedGroupKey = active ? draggedKey : null;
+        paint();
+      },
+      commitGroupReorder: (nextPaths: readonly string[], nextIndices: readonly number[]) => {
+        draggingGroup = false;
+        draggedGroupKey = null;
+        expectedPaths = [...nextPaths];
+        state.revision++;
+        state.selected = new Set(nextIndices);
+        state.anchor = nextIndices[0] ?? -1;
+        publish();
+      },
+    });
+  }
+  attachHandle(list);
+
   function playRow(i: number) {
     list.play(i);
     clear();
@@ -162,6 +236,7 @@ export function trackList(node: HTMLElement, list: List) {
   node.addEventListener("contextmenu", e => {
     const el = row(e.target);
     if (!el) return;
+    expectedPaths = null;
     const indices = state.context(index(el));
     publish();
     if (indices.length < 2) return;
@@ -179,13 +254,27 @@ export function trackList(node: HTMLElement, list: List) {
     if (!el) return;
     const action = state.key(e.key, e.ctrlKey || e.metaKey, list.total ?? list.rows.length, !pickTarget(e));
     if (!action) return;
+    if (action === "delete") {
+      if (!list.removeFromQueue) return;
+      e.preventDefault();
+      e.stopPropagation();
+      expectedPaths = null;
+      void actions?.remove?.();
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
-    if (action === "group") void actions?.play();
-    else if (action === "row") playRow(index(el));
-    else publish();
+    if (action === "group") {
+      if (list.removeFromQueue) playRow(index(el));
+      else void actions?.play();
+    } else if (action === "row") playRow(index(el));
+    else {
+      expectedPaths = null;
+      publish();
+    }
   }, options);
   node.addEventListener("click", e => {
+    if (list.shouldIgnoreClick?.()) return;
     const el = pickTarget(e);
     if (dragged && e.detail !== 0) return;
     if (!el) {
@@ -197,6 +286,7 @@ export function trackList(node: HTMLElement, list: List) {
       if (e.detail <= 1) playRow(index(el));
       return;
     }
+    expectedPaths = null;
     state.pick(index(el), e.ctrlKey || e.metaKey, e.shiftKey);
     publish();
   }, options);
@@ -212,6 +302,7 @@ export function trackList(node: HTMLElement, list: List) {
   }
   node.addEventListener("pointerdown", e => {
     dragged = false;
+    if (list.shiftDrag && !e.shiftKey) return;
     const el = pickTarget(e);
     if (!el || e.button !== 0 || e.pointerType === "touch") return;
     stop();
@@ -231,6 +322,7 @@ export function trackList(node: HTMLElement, list: List) {
         last = index(hit);
         const button = hit.matches("[data-pick]") ? hit : hit.querySelector<HTMLElement>("[data-pick]");
         button?.focus({preventScroll:true});
+        expectedPaths = null;
         state.anchor = start;
         state.pick(last, false, true);
         publish();
@@ -251,6 +343,21 @@ export function trackList(node: HTMLElement, list: List) {
 
   return {
     update(next: List) {
+      if (next.handle !== list.handle) {
+        list.handle?.attach(null);
+        attachHandle(next);
+      }
+      const sameAsExpected =
+        expectedPaths !== null &&
+        list.scope === next.scope &&
+        next.rows.length === expectedPaths.length &&
+        expectedPaths.every((p, i) => p === ref(next.rows[i]));
+      if (draggingGroup || sameAsExpected) {
+        list = next;
+        paint();
+        return;
+      }
+      expectedPaths = null;
       if (list.scope !== next.scope || next.rows.length < list.rows.length ||
           list.rows.some((r, i) => ref(r) !== ref(next.rows[i]))) {
         stop();
@@ -260,6 +367,7 @@ export function trackList(node: HTMLElement, list: List) {
       paint();
     },
     destroy() {
+      list.handle?.attach(null);
       clear();
       stop();
       events.abort();

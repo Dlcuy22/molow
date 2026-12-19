@@ -1758,6 +1758,8 @@ import { showShuffleToast } from "../lib/shuffle";
     onplay={(i) => commands.playIndex(i)}
     onplayUpNext={(i) => commands.playUpNext(i)}
     onmove={(from, to) => commands.moveQueue(from, to)}
+    onmoveGroup={(indices, to) => commands.moveQueueIndices(indices, to)}
+    onremoveGroup={(indices) => commands.removeQueueIndices(indices)}
     ontoggleAutoMix={(disabled) => commands.setAutoMixDisabled(disabled)}
     onopenArtist={openQueueArtist}
     {oncreatePlaylist}

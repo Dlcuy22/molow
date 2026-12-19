@@ -167,14 +167,38 @@ export function moveItem<T>(items: readonly T[], fromIdx: number, toIdx: number)
   return next;
 }
 
-/** Measures bounding boxes of reorderable children for smooth pointer drag swapping. */
+/** Measures bounding boxes of reorderable children, using layout offsets when container is the offsetParent so active FLIP transforms do not skew slot anchors. */
 export function measureSlots(
   container: Element,
   selector: string,
   keyAttr = "dragKey",
 ): SlotMetric[] {
   const items = Array.from(container.querySelectorAll<HTMLElement>(selector));
+  const containerEl = container as Partial<HTMLElement>;
+  const canUseLayout =
+    items.length > 0 &&
+    typeof containerEl.getBoundingClientRect === "function" &&
+    items.every(
+      (el) =>
+        typeof el.offsetTop === "number" &&
+        typeof el.offsetHeight === "number" &&
+        el.offsetParent === container,
+    );
+  const containerTop = canUseLayout
+    ? containerEl.getBoundingClientRect!().top + (containerEl.clientTop ?? 0)
+    : 0;
+
   return items.map((el) => {
+    if (canUseLayout) {
+      const top = containerTop + el.offsetTop;
+      const height = el.offsetHeight;
+      return {
+        key: el.dataset[keyAttr] ?? "",
+        top,
+        height,
+        center: top + height / 2,
+      };
+    }
     const rect = el.getBoundingClientRect();
     return {
       key: el.dataset[keyAttr] ?? "",
@@ -193,6 +217,7 @@ export function beginSlotDrag(
   clientY: number,
   startIndex: number,
   keyAttr = "dragKey",
+  grabOffsetYOverride?: number,
 ): VerticalDragSession | null {
   const slots = measureSlots(container, selector, keyAttr);
   const currentSlot = slots.find((slot) => slot.key === key);
@@ -203,12 +228,164 @@ export function beginSlotDrag(
   return {
     key,
     startY: clientY,
-    grabOffsetY: clientY - currentSlot.top,
+    grabOffsetY: grabOffsetYOverride ?? clientY - currentSlot.top,
     height: currentSlot.height,
     slots,
     movedPx: 0,
     startIndex,
   };
+}
+
+export interface CollapsedGroupDrag<T> {
+  collapsedRows: T[];
+  collapsedKeys: string[];
+  heldKeys: string[];
+  heldRows: T[];
+  preDragRows: T[];
+  preDragKeys: string[];
+  grabbedKey: string;
+  slotIndex: number;
+}
+
+/** Collapses selected rows into a single slot at the grabbed row's relative position. */
+export function collapseSelectionForDrag<T extends { index: number; path: string }>(
+  rows: readonly T[],
+  selectedIndices: readonly number[],
+  grabbedIdx: number,
+): CollapsedGroupDrag<T> | null {
+  if (grabbedIdx < 0 || grabbedIdx >= rows.length || rows.length < 2) {
+    return null;
+  }
+  const unique = [...new Set(selectedIndices.filter((i) => i >= 0 && i < rows.length))].sort(
+    (a, b) => a - b,
+  );
+  if (unique.length < 2 || unique.length >= rows.length) {
+    return null;
+  }
+  const selectedSet = new Set(unique);
+  if (!selectedSet.has(grabbedIdx)) {
+    return null;
+  }
+
+  const allKeys = queueRowKeys(rows);
+  const heldKeys = unique.map((i) => allKeys[i]);
+  const heldRows = unique.map((i) => rows[i]);
+  const grabbedKey = allKeys[grabbedIdx];
+
+  let unselectedBefore = 0;
+  const unselectedRows: T[] = [];
+  const unselectedKeys: string[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    if (selectedSet.has(i)) {
+      continue;
+    }
+    if (i < grabbedIdx) {
+      unselectedBefore++;
+    }
+    unselectedRows.push(rows[i]);
+    unselectedKeys.push(allKeys[i]);
+  }
+
+  const collapsedRows = [...unselectedRows];
+  collapsedRows.splice(unselectedBefore, 0, rows[grabbedIdx]);
+  const collapsedKeys = [...unselectedKeys];
+  collapsedKeys.splice(unselectedBefore, 0, grabbedKey);
+
+  return {
+    collapsedRows: reindexQueueRows(collapsedRows),
+    collapsedKeys,
+    heldKeys,
+    heldRows,
+    preDragRows: [...rows],
+    preDragKeys: allKeys,
+    grabbedKey,
+    slotIndex: unselectedBefore,
+  };
+}
+
+/** Expands a collapsed group card back into contiguous queue rows at its drop slot. */
+export function expandSelectionAfterDrag<T extends { index: number }>(
+  group: CollapsedGroupDrag<T>,
+  collapsedRows: readonly T[],
+  collapsedKeys: readonly string[],
+): {
+  expandedRows: T[];
+  expandedKeys: string[];
+  targetSlotIdx: number;
+  nextSelectedIndices: number[];
+  orderChanged: boolean;
+} {
+  const foundIdx = collapsedKeys.indexOf(group.grabbedKey);
+  const targetSlotIdx = foundIdx >= 0 ? foundIdx : group.slotIndex;
+
+  const remainingRows = collapsedRows.filter((_, i) => i !== targetSlotIdx);
+  const remainingKeys = collapsedKeys.filter((_, i) => i !== targetSlotIdx);
+
+  const expandedRows = [...remainingRows];
+  expandedRows.splice(targetSlotIdx, 0, ...group.heldRows);
+  const expandedKeys = [...remainingKeys];
+  expandedKeys.splice(targetSlotIdx, 0, ...group.heldKeys);
+
+  const nextSelectedIndices = group.heldRows.map((_, k) => targetSlotIdx + k);
+  const orderChanged =
+    expandedKeys.length !== group.preDragKeys.length ||
+    expandedKeys.some((key, i) => key !== group.preDragKeys[i]);
+
+  return {
+    expandedRows: reindexQueueRows(expandedRows),
+    expandedKeys,
+    targetSlotIdx,
+    nextSelectedIndices,
+    orderChanged,
+  };
+}
+
+/** Checks whether sorted indices already form one contiguous block starting at `to`. */
+export function isContiguousBlockAt(indices: readonly number[], to: number): boolean {
+  return (
+    indices.length > 0 &&
+    indices[0] === to &&
+    indices[indices.length - 1] === to + indices.length - 1
+  );
+}
+
+/** Resolves a group drop onto the latest backend queue, handling mid-drag shifts. */
+export function resolveGroupDragCommit<T extends { path: string }>(
+  backendRows: readonly T[],
+  group: Pick<CollapsedGroupDrag<T>, "preDragRows" | "heldKeys">,
+  collapsedKeys: readonly string[],
+  targetSlotIdx: number,
+): { indices: number[]; to: number } | null {
+  const backendKeys = queueRowKeys(backendRows);
+  const indices = group.heldKeys
+    .map((key) => backendKeys.indexOf(key))
+    .filter((idx) => idx >= 0)
+    .sort((a, b) => a - b);
+  if (indices.length === 0) {
+    return null;
+  }
+
+  const maxTo = Math.max(0, backendRows.length - indices.length);
+  if (sameQueuePaths(backendRows, group.preDragRows)) {
+    return { indices, to: Math.max(0, Math.min(maxTo, targetSlotIdx)) };
+  }
+
+  const heldSet = new Set(group.heldKeys);
+  let to = maxTo;
+  for (let i = targetSlotIdx + 1; i < collapsedKeys.length; i++) {
+    const candidateKey = collapsedKeys[i];
+    if (heldSet.has(candidateKey)) {
+      continue;
+    }
+    const succIdx = backendKeys.indexOf(candidateKey);
+    if (succIdx >= 0) {
+      const heldBefore = indices.filter((idx) => idx < succIdx).length;
+      to = succIdx - heldBefore;
+      break;
+    }
+  }
+
+  return { indices, to: Math.max(0, Math.min(maxTo, to)) };
 }
 
 /** Updates target slot index and transform offset from the pointer's vertical position. */
@@ -262,7 +439,12 @@ export function reorderFlip(
   animateNeighbors = true,
   durationMs = 250,
 ): { duration: number; easing?: (t: number) => number; css?: (t: number, u: number) => string } {
-  if (!animateNeighbors || node.getAttribute("data-dragging") === "true" || prefersReducedMotion()) {
+  if (
+    !animateNeighbors ||
+    node.getAttribute("data-dragging") === "true" ||
+    node.getAttribute("data-merging-target") === "true" ||
+    prefersReducedMotion()
+  ) {
     return { duration: 0 };
   }
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { trackList } from "../track-selection";
+  import { trackList, TrackSelectionHandle } from "../track-selection";
   import { onDestroy, untrack } from "svelte";
   import ListPlusIcon from "phosphor-svelte/lib/ListPlusIcon";
   import Play from "phosphor-svelte/lib/Play";
@@ -8,26 +8,11 @@
   import CoverBars from "./CoverBars.svelte";
   import Marquee from "./Marquee.svelte";
   import ScrollBar from "./ScrollBar.svelte";
-  import { computeVirtualRange, rowScrollTopForCenter, type VirtualRange } from "./album-player-queue";
+  import { computeVirtualRange, QUEUE_ROW_STEP, rowScrollTopForCenter, type VirtualRange } from "./album-player-queue";
   import { contextMenu, openContextMenu } from "./context-menu.svelte";
   import { isLiked } from "../library";
-  import {
-    beginSlotDrag,
-    capturePointer,
-    classifyPendingDrag,
-    DRAG_HOLD_MS,
-    moveItem,
-    queueRowKeys,
-    refreshDragSlots,
-    reindexQueueRows,
-    releasePointer,
-    reorderFlip,
-    resolveDragCommit,
-    sameQueuePaths,
-    stepSlotDrag,
-    type PendingSlotDrag,
-    type VerticalDragSession,
-  } from "./vertical-reorder";
+  import { QueueDragController } from "./queue-drag.svelte";
+  import { reorderFlip } from "./vertical-reorder";
 
   let {
     open = false,
@@ -45,6 +30,8 @@
     onplay = (_index: number) => {},
     onplayUpNext = (_index: number) => {},
     onmove = (_from: number, _to: number) => {},
+    onmoveGroup = (_indices: number[], _to: number) => {},
+    onremoveGroup = (_indices: number[]) => {},
     ontoggleAutoMix = (_disabled: boolean) => {},
     onopenArtist,
     oncreatePlaylist,
@@ -64,6 +51,8 @@
     onplay?: (index: number) => void;
     onplayUpNext?: (index: number) => void;
     onmove?: (from: number, to: number) => void;
+    onmoveGroup?: (indices: number[], to: number) => void;
+    onremoveGroup?: (indices: number[]) => void;
     ontoggleAutoMix?: (disabled: boolean) => void;
     onopenArtist?: (path: string, artist: string) => void;
     oncreatePlaylist?: (refs: string[]) => void;
@@ -75,10 +64,7 @@
     "mask-image: linear-gradient(to bottom, #000 calc(100% - 96px), transparent 100%)",
   ].join("; ");
 
-  // Occurrence keys stay put when only positions change, so a backend
-  // confirmation snapshot never remounts a row or drops focus mid-drag.
-  const keyList = $derived.by(() => queueRowKeys(displayRows));
-
+  const selection = new TrackSelectionHandle();
   let rendered = $state(untrack(() => open));
   let animating = $state(false);
   let paneEl: HTMLElement | undefined = $state();
@@ -86,42 +72,29 @@
   let queueRowsEl: HTMLDivElement | undefined = $state();
   let lastOpen = untrack(() => open);
   let wasOpen = false;
-  let displayRows = $state<QueueRow[]>(untrack(() => rows));
-  let lastRowsProp: readonly QueueRow[] = untrack(() => rows);
-  let pendingSyncTimer: ReturnType<typeof setTimeout> | undefined;
-  let pressedKey = $state<string | null>(null);
-  let draggingKey = $state<string | null>(null);
-  let suppressHoverPath = $state<string | null>(null);
-  let dragTranslateY = $state(0);
-  let dragSession: VerticalDragSession | null = null;
-  let pendingDrag: PendingSlotDrag | null = null;
-  let holdTimer: ReturnType<typeof setTimeout> | undefined;
-  let suppressCoverClick = false;
-  let dragPointerId: number | null = null;
-  let rowsShiftedDuringDrag = false;
   let range = $state<VirtualRange>(computeVirtualRange(untrack(() => rows.length), 0, 0));
 
-  const dragging = $derived(draggingKey !== null);
-  const activeIndex = $derived(displayRows.findIndex((r) => r.active));
-  const visibleRows = $derived(displayRows.slice(range.start, range.end));
+  const drag = new QueueDragController({
+    initialRows: untrack(() => rows),
+    selection,
+    getRows: () => rows,
+    getRowsContainer: () => queueRowsEl,
+    getIndexOffset: () => range.start,
+    onBeforeGroupCollapse: (grabbedIdx, slotIdx, collapsedLen) => {
+      const delta = grabbedIdx - slotIdx;
+      if (listEl && delta > 0) {
+        listEl.scrollTop = Math.max(0, listEl.scrollTop - delta * QUEUE_ROW_STEP);
+      }
+      range = computeVirtualRange(collapsedLen, listEl?.scrollTop ?? 0, listEl?.clientHeight ?? 0);
+    },
+    onMove: (from, to) => onmove(from, to),
+    onMoveGroup: (indices, to) => onmoveGroup(indices, to),
+  });
+
+  const visibleRows = $derived(drag.displayRows.slice(range.start, range.end));
 
   $effect(() => {
-    const incoming = rows;
-    if (incoming === lastRowsProp) {
-      return;
-    }
-    lastRowsProp = incoming;
-    // A pending (held, not yet dragging) press also freezes the sync, so a
-    // snapshot cannot shift the press origin under the pointer.
-    if (untrack(() => draggingKey) !== null || untrack(() => pendingDrag) !== null) {
-      if (untrack(() => draggingKey) !== null && !sameQueuePaths(untrack(() => displayRows), incoming)) {
-        rowsShiftedDuringDrag = true;
-      }
-      return;
-    }
-    clearTimeout(pendingSyncTimer);
-    pendingSyncTimer = undefined;
-    displayRows = incoming;
+    drag.syncRows(rows);
   });
 
   $effect(() => {
@@ -129,7 +102,7 @@
       return;
     }
     const prev = document.body.style.cursor;
-    if (dragging) {
+    if (drag.dragging) {
       document.body.style.cursor = "grabbing";
     }
     return () => {
@@ -138,195 +111,17 @@
   });
 
   onDestroy(() => {
-    clearTimeout(holdTimer);
-    clearTimeout(pendingSyncTimer);
+    drag.cleanup();
   });
 
   function rowFlip(node: Element, animation: { from: DOMRect; to: DOMRect }) {
-    return reorderFlip(node, animation, dragging);
-  }
-
-  function clearPending() {
-    clearTimeout(holdTimer);
-    holdTimer = undefined;
-    pendingDrag = null;
-    pressedKey = null;
-  }
-
-  // A drag about to start wins over a queued backend resync, which would
-  // otherwise rewrite displayRows under the pointer 600ms later.
-  function cancelPendingSync() {
-    clearTimeout(pendingSyncTimer);
-    pendingSyncTimer = undefined;
-  }
-
-  function activateDrag(clientY: number) {
-    if (!pendingDrag || !queueRowsEl) {
-      clearPending();
-      return;
-    }
-    const { key, index } = pendingDrag;
-    clearPending();
-    cancelPendingSync();
-    const session = beginSlotDrag(
-      queueRowsEl,
-      ":scope > div[data-drag-key]",
-      key,
-      clientY,
-      index,
-    );
-    if (!session) {
-      return;
-    }
-    dragSession = session;
-    draggingKey = key;
-    dragTranslateY = 0;
-    rowsShiftedDuringDrag = false;
-    // Capture on the stationary list container: capturing on the row button
-    // drops capture in Chromium whenever Svelte's {#each} insertBefore moves
-    // the row downward.
-    if (dragPointerId !== null) {
-      capturePointer(queueRowsEl, dragPointerId);
-    }
-  }
-
-  function startDrag(e: PointerEvent, key: string, fullIndex: number) {
-    if (e.button !== 0 || !queueRowsEl || displayRows.length < 2) {
-      return;
-    }
-    cancelPendingSync();
-    dragPointerId = e.pointerId;
-    e.stopPropagation();
-    suppressHoverPath = null;
-    clearPending();
-    pendingDrag = {
-      key,
-      index: fullIndex,
-      startX: e.clientX,
-      startY: e.clientY,
-      clientY: e.clientY,
-    };
-    pressedKey = key;
-    holdTimer = setTimeout(() => {
-      if (pendingDrag) {
-        activateDrag(pendingDrag.clientY);
-      }
-    }, DRAG_HOLD_MS);
-  }
-
-  function onPointerMove(e: PointerEvent) {
-    if (pendingDrag && draggingKey === null) {
-      pendingDrag.clientY = e.clientY;
-      const decision = classifyPendingDrag(pendingDrag, e.clientX, e.clientY);
-      if (decision === "cancel") {
-        clearPending();
-        return;
-      }
-      if (decision === "start") {
-        activateDrag(e.clientY);
-      } else {
-        return;
-      }
-    }
-    if (!dragSession || draggingKey === null) {
-      return;
-    }
-    if ((e.buttons & 1) === 0) {
-      stopDrag(true);
-      return;
-    }
-    const currentFullIdx = keyList.indexOf(draggingKey);
-    const visibleIdx = currentFullIdx - range.start;
-    if (visibleIdx < 0) {
-      return;
-    }
-    const { targetIdx, translateY } = stepSlotDrag(dragSession, visibleIdx, e.clientY);
-    if (targetIdx !== visibleIdx) {
-      const toFullIdx = range.start + targetIdx;
-      displayRows = reindexQueueRows(moveItem(displayRows, currentFullIdx, toFullIdx));
-    }
-    dragTranslateY = translateY;
-  }
-
-  function stopDrag(commit = true) {
-    const hadPending = pendingDrag !== null;
-    clearPending();
-    if (!dragSession) {
-      if (hadPending && !commit) {
-        suppressCoverClick = false;
-      }
-      dragPointerId = null;
-      return;
-    }
-    const session = dragSession;
-    const targetIdx = keyList.indexOf(session.key);
-    const changed = targetIdx >= 0 && targetIdx !== session.startIndex;
-    const droppedPath = targetIdx >= 0 ? displayRows[targetIdx].path : null;
-
-    dragSession = null;
-    draggingKey = null;
-    dragTranslateY = 0;
-    suppressHoverPath = droppedPath;
-
-    // Release after an active hold/drag should never fire click-to-play.
-    suppressCoverClick = true;
-    requestAnimationFrame(() => {
-      suppressCoverClick = false;
-    });
-
-    if (queueRowsEl && dragPointerId !== null) {
-      releasePointer(queueRowsEl, dragPointerId);
-    }
-    dragPointerId = null;
-
-    if (commit && changed) {
-      const resolved =
-        rowsShiftedDuringDrag || !sameQueuePaths(rows, displayRows)
-          ? resolveDragCommit(rows, displayRows, session.key, targetIdx)
-          : { from: session.startIndex, to: targetIdx };
-      rowsShiftedDuringDrag = false;
-      if (!resolved) {
-        // The held track vanished from the backend queue mid-drag, so there
-        // is no backend move to send; resync to the backend list instead.
-        displayRows = rows;
-        return;
-      }
-      if (resolved.from !== resolved.to) {
-        clearTimeout(pendingSyncTimer);
-        pendingSyncTimer = setTimeout(() => {
-          pendingSyncTimer = undefined;
-          displayRows = rows;
-        }, 600);
-        onmove(resolved.from, resolved.to);
-      } else {
-        displayRows = rows;
-      }
-    } else {
-      rowsShiftedDuringDrag = false;
-      if (!commit || changed) {
-        displayRows = rows;
-      }
-    }
-  }
-
-  // Capture loss means the press ended outside the window; finish the drag
-  // like a cancel so the grabbing cursor cannot stick.
-  function onLostPointerCapture() {
-    stopDrag(false);
-  }
-
-  // A mid-drag wheel scroll moves every slot; re-measuring keeps the drop
-  // target aligned with what is on screen instead of the press-time layout.
-  function onListScroll() {
-    if (dragSession && queueRowsEl) {
-      refreshDragSlots(dragSession, queueRowsEl, ":scope > div[data-drag-key]");
-    }
+    return reorderFlip(node, animation, drag.dragging || drag.merging, drag.merging ? 160 : 250);
   }
 
   function syncRange(total: number) {
     // A pending press freezes the virtual window too, so a snapshot landing
     // between press and drag-start cannot re-window rows under the pointer.
-    if (dragSession || pendingDrag !== null) {
+    if (drag.isGestureActive) {
       return;
     }
     const next = computeVirtualRange(total, listEl?.scrollTop ?? 0, listEl?.clientHeight ?? 0);
@@ -343,7 +138,7 @@
   $effect(() => {
     const list = listEl;
     const isRendered = rendered;
-    const total = displayRows.length;
+    const total = drag.displayRows.length;
     if (!isRendered || !list) {
       syncRange(total);
       return;
@@ -393,14 +188,17 @@
 
     if (open) {
       rendered = true;
-    } else if (rendered) {
-      if (
-        reduced ||
-        (paneEl && typeof getComputedStyle === "function" && getComputedStyle(paneEl).transitionDuration === "0s")
-      ) {
-        finishExit();
-      } else {
-        timer = setTimeout(finishExit, EXIT_FALLBACK_MS);
+    } else {
+      selection.clear();
+      if (rendered) {
+        if (
+          reduced ||
+          (paneEl && typeof getComputedStyle === "function" && getComputedStyle(paneEl).transitionDuration === "0s")
+        ) {
+          finishExit();
+        } else {
+          timer = setTimeout(finishExit, EXIT_FALLBACK_MS);
+        }
       }
     }
 
@@ -411,22 +209,22 @@
 
   $effect(() => {
     const total = rows.length;
-    if (!open || !rendered || activeIndex < 0) {
+    if (!open || !rendered || drag.activeIndex < 0) {
       if (!open) {
         wasOpen = false;
       }
       return;
     }
-    if (untrack(() => contextMenu.open || draggingKey !== null)) {
+    if (untrack(() => contextMenu.open || drag.draggingKey !== null)) {
       return;
     }
     const list = listEl;
-    const idx = activeIndex;
+    const idx = drag.activeIndex;
     if (!list) {
       return;
     }
     const rafId = requestAnimationFrame(() => {
-      if (!list.isConnected || contextMenu.open || draggingKey !== null) {
+      if (!list.isConnected || contextMenu.open || drag.draggingKey !== null) {
         return;
       }
       const top = rowScrollTopForCenter(idx, total, list.clientHeight);
@@ -486,10 +284,10 @@
 </script>
 
 <svelte:window
-  onpointermove={onPointerMove}
-  onpointerup={() => stopDrag(true)}
-  onpointercancel={() => stopDrag(false)}
-  onblur={() => stopDrag(false)}
+  onpointermove={(e) => drag.onPointerMove(e)}
+  onpointerup={() => drag.stopDrag(true)}
+  onpointercancel={() => drag.stopDrag(false)}
+  onblur={() => drag.stopDrag(false)}
 />
 
 {#if rendered}
@@ -519,14 +317,14 @@
       <h2 class="font-display text-[17px] font-bold tracking-tight text-fg">
         Queue
       </h2>
-      {#if oncreatePlaylist && displayRows.length > 0}
+      {#if oncreatePlaylist && drag.displayRows.length > 0}
         <button
           type="button"
           class="grid size-7 place-items-center rounded-md text-fg/65 transition-colors hover:bg-fg/10 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           aria-label="Create playlist from queue"
           title="Create playlist from queue"
           onclick={() =>
-            oncreatePlaylist([...new Set(displayRows.map((r) => r.path).filter((p) => p !== ""))])}
+            oncreatePlaylist([...new Set(drag.displayRows.map((r) => r.path).filter((p) => p !== ""))])}
         >
           <ListPlusIcon size={17} weight="bold" aria-hidden="true" />
         </button>
@@ -539,9 +337,9 @@
         bind:this={listEl}
         class="queue-scroll scroll-none h-full overflow-y-auto overscroll-contain pr-5"
         style={fadeBottom ? listFade : ""}
-        onscroll={onListScroll}
+        onscroll={() => drag.onListScroll()}
       >
-        {#if displayRows.length === 0}
+        {#if drag.displayRows.length === 0}
           <p class="px-2 pt-2 text-[12px] text-fg/50">Nothing in the queue.</p>
         {:else}
           {#snippet trackContent(row: QueueRow, isActive: boolean)}
@@ -594,17 +392,27 @@
 
           <div
             bind:this={queueRowsEl}
-            use:trackList={{scope:"queue", rows:displayRows, play:onplay, scroller:listEl}}
+            use:trackList={{
+              scope: "queue",
+              rows: drag.displayRows,
+              play: onplay,
+              removeFromQueue: onremoveGroup,
+              shiftDrag: true,
+              shouldIgnoreClick: drag.shouldIgnoreClick,
+              menuVariant: "translucent",
+              handle: selection,
+              scroller: listEl,
+            }}
             role="list"
-            class="flex flex-col gap-0.5 select-none"
+            class="relative flex flex-col gap-0.5 select-none"
             style="padding-top: {range.topPad}px; padding-bottom: {range.bottomPad}px;"
-            onlostpointercapture={onLostPointerCapture}
+            onlostpointercapture={() => drag.onLostPointerCapture()}
           >
-            {#each visibleRows as row, localIdx (keyList[range.start + localIdx])}
-              {@const key = keyList[range.start + localIdx]}
+            {#each visibleRows as row, localIdx (drag.keyList[range.start + localIdx])}
+              {@const key = drag.keyList[range.start + localIdx]}
               {@const fullIdx = range.start + localIdx}
-              {@const isDragging = draggingKey === key}
-              {@const isPressed = pressedKey === key}
+              {@const isDragging = drag.draggingKey === key}
+              {@const isPressed = drag.pressedKey === key}
               {@const isActive = row.active}
               {@const label = row.title || row.name}
               <div
@@ -612,39 +420,34 @@
                 role="listitem"
                 data-drag-key={key}
                 data-dragging={isDragging ? "true" : undefined}
-                class="queue-row group/row relative flex h-[52px] w-full shrink-0 items-center gap-2.5 rounded-lg px-2 {isDragging
-                  ? 'z-10 bg-fg/[0.16]'
+                data-merging-target={drag.mergingKey === key ? "true" : undefined}
+                class="queue-row group/row relative flex h-[52px] w-full shrink-0 touch-none items-center gap-2.5 rounded-lg px-2 {isDragging
+                  ? 'z-10 cursor-grabbing bg-fg/[0.16]' + (drag.activeGroupCount > 1 ? ' ring-1 ring-fg/15' : '')
                   : isActive
                     ? 'bg-fg/[0.08]'
                     : 'hover:bg-fg/[0.08]'}"
                 style={isDragging
-                  ? `transform: translate3d(0, ${dragTranslateY}px, 0) scale(1.01)`
+                  ? `transform: translate3d(0, ${drag.dragTranslateY}px, 0) scale(1.01)`
                   : undefined}
                 aria-current={isActive ? "true" : undefined}
                 onpointerleave={() => {
-                  if (suppressHoverPath === row.path) {
-                    suppressHoverPath = null;
+                  if (drag.suppressHoverPath === row.path) {
+                    drag.suppressHoverPath = null;
                   }
                 }}
+                onpointerdown={(e) => drag.startDrag(e, key, fullIdx)}
                 oncontextmenu={(e) => openRowMenu(e, row, "queueTrack", fullIdx)}
                 data-track-index={fullIdx}
               >
                 <button
                   type="button"
+                  data-pick
+                  data-play
                   class="relative shrink-0 touch-none rounded-[6px] transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {isDragging
                     ? 'cursor-grabbing'
                     : 'cursor-pointer'} {isPressed ? 'scale-[0.96]' : ''}"
-                  aria-label="Click to play or drag to reorder {label}, position {fullIdx + 1} of {displayRows.length}."
+                  aria-label="Click to play or drag to reorder {label}, position {fullIdx + 1} of {drag.displayRows.length}."
                   title="Click to play, hold & drag to reorder"
-                  onpointerdown={(e) => startDrag(e, key, fullIdx)}
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    if (suppressCoverClick) {
-                      suppressCoverClick = false;
-                      return;
-                    }
-                    onplay(fullIdx);
-                  }}
                 >
                   <Cover id={row.coverId} path={row.path} size={40} radius={6} />
                   {#if isActive && showCoverBars}
@@ -656,7 +459,7 @@
                         <CoverBars {playing} useSpectrum={useSpectrumBars} />
                       {/if}
                     </span>
-                  {:else if !isActive && !dragging && suppressHoverPath !== row.path}
+                  {:else if !isActive && !drag.dragging && drag.suppressHoverPath !== row.path}
                     <span
                       class="pointer-events-none absolute inset-0 grid place-items-center rounded-[6px] bg-black/45 opacity-0 transition-opacity duration-150 group-hover/row:opacity-100"
                       aria-hidden="true"
@@ -668,12 +471,21 @@
 
                 <button
                   type="button"
-                  class="min-w-0 flex-1 cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                  class="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {isDragging
+                    ? 'cursor-grabbing'
+                    : 'cursor-pointer'}"
                   data-pick
                   data-play
                 >
                   {@render trackContent(row, isActive)}
                 </button>
+                {#if isDragging && drag.activeGroupCount > 1}
+                  <span
+                    class="shrink-0 rounded-full bg-fg/14 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-fg/90"
+                  >
+                    {drag.activeGroupCount} tracks
+                  </span>
+                {/if}
               </div>
             {/each}
           </div>
@@ -705,8 +517,17 @@
             </label>
             {#if !autoMixDisabled}
               {#if upNext.length > 0}
-                <div class="flex flex-col gap-0.5 pt-0.5"
-                  use:trackList={{scope:"upNext", rows:upNext, play:i => onplayUpNext(upNext[i].index), scroller:listEl}}>
+                <div
+                  class="flex flex-col gap-0.5 pt-0.5"
+                  use:trackList={{
+                    scope: "upNext",
+                    rows: upNext,
+                    play: (i) => onplayUpNext(upNext[i].index),
+                    shiftDrag: true,
+                    menuVariant: "translucent",
+                    scroller: listEl,
+                  }}
+                >
                   {#each upNext as row, i (row.index + ":" + row.path)}
                     <button
                       type="button"
@@ -735,7 +556,7 @@
         target={listEl}
         controlsId="album-player-queue-list"
         label="Queue scroll"
-        contentKey={`${rows.length}:${upNext.length}:${autoMixDisabled}`}
+        contentKey={`${drag.displayRows.length}:${upNext.length}:${autoMixDisabled}`}
       />
     </div>
   </aside>

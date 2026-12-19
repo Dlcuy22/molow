@@ -735,4 +735,62 @@ describe("queue and up next context menus", () => {
     );
     expect(labels(likedItems)).not.toContain("Remove from playlist");
   });
+
+  it("replaces playback actions with Remove from queue on queue multi-selection menus", async () => {
+    const removedGroups: number[][] = [];
+    const options = deps({
+      playlists: [playlist({ id: "p1", name: "Focus" })],
+      cachedRefs: async () => [],
+      cache: () => {},
+      removeQueueIndices: (indices) => removedGroups.push(indices),
+    });
+
+    const contextItems = menuItemsFor(
+      {
+        kind: "track",
+        id: "ytm:q1",
+        label: "2 tracks",
+        libraryId: "",
+        selection: [],
+        selectedRefs: ["ytm:q1", "ytm:q2"],
+        queueIndices: [1, 3],
+      },
+      options,
+    );
+    expect(labels(contextItems)).toEqual(["Add to playlist", "Checking downloads…", "Remove from queue"]);
+    expect(contextItems.find((i) => i.label === "Remove from queue")?.danger).toBe(true);
+    contextItems.find((i) => i.label === "Remove from queue")?.run?.();
+    expect(removedGroups).toEqual([[1, 3]]);
+
+    const moreItems = menuItemsFor(
+      {
+        kind: "track",
+        id: "ytm:q1",
+        label: "2 tracks",
+        libraryId: "",
+        selection: [],
+        selectedRefs: ["ytm:q1", "ytm:q2"],
+        queueIndices: [1, 3],
+        moreOnly: true,
+      },
+      options,
+    );
+    expect(labels(moreItems)).toEqual(["Add to playlist", "Checking downloads…"]);
+
+    // When a queue selection has no playlist or download actions, More falls back to Remove from queue.
+    const fallbackMore = menuItemsFor(
+      {
+        kind: "track",
+        id: "/local/a.flac",
+        label: "2 tracks",
+        libraryId: "",
+        selection: [],
+        selectedRefs: ["/local/a.flac", "/local/b.flac"],
+        queueIndices: [0, 1],
+        moreOnly: true,
+      },
+      deps({ playlists: [], createPlaylistWithTracks: undefined, removeQueueIndices: (idx) => removedGroups.push(idx) }),
+    );
+    expect(labels(fallbackMore)).toEqual(["Remove from queue"]);
+  });
 });

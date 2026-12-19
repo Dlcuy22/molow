@@ -51,6 +51,7 @@ export interface MenuDeps {
   setDefaultLibrary?: (libraryId: string) => void;
   likeQueueTrack?: (ref: string) => void;
   removeQueueTrack?: (index: number) => void;
+  removeQueueIndices?: (indices: number[]) => void;
   insertNextUpNext?: (index: number) => void;
   appendUpNext?: (index: number) => void;
   removeUpNext?: (index: number) => void;
@@ -477,6 +478,27 @@ export function menuItemsFor(target: MenuTarget, deps: MenuDeps): MenuItem[] {
   if (target.selection) {
     const tracks = target.selection.filter(t => t.ref && (t.flags & FLAG_PLAYABLE));
     const refs = target.selectedRefs ?? tracks.map(t => t.ref);
+    if (target.queueIndices && target.queueIndices.length > 0) {
+      const queueIndices = target.queueIndices;
+      const items: MenuItem[] = [];
+      if (refs.length) {
+        const add = addToPlaylistItem(refs, deps);
+        if (add) items.push(add);
+        items.push(...offlineItems(deps, async () => refs));
+      }
+      if ((!target.moreOnly || items.length === 0) && deps.removeQueueIndices) {
+        if (items.length) items.push({ kind: "separator" });
+        items.push({
+          kind: "item",
+          label: "Remove from queue",
+          icon: Trash,
+          weight: "bold",
+          danger: true,
+          run: () => deps.removeQueueIndices?.(queueIndices),
+        });
+      }
+      return items;
+    }
     const items: MenuItem[] = [];
     if (refs.length) {
       if (!target.moreOnly) items.push({ kind:"item", label:"Play selected", run:() => deps.play(refs) });

@@ -72,4 +72,37 @@ it("keeps text editing separate, plays duplicate rows and clears on Escape", () 
   s.key("Escape", false, 3);
   expect(s.selected.size).toBe(0);
   expect(s.key("Enter", false, 3)).toBe("row");
+  s.pick(0);
+  expect(s.key("Delete", false, 3)).toBe("delete");
+  expect(s.key("Backspace", false, 3)).toBe("delete");
+  expect(s.key("Delete", false, 3, true)).toBe(false);
+});
+
+it("exposes queue batch remove across all selected indices", async () => {
+  const state = new TrackSelection();
+  state.pick(2);
+  state.pick(0, true);
+  const removed: number[][] = [];
+  const rows = [
+    { path: "/m/a.flac" },
+    { path: "/m/b.flac" },
+    { path: "" },
+  ];
+  const actions = selectedTracks(
+    state,
+    {
+      scope: "queue",
+      rows,
+      play: () => {},
+      removeFromQueue: (indices) => {
+        removed.push(indices);
+      },
+    },
+    () => state.clear(),
+  );
+
+  expect(typeof actions.remove).toBe("function");
+  await actions.remove?.();
+  expect(removed).toEqual([[0, 2]]);
+  expect(state.selected.size).toBe(0);
 });

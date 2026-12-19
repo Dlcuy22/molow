@@ -33,6 +33,7 @@ export interface MenuTarget {
   track?: Track;
   selection?: Track[];
   selectedRefs?: string[];
+  queueIndices?: number[];
   moreOnly?: boolean;
   onAction?: () => void;
   playlist?: Playlist;

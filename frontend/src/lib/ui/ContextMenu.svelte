@@ -21,7 +21,7 @@
 
   let {
     target,
-    items,
+    items: initialItems,
     onaction,
     iconSize = DEFAULT_ICON_SIZE,
     iconWeight,
@@ -32,6 +32,18 @@
     iconSize?: number | string;
     iconWeight?: IconWeight;
   } = $props();
+
+  let resolved = $state.raw<{ source: MenuItem[]; rows: MenuItem[] } | null>(null);
+  const items = $derived(resolved?.source === initialItems ? resolved.rows : initialItems);
+  $effect(() => {
+    const source = initialItems;
+    if (!source.some(row => row.resolve)) return;
+    let closed = false;
+    Promise.all(source.map(row => row.resolve?.() ?? row)).then(rows => {
+      if (!closed) resolved = { source, rows };
+    });
+    return () => { closed = true; };
+  });
 
   let scrollEl = $state<HTMLDivElement | null>(null);
 

@@ -54,6 +54,7 @@ export interface MenuSubmenu {
 
 export interface MenuItem {
   kind: "item" | "separator";
+  resolve?: () => Promise<MenuItem>;
   label?: string;
   /** Phosphor icon component rendered before the label. */
   icon?: Component<IconComponentProps>;

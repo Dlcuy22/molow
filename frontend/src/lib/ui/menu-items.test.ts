@@ -50,6 +50,61 @@ it("plays selected occurrences in order, omitting unavailable tracks", () => {
   expect(played).toEqual(["a","b","a"]);
 });
 
+it("offers one cache action based on current availability each time the menu opens", async () => {
+  const saved = new Set<string>();
+  const options = deps({
+    cachedRefs: async refs => refs.filter(ref => saved.has(ref)),
+    cache: (refs, remove) => refs.forEach(ref => remove ? saved.delete(ref) : saved.add(ref)),
+  });
+  async function actions(ref: string) {
+    const rows = menuItemsFor({kind:"track", label:"A", libraryId:"lib", id:ref, track:track({ref})}, options);
+    const items = await Promise.all(rows.map(row => row.resolve?.() ?? row));
+    return items.filter(item => item.label === "Download" || item.label === "Remove download");
+  }
+  const ref = "ytm:lib:v";
+  const add = await actions(ref);
+  expect(add.map(item => item.label)).toEqual(["Download"]);
+  add[0].run?.();
+  const remove = await actions(ref);
+  expect(remove.map(item => item.label)).toEqual(["Remove download"]);
+  remove[0].run?.();
+  expect(saved.size).toBe(0);
+  expect(await actions("/song.mp3")).toEqual([]);
+});
+
+it("offers grouped cache action for selected remote tracks", async () => {
+  const rows = menuItemsFor(
+    {
+      kind: "track",
+      label: "Group",
+      id: "group",
+      libraryId: "lib",
+      selection: [track({ref: "ytm:a"}), track({ref: "ytm:b"})],
+    },
+    deps({
+      cachedRefs: async refs => refs.slice(0, 1),
+      cache: () => {},
+    }),
+  );
+  const resolved = await Promise.all(rows.map(row => row.resolve?.() ?? row));
+  expect(resolved.map(row => row.label)).toContain("Download");
+});
+
+it("caches only missing remote tracks in a partially cached playlist", async () => {
+  const calls: [string[], boolean][] = [];
+  const rows = menuItemsFor(
+    {kind:"playlist", id:"p", label:"Mix", libraryId:"lib", playlist:playlist({trackCount:3})},
+    deps({
+      playlistRefs: async () => ["ytm:a", "ytm:b", "/song.mp3"],
+      cachedRefs: async (refs, protectedOnly) => protectedOnly ? ["ytm:a"] : refs,
+      cache: (refs, remove) => calls.push([refs, remove]),
+    }),
+  );
+  const items = await Promise.all(rows.map(row => row.resolve?.() ?? row));
+  items.find(item => item.label === "Download")?.run?.();
+  expect(calls).toEqual([[["ytm:b"], false]]);
+});
+
 function track(over: Partial<Track> = {}): Track {
   return {
     ref: "/music/a.flac",

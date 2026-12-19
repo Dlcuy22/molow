@@ -16,6 +16,8 @@ import type { MenuItem, MenuTarget } from "./context-menu.svelte";
 export interface MenuDeps {
   playlists: Playlist[];
   next: (refs: string[]) => void;
+  cache?: (refs: string[], remove: boolean) => void;
+  cachedRefs?: (refs: string[], protectedOnly: boolean) => Promise<string[]>;
   last: (refs: string[]) => void;
   like: (track: Track, liked: boolean) => void;
   likeMany?: (tracks: Track[], liked: boolean) => void;
@@ -94,6 +96,31 @@ function addToPlaylistItem(refs: string[], deps: MenuDeps, disabled = false): Me
   };
 }
 
+function offlineItems(deps: MenuDeps, refs: () => Promise<string[]>, group = false): MenuItem[] {
+  const { cache, cachedRefs } = deps;
+  if (!cache || !cachedRefs) return [];
+  return [{
+    kind: "item", label: "Checking downloads…", disabled: true,
+    resolve: async () => {
+      const unavailable: MenuItem = { kind: "item", label: "Download unavailable", disabled: true };
+      try {
+        const remote = (await refs()).filter(ref => /^(ytm|navidrome):/.test(ref));
+        if (!remote.length) return unavailable;
+        const saved = new Set(await cachedRefs(remote, group));
+        const missing = remote.filter(ref => !saved.has(ref));
+        const remove = missing.length === 0;
+        return {
+          kind: "item",
+          label: remove ? "Remove download" : "Download",
+          run: () => cache(remove ? remote : missing, remove),
+        };
+      } catch {
+        return unavailable;
+      }
+    },
+  }];
+}
+
 function trackItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
   const track = target.track;
   const refs = [target.id];
@@ -117,6 +144,9 @@ function trackItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
     },
   ];
 
+  if (!unplayable && /^(ytm|navidrome):/.test(target.id)) {
+    rows.push(...offlineItems(deps, async () => refs));
+  }
   if (track === undefined) {
     return rows;
   }
@@ -180,6 +210,9 @@ function catalogueItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
       run: () => void deps.albumRefs(album).then(deps.last),
     },
   ];
+  if (deps.libraryKindFor?.(album.libraryId) !== "local") {
+    items.push(...offlineItems(deps, () => deps.albumRefs(album), true));
+  }
   if (canPin) {
     items.push(
       { kind: "separator" },
@@ -222,6 +255,9 @@ function playlistItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
   ];
 
   const isLocal = deps.libraryKindFor?.(list.libraryId) === "local";
+  if (!empty && !list.sourcePath) {
+    queueRows.splice(-1, 0, ...offlineItems(deps, () => deps.playlistRefs(list), true));
+  }
   const hasWatchedSource = isLocal && (Boolean(list.sourcePath) || Boolean(list.remoteId));
   const watchRow: MenuItem[] = hasWatchedSource
     ? [
@@ -461,6 +497,9 @@ export function menuItemsFor(target: MenuTarget, deps: MenuDeps): MenuItem[] {
           run: disabled ? undefined : () => likeMany(changes, liked),
         });
       }
+    }
+    if (refs.length) {
+      items.push(...offlineItems(deps, async () => refs, true));
     }
     return items;
   }

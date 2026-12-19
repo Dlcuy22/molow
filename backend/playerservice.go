@@ -90,6 +90,7 @@ type PlayerService struct {
 
 	// tracks owns the size-bounded on-disk LRU cache for streamed online tracks.
 	tracks     *trackcache.Store
+	offlineMu  sync.Mutex
 	streams    *trackcache.StreamTracker
 	seekWake   chan struct{}
 	playListMu sync.Mutex

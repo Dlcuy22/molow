@@ -349,7 +349,7 @@ const (
 const defaultOverlayOpacity = 20
 
 const (
-	defaultTrackCacheMaxMB  = 512
+	defaultTrackCacheMaxMB  = -1
 	maxTrackCacheMaxMB      = 4096
 	defaultDownloadSizeUnit = "mb"
 )
@@ -374,7 +374,7 @@ func oneOf(val, def string, allowed ...string) string {
 }
 
 func clampTrackCacheMaxMB(mb int) int {
-	return clamp(mb, 0, maxTrackCacheMaxMB)
+	return clamp(mb, -1, maxTrackCacheMaxMB)
 }
 
 // maxVisualizerDelayMs bounds the compensation. It sits well under the tap
@@ -674,7 +674,12 @@ type TrackCacheClear struct {
 	Bytes int64 `json:"bytes"`
 }
 
-// ClearTrackCache removes every cached online track file that is not currently
+func (s *PlayerService) TrackCacheUsage() map[string]int64 {
+	stats := s.tracks.Stats()
+	return map[string]int64{"automatic": stats.TotalBytes - stats.ProtectedBytes, "protected": stats.ProtectedBytes}
+}
+
+// ClearTrackCache removes every automatic copy that is not currently
 // open for playback.
 func (s *PlayerService) ClearTrackCache() (TrackCacheClear, error) {
 	if s.tracks == nil {

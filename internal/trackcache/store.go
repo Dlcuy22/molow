@@ -87,7 +87,8 @@ type Store struct {
 	items        map[string]*list.Element
 	inUse        map[string]int
 
-	now func() time.Time
+	now     func() time.Time
+	changed chan struct{}
 }
 
 // DefaultDir returns the platform track cache directory
@@ -135,6 +136,7 @@ func Open(dir string, maxBytes int64) (*Store, error) {
 		items:    make(map[string]*list.Element),
 		inUse:    make(map[string]int),
 		now:      time.Now,
+		changed:  make(chan struct{}, 1),
 	}
 
 	pairs, err := s.loadPairs()
@@ -314,10 +316,28 @@ func (s *Store) Has(key string) bool {
 		return false
 	}
 	s.mu.Lock()
-	_, ok := s.items[key]
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	elem := s.items[key]
+	if elem == nil {
+		return false
+	}
+	ent := elem.Value.(*entry)
+	info, err := os.Stat(s.entryPath(ent))
+	if errors.Is(err, os.ErrNotExist) || (err == nil && info.Size() != ent.size) {
+		s.removeElemLocked(elem)
+		return false
+	}
+	return err == nil
+}
 
-	return ok
+// Changes coalesces writes while a listener is refreshing a catalogue page.
+func (s *Store) Changes() <-chan struct{} { return s.changed }
+
+func (s *Store) notifyLocked() {
+	select {
+	case s.changed <- struct{}{}:
+	default:
+	}
 }
 
 // Get opens the cached track for key and returns a seekable reader, its byte
@@ -513,6 +533,7 @@ func (s *Store) commitLocked(key, ext, tmpPath string, size int64, meta *Meta) (
 	}
 	s.evictLocked()
 
+	s.notifyLocked()
 	return true, nil
 }
 
@@ -772,6 +793,7 @@ func (s *Store) removeElemLocked(elem *list.Element) {
 	ent := elem.Value.(*entry)
 	s.order.Remove(elem)
 	delete(s.items, ent.key)
+	s.notifyLocked()
 	_ = os.Remove(s.metaPath(ent.key))
 	s.totalBytes -= ent.size
 	if s.totalBytes < 0 {

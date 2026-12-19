@@ -52,6 +52,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -65,6 +66,7 @@ import (
 	"github.com/dlcuy22/molo/provider"
 	"github.com/dlcuy22/molo/stream"
 	"github.com/dlcuy22/molow/internal/artwork"
+	"github.com/dlcuy22/molow/internal/downloadtrack"
 	"github.com/dlcuy22/molow/internal/library"
 	"github.com/dlcuy22/molow/internal/trackcache"
 	ytm "github.com/dlcuy22/ytm-go"
@@ -400,10 +402,11 @@ func (x *ytmIndex) prune(protected map[string]struct{}) {
 // ytmProvider resolves YouTube Music references. It implements
 // provider.AudioProvider.
 type ytmProvider struct {
-	index  *ytmIndex
-	art    *artwork.Store
-	tracks *trackcache.Store
-	http   *http.Client
+	index     *ytmIndex
+	art       *artwork.Store
+	tracks    *trackcache.Store
+	downloads *downloadtrack.Store
+	http      *http.Client
 
 	// artists caches resolved artist avatars for the presence's small image. It
 	// is separate from the track index because one artist can front many tracks.
@@ -860,6 +863,52 @@ func (p *ytmProvider) Open(ctx context.Context, ref string) (provider.Source, er
 		return provider.Source{}, fmt.Errorf("ytm: %q carries no track id", ref)
 	}
 
+	dlKey := downloadKeyFor(ref)
+	if p.downloads != nil && dlKey != "" {
+		if dlPath, ok := p.downloads.Path(dlKey); ok {
+			p.setOpenCached(ref, true)
+			tags := downloadtrack.ReadFileTags(dlPath)
+			track := p.trackFor(ref, nil)
+			track.Title = firstNonEmpty(track.Title, tags.Title)
+			track.Artist = firstNonEmpty(track.Artist, tags.Artist)
+			track.Album = firstNonEmpty(track.Album, tags.Album)
+			if len(tags.Cover) > 0 {
+				track.Thumb = tags.Cover
+			} else {
+				track = p.hydrateTrackThumb(ctx, ref, track)
+			}
+			src := ytmSourceMeta(track)
+			if len(tags.Cover) > 0 && tags.CoverMIME != "" {
+				src.Meta.Tags.CoverMIME = tags.CoverMIME
+			}
+			src.Opener = func(stop <-chan struct{}) (decode.Decoder, error) {
+				if rf, _, ok := p.downloads.Get(dlKey); ok {
+					dec, err := openSeekableContainer(rf)
+					if err != nil {
+						_ = rf.Close()
+						return nil, err
+					}
+					return wrapClosingDecoder(dec, rf), nil
+				}
+				return p.fetchRemoteDecoder(ctx, stop, ref, id)
+			}
+			src.Probe = func(mode core.DurationMode) (core.StreamInfo, error) {
+				if track.DurationMs > 0 {
+					return core.StreamInfo{Format: core.CanonicalFormat, TotalFrames: ytmFrames(track.DurationMs)}, nil
+				}
+				if dec, err := decode.Default.Open(dlPath); err == nil {
+					info := dec.Info()
+					_ = dec.Close()
+					if info.Duration() > 0 {
+						return info, nil
+					}
+				}
+				return core.StreamInfo{Format: core.CanonicalFormat, TotalFrames: -1}, nil
+			}
+			return src, nil
+		}
+	}
+
 	if p.tracks != nil && p.tracks.Has(id) {
 		p.setOpenCached(ref, true)
 		p.logger().Debug("trackcache: hit", "id", id)
@@ -1009,7 +1058,8 @@ func (p *ytmProvider) Open(ctx context.Context, ref string) (provider.Source, er
 	}
 
 	buf := trackcache.NewStreamBuffer(id, p.tracks, p.logger())
-	trackTransfer(ctx, p.streams, ref, buf, ytmCacheMeta(ref, track))
+	buf.SetMeta(ytmCacheMeta(ref, track))
+	p.streams.Track(ref, buf)
 	if contentLen > 0 {
 		buf.SetTotal(contentLen)
 	}
@@ -1689,6 +1739,11 @@ func (p *ytmProvider) fetch(parent context.Context, stop <-chan struct{}, url st
 	return data, nil
 }
 
+type ytmByteSink interface {
+	SetTotal(int64)
+	Append([]byte) error
+}
+
 // download streams one URL into buf in bounded Range chunks, stopping at limit
 // bytes. Bounded ranges avoid googlevideo's open-ended throttle on long tracks,
 // and resuming from offset lets transient chunk errors or a rotated session
@@ -1700,7 +1755,7 @@ func (p *ytmProvider) download(
 	expires time.Time,
 	contentLen int64,
 	limit int64,
-	buf *trackcache.StreamBuffer,
+	buf ytmByteSink,
 	renew func() (string, time.Time, error),
 ) error {
 	if parent == nil {
@@ -2339,4 +2394,208 @@ func (p *ytmProvider) lastOpenCached(ref string) (bool, bool) {
 	p.openCachedMu.Unlock()
 
 	return cached, ok
+}
+
+type ytmFileSink struct {
+	f          *os.File
+	title      string
+	written    int64
+	total      int64
+	onProgress func(title string, downloaded, total int64)
+}
+
+func (s *ytmFileSink) SetTotal(total int64) {
+	if total <= 0 {
+		return
+	}
+	s.total = total
+	if s.onProgress != nil {
+		s.onProgress(s.title, s.written, s.total)
+	}
+}
+
+func (s *ytmFileSink) Append(p []byte) error {
+	if len(p) == 0 {
+		return nil
+	}
+	if _, err := s.f.Write(p); err != nil {
+		return err
+	}
+	s.written += int64(len(p))
+	if s.onProgress != nil {
+		s.onProgress(s.title, s.written, s.total)
+	}
+
+	return nil
+}
+
+// DownloadTrack resolves metadata, cover art, and audio for req.Ref, embeds
+// the tags inside the audio container (remuxing WebM Opus into Ogg Opus), and
+// saves the file into req.Dst without going through trackcache.
+func (p *ytmProvider) DownloadTrack(ctx context.Context, req TrackDownloadRequest) error {
+	if p == nil || req.Dst == nil {
+		return errors.New("ytm: download unavailable")
+	}
+	_, libID, id, ok := library.ParseRemoteRef(req.Ref)
+	if !ok || id == "" {
+		id = ytmID(req.Ref)
+	}
+	libID = firstNonEmpty(libID, req.LibraryID)
+	if id == "" {
+		return fmt.Errorf("ytm: %q carries no track id", req.Ref)
+	}
+
+	track := p.trackFor(req.Ref, nil)
+	if track.Title == "" && p.catalogTrack != nil {
+		if cat, found := p.catalogTrack(req.Ref); found {
+			track = cat
+			p.index.put(cat)
+		}
+	}
+	if p.tracks != nil {
+		if cm, ok := p.tracks.Meta(id); ok {
+			track.Title = firstNonEmpty(track.Title, cm.Title)
+			track.Artist = firstNonEmpty(track.Artist, cm.Artist)
+			track.Album = firstNonEmpty(track.Album, cm.Album)
+			track.CoverID = firstNonEmpty(track.CoverID, cm.CoverID)
+			track.ThumbnailURL = firstNonEmpty(track.ThumbnailURL, cm.ThumbnailURL)
+			track.MediaKind = firstNonEmpty(track.MediaKind, cm.MediaKind)
+			if track.DurationMs <= 0 {
+				track.DurationMs = cm.DurationMs
+			}
+			p.index.put(track)
+		}
+	}
+
+	if p.tracks != nil {
+		if rc, cachedSize, ok := p.tracks.Get(id); ok {
+			if track.Title == "" || track.Artist == "" || (track.CoverID == "" && track.ThumbnailURL == "") {
+				track = p.hydrateSongMeta(ctx, req.Ref)
+			}
+			if len(track.Thumb) == 0 && track.CoverID != "" && p.art != nil {
+				if data, _, found := p.art.Bytes(track.CoverID); found {
+					track.Thumb = data
+				}
+			}
+			if len(track.Thumb) == 0 {
+				track = p.hydrateTrackThumb(ctx, req.Ref, track)
+			}
+			fallbackExt := cachedReaderExt(rc, ".webm")
+			tmpPath, cerr := copyReaderToTemp(ctx, rc, cachedSize, 0, req.Dst.Dir(), ".molow-ytm-*", track.Title, req.OnProgress)
+			_ = rc.Close()
+			if cerr == nil {
+				rawExt := detectCachedAudioExt(tmpPath, fallbackExt)
+				var coverMIME string
+				if len(track.Thumb) > 0 {
+					coverMIME = http.DetectContentType(track.Thumb)
+				}
+				dmeta := downloadtrack.TrackMeta{
+					Title:      track.Title,
+					Artist:     track.Artist,
+					Album:      track.Album,
+					DurationMs: track.DurationMs,
+					Cover:      track.Thumb,
+					CoverMIME:  coverMIME,
+				}
+				if ferr := finalizeDownloadedTrack(req.Ref, libID, req.Folder, rawExt, tmpPath, dmeta, req.Dst); ferr == nil {
+					p.logger().Info("downloadtrack: copied from cache", "ref", req.Ref, "folder", req.Folder)
+					return nil
+				} else {
+					p.logger().Debug("downloadtrack: cached copy unusable, falling back to network", "ref", req.Ref, "error", ferr)
+				}
+			} else if tmpPath != "" {
+				_ = os.Remove(tmpPath)
+			}
+		}
+	}
+
+	track = p.hydrateSongMeta(ctx, req.Ref)
+
+	calls, err := p.callsFor(req.Ref)
+	if err != nil {
+		return err
+	}
+	streams, err := calls.resolve(ctx, id)
+	if err != nil {
+		return err
+	}
+	best, ok := streams.Best()
+	if !ok {
+		return fmt.Errorf("ytm: no audio format for %s", id)
+	}
+	track = p.hydrateTrackThumb(ctx, req.Ref, p.trackFor(req.Ref, streams))
+
+	url := best.URL
+	expires := best.ExpiresAt
+	contentLen := best.ContentLength
+	renew := func() (string, time.Time, error) {
+		c, rerr := p.callsFor(req.Ref)
+		if rerr != nil {
+			return "", time.Time{}, rerr
+		}
+		fresh, rerr := c.resolve(ctx, id)
+		if rerr != nil {
+			return "", time.Time{}, rerr
+		}
+		f, ok := fresh.Best()
+		if !ok {
+			return "", time.Time{}, fmt.Errorf("ytm: no audio format for %s", id)
+		}
+		url = f.URL
+		expires = f.ExpiresAt
+		if f.ContentLength > 0 {
+			contentLen = f.ContentLength
+		}
+
+		return url, expires, nil
+	}
+
+	rawExt := ".webm"
+	if best.Codec == ytm.CodecAAC {
+		rawExt = ".m4a"
+	}
+	tmp, err := os.CreateTemp(req.Dst.Dir(), ".molow-ytm-*"+rawExt)
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanupPath := tmpPath
+	defer func() {
+		if cleanupPath != "" {
+			_ = os.Remove(cleanupPath)
+		}
+	}()
+
+	sink := &ytmFileSink{
+		f:          tmp,
+		title:      track.Title,
+		total:      contentLen,
+		onProgress: req.OnProgress,
+	}
+	if req.OnProgress != nil {
+		req.OnProgress(track.Title, 0, contentLen)
+	}
+	dlErr := p.download(ctx, ctx.Done(), url, expires, contentLen, ytmMaxTrackBytes, sink, renew)
+	closeErr := tmp.Close()
+	if dlErr != nil {
+		return dlErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	cleanupPath = ""
+
+	var coverMIME string
+	if len(track.Thumb) > 0 {
+		coverMIME = http.DetectContentType(track.Thumb)
+	}
+	dmeta := downloadtrack.TrackMeta{
+		Title:      track.Title,
+		Artist:     track.Artist,
+		Album:      track.Album,
+		DurationMs: track.DurationMs,
+		Cover:      track.Thumb,
+		CoverMIME:  coverMIME,
+	}
+	return finalizeDownloadedTrack(req.Ref, libID, req.Folder, rawExt, tmpPath, dmeta, req.Dst)
 }

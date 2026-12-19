@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"github.com/dlcuy22/molo/provider"
 	"github.com/dlcuy22/molo/stream"
 	"github.com/dlcuy22/molow/internal/artwork"
+	"github.com/dlcuy22/molow/internal/downloadtrack"
 	"github.com/dlcuy22/molow/internal/library"
 	ndlib "github.com/dlcuy22/molow/internal/library/navidrome"
 	"github.com/dlcuy22/molow/internal/library/sqlite"
@@ -112,10 +114,12 @@ type navidromeManager struct {
 func newNavidromeManager(svc *PlayerService) *navidromeManager {
 	var art *artwork.Store
 	var tracks *trackcache.Store
+	var downloads *downloadtrack.Store
 	var log *slog.Logger
 	if svc != nil {
 		art = svc.art
 		tracks = svc.tracks
+		downloads = svc.downloads
 		log = svc.logger()
 	}
 	m := &navidromeManager{
@@ -125,6 +129,7 @@ func newNavidromeManager(svc *PlayerService) *navidromeManager {
 		syncCancel: make(map[string]context.CancelFunc),
 	}
 	m.prov = newNavidromeProvider(art, tracks, log, m)
+	m.prov.downloads = downloads
 	return m
 }
 
@@ -469,11 +474,12 @@ func (m *navidromeManager) OnTrackEnd(ctx context.Context, ref string, playedMs 
 
 // navidromeProvider resolves Navidrome track refs into progressive audio streams.
 type navidromeProvider struct {
-	art     *artwork.Store
-	tracks  *trackcache.Store
-	log     *slog.Logger
-	mgr     *navidromeManager
-	streams *trackcache.StreamTracker
+	art       *artwork.Store
+	tracks    *trackcache.Store
+	downloads *downloadtrack.Store
+	log       *slog.Logger
+	mgr       *navidromeManager
+	streams   *trackcache.StreamTracker
 }
 
 func newNavidromeProvider(art *artwork.Store, tracks *trackcache.Store, log *slog.Logger, mgr *navidromeManager) *navidromeProvider {
@@ -523,6 +529,67 @@ func (p *navidromeProvider) Open(ctx context.Context, ref string) (provider.Sour
 	}
 
 	tr, _, hasMeta := p.catalogTrack(ref)
+	if p.downloads != nil {
+		if dlPath, ok := p.downloads.Path(downloadKeyFor(ref)); ok {
+			tags := downloadtrack.ReadFileTags(dlPath)
+			title := firstNonEmpty(tr.Title, tags.Title)
+			artist := firstNonEmpty(tr.Artist, tags.Artist)
+			album := firstNonEmpty(tr.Album, tags.Album)
+			coverBytes := tags.Cover
+			coverMIME := tags.CoverMIME
+			if len(coverBytes) == 0 && tr.CoverID != "" && p.art != nil {
+				if data, mt, found := p.art.Bytes(tr.CoverID); found {
+					coverBytes = data
+					coverMIME = mt
+				}
+			}
+			dlSrc := provider.Source{
+				Meta: meta.Meta{
+					Tags: meta.Tags{
+						Title:     title,
+						Artist:    artist,
+						Album:     album,
+						Cover:     coverBytes,
+						CoverMIME: coverMIME,
+					},
+				},
+			}
+			if tr.DurationMs > 0 {
+				frames := (tr.DurationMs * navidromeSampleRate) / 1000
+				dlSrc.Meta.Stream = core.StreamInfo{Format: core.CanonicalFormat, TotalFrames: frames}
+				dlSrc.Probe = func(core.DurationMode) (core.StreamInfo, error) {
+					return core.StreamInfo{Format: core.CanonicalFormat, TotalFrames: frames}, nil
+				}
+			} else {
+				dlSrc.Probe = func(core.DurationMode) (core.StreamInfo, error) {
+					if dec, err := decode.Default.Open(dlPath); err == nil {
+						info := dec.Info()
+						_ = dec.Close()
+						if info.Duration() > 0 {
+							return info, nil
+						}
+					}
+					return core.StreamInfo{Format: core.CanonicalFormat, TotalFrames: -1}, nil
+				}
+			}
+			dlSrc.Opener = func(stop <-chan struct{}) (decode.Decoder, error) {
+				if rf, _, ok := p.downloads.Get(downloadKeyFor(ref)); ok {
+					dec, err := openSeekableContainer(rf)
+					if err != nil {
+						_ = rf.Close()
+						return nil, err
+					}
+					return wrapClosingDecoder(dec, rf), nil
+				}
+				if !hasClient {
+					return nil, fmt.Errorf("navidrome: server disconnected")
+				}
+				return p.downloadAndOpen(stop, client, songID, navidromeStableHash(ref), "", ref, tr)
+			}
+			return dlSrc, nil
+		}
+	}
+
 	var suffix string
 	var coverRef string
 	var songSize int64
@@ -653,7 +720,8 @@ func (p *navidromeProvider) Open(ctx context.Context, ref string) (provider.Sour
 		ext := extFromStream(suffix, resp.Header.Get("Content-Type"))
 		b := trackcache.NewStreamBuffer(cacheKey, p.tracks, p.log)
 		b.SetExt(ext)
-		trackTransfer(ctx, p.streams, ref, b, trackCacheMeta(ref, tr))
+		b.SetMeta(trackCacheMeta(ref, tr))
+		p.streams.Track(ref, b)
 		totalBytes := resp.ContentLength
 		if totalBytes <= 0 && songSize > 0 {
 			totalBytes = songSize
@@ -1163,4 +1231,156 @@ func (s *PlayerService) catalogNavidromeTrack(ref string) (library.Track, bool) 
 		return library.Track{}, false
 	}
 	return tr, true
+}
+
+func (p *navidromeProvider) logger() *slog.Logger {
+	if p != nil && p.log != nil {
+		return p.log
+	}
+	return slog.Default()
+}
+
+// DownloadTrack streams one Navidrome track into req.Dst with full metadata and
+// embedded cover art while keeping the original file untouched when already tagged.
+func (p *navidromeProvider) DownloadTrack(ctx context.Context, req TrackDownloadRequest) error {
+	if p == nil || req.Dst == nil {
+		return errors.New("navidrome: download unavailable")
+	}
+	libID, songID, ok := ndlib.ParseRef(req.Ref)
+	if !ok {
+		return fmt.Errorf("navidrome: invalid ref %q", req.Ref)
+	}
+	libID = firstNonEmpty(libID, req.LibraryID)
+	if p.mgr == nil {
+		return errors.New("navidrome: server is not connected")
+	}
+
+	tr, _, _ := p.catalogTrack(req.Ref)
+	cacheKey := navidromeStableHash(req.Ref)
+	if p.tracks != nil {
+		if cm, ok := p.tracks.Meta(cacheKey); ok {
+			tr.Title = firstNonEmpty(tr.Title, cm.Title)
+			tr.Artist = firstNonEmpty(tr.Artist, cm.Artist)
+			tr.Album = firstNonEmpty(tr.Album, cm.Album)
+			tr.CoverID = firstNonEmpty(tr.CoverID, cm.CoverID)
+			if tr.DurationMs <= 0 {
+				tr.DurationMs = cm.DurationMs
+			}
+		}
+	}
+
+	dmeta := downloadtrack.TrackMeta{
+		Title:       tr.Title,
+		Artist:      tr.Artist,
+		Album:       tr.Album,
+		AlbumArtist: tr.AlbumArtist,
+		Genre:       tr.Genre,
+		Year:        tr.Year,
+		TrackNo:     tr.TrackNo,
+		DiscNo:      tr.DiscNo,
+		DurationMs:  tr.DurationMs,
+	}
+
+	if tr.CoverID != "" && p.art != nil {
+		if data, mimeType, found := p.art.Bytes(tr.CoverID); found && len(data) > 0 {
+			dmeta.Cover = data
+			dmeta.CoverMIME = mimeType
+		}
+	}
+
+	client, _, hasClient := p.mgr.clientForRef(req.Ref)
+	var suffix, coverRef string
+	var songSize int64
+	hydrated := false
+	hydrateFromServer := func() {
+		if hydrated || !hasClient || client == nil {
+			return
+		}
+		hydrated = true
+		if song, serr := client.GetSong(ctx, songID); serr == nil {
+			dmeta.Title = firstNonEmpty(dmeta.Title, song.Title)
+			dmeta.Artist = firstNonEmpty(dmeta.Artist, song.Artist)
+			dmeta.Album = firstNonEmpty(dmeta.Album, song.Album)
+			dmeta.Genre = firstNonEmpty(dmeta.Genre, song.Genre)
+			if dmeta.Year == 0 {
+				dmeta.Year = song.Year
+			}
+			if dmeta.TrackNo == 0 {
+				dmeta.TrackNo = song.Track
+			}
+			if dmeta.DiscNo == 0 {
+				dmeta.DiscNo = song.DiscNumber
+			}
+			if dmeta.DurationMs <= 0 && song.Duration > 0 {
+				dmeta.DurationMs = int64(song.Duration) * 1000
+			}
+			suffix = song.Suffix
+			coverRef = song.CoverArt
+			songSize = song.Size
+		}
+		if len(dmeta.Cover) == 0 && coverRef != "" {
+			if data, mimeType, cerr := client.GetCoverArt(ctx, coverRef, 512); cerr == nil && len(data) > 0 {
+				dmeta.Cover = data
+				dmeta.CoverMIME = mimeType
+				if p.art != nil {
+					_, _ = p.art.Put(data)
+				}
+			}
+		}
+	}
+
+	if p.tracks != nil {
+		if rc, cachedSize, ok := p.tracks.Get(cacheKey); ok {
+			if dmeta.Title == "" || dmeta.Artist == "" || len(dmeta.Cover) == 0 {
+				hydrateFromServer()
+			}
+			if len(dmeta.Cover) > 0 && dmeta.CoverMIME == "" {
+				dmeta.CoverMIME = http.DetectContentType(dmeta.Cover)
+			}
+			fallbackExt := cachedReaderExt(rc, extFromStream(suffix, ""))
+			tmpPath, cerr := copyReaderToTemp(ctx, rc, cachedSize, 0, req.Dst.Dir(), ".molow-nd-*", dmeta.Title, req.OnProgress)
+			_ = rc.Close()
+			if cerr == nil {
+				rawExt := detectCachedAudioExt(tmpPath, fallbackExt)
+				if ferr := finalizeDownloadedTrack(req.Ref, libID, req.Folder, rawExt, tmpPath, dmeta, req.Dst); ferr == nil {
+					p.logger().Info("downloadtrack: copied from cache", "ref", req.Ref, "folder", req.Folder)
+					return nil
+				} else {
+					p.logger().Debug("downloadtrack: cached copy unusable, falling back to network", "ref", req.Ref, "error", ferr)
+				}
+			} else if tmpPath != "" {
+				_ = os.Remove(tmpPath)
+			}
+		}
+	}
+
+	if !hasClient || client == nil {
+		return errors.New("navidrome: server is not connected")
+	}
+	hydrateFromServer()
+	if len(dmeta.Cover) > 0 && dmeta.CoverMIME == "" {
+		dmeta.CoverMIME = http.DetectContentType(dmeta.Cover)
+	}
+
+	resp, err := client.OpenStream(ctx, songID, nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("navidrome: stream returned HTTP %d", resp.StatusCode)
+	}
+
+	ext := extFromStream(suffix, resp.Header.Get("Content-Type"))
+	totalBytes := resp.ContentLength
+	if totalBytes <= 0 && songSize > 0 {
+		totalBytes = songSize
+	}
+	tmpPath, err := copyReaderToTemp(ctx, resp.Body, totalBytes, navidromeMaxTrackSize, req.Dst.Dir(), ".molow-nd-*"+ext, dmeta.Title, req.OnProgress)
+	if err != nil {
+		return err
+	}
+
+	return finalizeDownloadedTrack(req.Ref, libID, req.Folder, ext, tmpPath, dmeta, req.Dst)
 }

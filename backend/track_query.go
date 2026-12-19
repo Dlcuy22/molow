@@ -9,7 +9,10 @@ import (
 )
 
 func (s *PlayerService) availableOffline(ref string) bool {
-	if key := cacheKeyFor(ref); key != "" {
+	if dk := downloadKeyFor(ref); dk != "" && s.downloads != nil && s.downloads.Has(dk) {
+		return true
+	}
+	if key := cacheKeyFor(ref); key != "" && s.tracks != nil {
 		return s.tracks.Has(key)
 	}
 	if ref == "" {

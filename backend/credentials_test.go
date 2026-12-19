@@ -86,6 +86,7 @@ func isolateConfig(t *testing.T) string {
 	t.Setenv("HOME", dir)
 	t.Setenv("AppData", dir)
 	t.Setenv("LocalAppData", dir)
+	t.Setenv("MOLOW_MUSIC_DIR", filepath.Join(dir, "music"))
 	setKeyStoreForTest(t, newMemKeyStore())
 	return dir
 }

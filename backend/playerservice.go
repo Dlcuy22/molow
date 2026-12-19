@@ -20,6 +20,7 @@ import (
 	"github.com/dlcuy22/molo/meta"
 	"github.com/dlcuy22/molo/provider"
 	"github.com/dlcuy22/molow/internal/artwork"
+	"github.com/dlcuy22/molow/internal/downloadtrack"
 	"github.com/dlcuy22/molow/internal/library"
 	"github.com/dlcuy22/molow/internal/library/sqlite"
 	"github.com/dlcuy22/molow/internal/spectrum"
@@ -89,8 +90,12 @@ type PlayerService struct {
 	art *artwork.Store
 
 	// tracks owns the size-bounded on-disk LRU cache for streamed online tracks.
-	tracks     *trackcache.Store
+	tracks *trackcache.Store
+	// downloads owns persistent tracks saved under Music/MoLow.
+	downloads  *downloadtrack.Store
 	offlineMu  sync.Mutex
+	dlMetaMu   sync.Mutex
+	dlMeta     map[string]dlMetaCacheEntry
 	streams    *trackcache.StreamTracker
 	seekWake   chan struct{}
 	playListMu sync.Mutex
@@ -239,6 +244,13 @@ func newPlayerService() *PlayerService {
 		st := tracks.Stats()
 		slog.Default().Info("trackcache: ready", "dir", st.Dir, "files", st.Count, "bytes", st.TotalBytes, "maxBytes", st.MaxBytes)
 	}
+	downloads, err := downloadtrack.Open("", "")
+	if err != nil {
+		slog.Default().Warn("downloadtrack: folder unavailable", "error", err)
+	} else {
+		st := downloads.Stats()
+		slog.Default().Info("downloadtrack: ready", "dir", st.Dir, "files", st.Count, "bytes", st.TotalBytes)
+	}
 
 	s := &PlayerService{
 		closing:         make(chan struct{}),
@@ -250,6 +262,7 @@ func newPlayerService() *PlayerService {
 		rateChanged:         make(chan struct{}, 1),
 		art:                 art,
 		tracks:              tracks,
+		downloads:           downloads,
 		seekWake:            make(chan struct{}, 1),
 		index:               newTagIndex(),
 		ytm:                 ytmIndex,
@@ -266,6 +279,7 @@ func newPlayerService() *PlayerService {
 	})
 	s.romanizer.wants = s.romanizationWanted
 	s.ytmProv.tracks = tracks
+	s.ytmProv.downloads = downloads
 	s.ytmProv.streams = s.streams
 	s.ytmProv.catalogTrack = s.catalogYTMTrack
 	s.ytmProv.saveRemoteMeta = s.backfillYTMTrackMeta
@@ -295,6 +309,8 @@ func (s *PlayerService) ytmManager() *ytmManager {
 	defer s.ytmMgrMu.Unlock()
 	if s.ytmMgr == nil {
 		s.ytmMgr = newYTMManager(s, s.ytmProv)
+	} else if s.ytmProv != nil {
+		s.ytmMgr.prov = s.ytmProv
 	}
 	return s.ytmMgr
 }
@@ -304,6 +320,9 @@ func (s *PlayerService) navidromeManager() *navidromeManager {
 	defer s.ndMgrMu.Unlock()
 	if s.ndMgr == nil {
 		s.ndMgr = newNavidromeManager(s)
+	} else if s.ndMgr.prov != nil {
+		s.ndMgr.prov.tracks = s.tracks
+		s.ndMgr.prov.downloads = s.downloads
 	}
 	return s.ndMgr
 }
@@ -376,6 +395,21 @@ func (s *PlayerService) ServiceStartup(_ context.Context, _ application.ServiceO
 				case <-s.ctx.Done():
 					return
 				case <-s.tracks.Changes():
+					s.emit("molo:cache", nil)
+				}
+			}
+		}()
+	}
+	if s.downloads != nil {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			for {
+				select {
+				case <-s.ctx.Done():
+					return
+				case <-s.downloads.Changes():
+					s.clearDownloadMetaCache()
 					s.emit("molo:cache", nil)
 				}
 			}
@@ -2463,7 +2497,16 @@ func (s *PlayerService) queueRows(paths []string, active int) []QueueRow {
 					s.ytm.put(cat)
 				}
 				if cur, ok := s.ytm.lookup(p); !ok || cur.Title == "" {
-					if meta, found := s.cachedMeta(ytmID(p)); found {
+					if meta, found := s.downloadedMeta(p); found {
+						s.ytm.put(ytmTrack{
+							ID:         firstNonEmpty(meta.NativeID, ytmID(p)),
+							Title:      meta.Title,
+							Artist:     meta.Artist,
+							Album:      meta.Album,
+							DurationMs: meta.DurationMs,
+							CoverID:    meta.CoverID,
+						})
+					} else if meta, found := s.cachedMeta(ytmID(p)); found {
 						s.ytm.put(ytmTrack{
 							ID:           meta.NativeID,
 							Title:        meta.Title,
@@ -2491,6 +2534,11 @@ func (s *PlayerService) queueRows(paths []string, active int) []QueueRow {
 				row.Artist = tr.Artist
 				row.Album = tr.Album
 				row.CoverID = tr.CoverID
+			} else if meta, ok := s.downloadedMeta(p); ok {
+				row.Title = meta.Title
+				row.Artist = meta.Artist
+				row.Album = meta.Album
+				row.CoverID = meta.CoverID
 			} else if meta, ok := s.cachedMeta(navidromeStableHash(p)); ok {
 				row.Title = meta.Title
 				row.Artist = meta.Artist
@@ -2591,6 +2639,72 @@ func (s *PlayerService) lookupCoverHint(coverID string) string {
 	s.coverHintsMu.Lock()
 	defer s.coverHintsMu.Unlock()
 	return s.coverHints[coverID]
+}
+
+type dlMetaCacheEntry struct {
+	path string
+	meta trackcache.Meta
+}
+
+func (s *PlayerService) clearDownloadMetaCache() {
+	if s == nil {
+		return
+	}
+	s.dlMetaMu.Lock()
+	s.dlMeta = nil
+	s.dlMetaMu.Unlock()
+}
+
+// downloadedMeta builds fallback QueueRow metadata from an audio file stored
+// in downloads when the catalogue has no row yet, memoized per path until the
+// download store changes.
+func (s *PlayerService) downloadedMeta(ref string) (trackcache.Meta, bool) {
+	key := downloadKeyFor(ref)
+	if s == nil || s.downloads == nil || key == "" {
+		return trackcache.Meta{}, false
+	}
+	path, ok := s.downloads.Path(key)
+	if !ok {
+		return trackcache.Meta{}, false
+	}
+
+	s.dlMetaMu.Lock()
+	cached, hit := s.dlMeta[key]
+	s.dlMetaMu.Unlock()
+	if hit && cached.path == path {
+		meta := cached.meta
+		meta.Ref = ref
+		return meta, true
+	}
+
+	tags := downloadtrack.ReadFileTags(path)
+	dur := tags.DurationMs
+	if dur <= 0 {
+		dur = downloadtrack.ReadFileDurationMs(path)
+	}
+	var cid string
+	if len(tags.Cover) > 0 && s.art != nil {
+		if id, err := s.art.Put(tags.Cover); err == nil {
+			cid = id
+		}
+	}
+	meta := trackcache.Meta{
+		Ref:        ref,
+		Title:      tags.Title,
+		Artist:     tags.Artist,
+		Album:      tags.Album,
+		DurationMs: dur,
+		CoverID:    cid,
+	}
+
+	s.dlMetaMu.Lock()
+	if s.dlMeta == nil {
+		s.dlMeta = make(map[string]dlMetaCacheEntry)
+	}
+	s.dlMeta[key] = dlMetaCacheEntry{path: path, meta: meta}
+	s.dlMetaMu.Unlock()
+
+	return meta, true
 }
 
 // cachedMeta reads a cache pair for a queue row. It is the fallback when the

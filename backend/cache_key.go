@@ -14,3 +14,17 @@ func cacheKeyFor(ref string) string {
 	}
 	return ""
 }
+
+func downloadKeyFor(ref string) string {
+	kind, _, id, ok := library.ParseRemoteRef(ref)
+	if !ok {
+		return ""
+	}
+	if kind == library.KindYTM && id != "" {
+		return ytmRefPrefix + id
+	}
+	if kind == library.KindNavidrome {
+		return ref
+	}
+	return ""
+}

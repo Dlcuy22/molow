@@ -17,7 +17,8 @@ func TestMain(m *testing.M) {
 		configDir := filepath.Join(root, "config")
 		cacheDir := filepath.Join(root, "cache")
 		dataDir := filepath.Join(root, "data")
-		for _, d := range []string{configDir, cacheDir, dataDir} {
+		musicDir := filepath.Join(root, "music")
+		for _, d := range []string{configDir, cacheDir, dataDir, musicDir} {
 			_ = os.MkdirAll(d, 0o755)
 		}
 
@@ -29,6 +30,7 @@ func TestMain(m *testing.M) {
 		_ = os.Setenv("XDG_DATA_HOME", dataDir)
 		_ = os.Setenv("AppData", configDir)
 		_ = os.Setenv("LocalAppData", cacheDir)
+		_ = os.Setenv("MOLOW_MUSIC_DIR", musicDir)
 	}
 
 	os.Exit(m.Run())

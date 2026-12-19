@@ -9,13 +9,13 @@ import (
 	"time"
 )
 
-func TestProtectedRetention(t *testing.T) {
+func TestUnlimitedBudgetRetainsUntilCleared(t *testing.T) {
 	dir := t.TempDir()
 	s, err := Open(dir, -1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"saved", "auto"} {
+	for _, key := range []string{"first", "second"} {
 		if err := s.Put(key, []byte("audio")); err != nil {
 			t.Fatal(err)
 		}
@@ -26,27 +26,15 @@ func TestProtectedRetention(t *testing.T) {
 			t.Fatal("unlimited cache lost", key)
 		}
 	}
-	if err := s.Protect("saved"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.PutMeta("saved", Meta{Ref: "saved", Title: "updated"}); err != nil {
-		t.Fatal(err)
-	}
 	s, err = Open(dir, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !s.Has("auto") || s.Stats().ProtectedBytes != 5 {
-		t.Fatal(s.Stats())
+	if s.Stats().Count != 1 {
+		t.Fatalf("evict on reopen count = %d, want 1", s.Stats().Count)
 	}
-	if err := s.Clear(); err != nil || !s.Has("saved") || s.Has("auto") {
-		t.Fatal("clear", err)
-	}
-	if err := s.SetMaxBytes(0); err != nil || !s.Has("saved") {
-		t.Fatal("off", err)
-	}
-	if err := s.Remove("saved"); err != nil || s.Has("saved") {
-		t.Fatal("remove", err)
+	if err := s.Clear(); err != nil || s.Stats().Count != 0 {
+		t.Fatalf("clear = (%v, count=%d), want cleared", err, s.Stats().Count)
 	}
 }
 

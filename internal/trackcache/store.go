@@ -54,11 +54,10 @@ func normalizeExt(ext string) string {
 
 // Stats reports the current size and capacity of a [Store].
 type Stats struct {
-	ProtectedBytes int64
-	Count          int
-	TotalBytes     int64
-	MaxBytes       int64
-	Dir            string
+	Count      int
+	TotalBytes int64
+	MaxBytes   int64
+	Dir        string
 }
 
 type entry struct {
@@ -78,10 +77,9 @@ type Store struct {
 	dir     string
 	metaDir string
 
-	mu             sync.Mutex
-	maxBytes       int64
-	totalBytes     int64
-	protectedBytes int64
+	mu         sync.Mutex
+	maxBytes   int64
+	totalBytes int64
 	// lastCachedAt is the newest download timestamp handed out. It only moves
 	// under mu, so pair timestamps stay strictly increasing.
 	lastCachedAt int64
@@ -220,9 +218,6 @@ func Open(dir string, maxBytes int64) (*Store, error) {
 		elem := s.order.PushFront(&ent)
 		s.items[ent.key] = elem
 		s.totalBytes += ent.size
-		if ent.meta.Protected {
-			s.protectedBytes += ent.size
-		}
 	}
 	s.evictLocked()
 
@@ -330,50 +325,6 @@ func (s *Store) Has(key string) bool {
 		return false
 	}
 	return err == nil
-}
-
-// Protect upgrades an existing download without changing its playback recency.
-func (s *Store) Protect(key string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	elem := s.items[key]
-	if elem == nil {
-		return os.ErrNotExist
-	}
-	ent := elem.Value.(*entry)
-	if ent.meta.Protected {
-		return nil
-	}
-	if !ent.hasMeta {
-		return errors.New("trackcache: missing metadata")
-	}
-	meta := ent.meta
-	meta.Protected = true
-	if err := writeMetaFile(s.metaPath(key), meta); err != nil {
-		return err
-	}
-	ent.meta = meta
-	s.protectedBytes += ent.size
-	return nil
-}
-
-var ErrInUse = errors.New("track is in use")
-
-func (s *Store) Remove(key string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	elem := s.items[key]
-	if elem == nil {
-		return nil
-	}
-	if s.inUse[key] > 0 {
-		return ErrInUse
-	}
-	if err := os.Remove(s.entryPath(elem.Value.(*entry))); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	s.removeElemLocked(elem)
-	return nil
 }
 
 // Changes coalesces writes while a listener is refreshing a catalogue page.
@@ -531,11 +482,7 @@ func (s *Store) commitLocked(key, ext, tmpPath string, size int64, meta *Meta) (
 	ext = normalizeExt(ext)
 	// Re-check budget and pin under the lock in case SetMaxBytes or Get raced
 	// with the write; on Windows os.Rename fails over an open file.
-	if old := s.items[key]; old != nil && old.Value.(*entry).meta.Protected {
-		return false, nil
-	}
-	protected := meta != nil && meta.Protected && meta.Ref != ""
-	if (!protected && s.maxBytes >= 0 && size > s.maxBytes) || s.inUse[key] > 0 {
+	if (s.maxBytes >= 0 && size > s.maxBytes) || s.inUse[key] > 0 {
 		return false, nil
 	}
 	dst := s.path(key, ext)
@@ -580,9 +527,6 @@ func (s *Store) commitLocked(key, ext, tmpPath string, size int64, meta *Meta) (
 		})
 		s.items[key] = elem
 		s.totalBytes += size
-	}
-	if protected {
-		s.protectedBytes += size
 	}
 	s.evictLocked()
 
@@ -666,7 +610,7 @@ func (s *Store) Clear() error {
 	for elem := s.order.Back(); elem != nil; {
 		prev := elem.Prev()
 		ent := elem.Value.(*entry)
-		if ent.meta.Protected || s.inUse[ent.key] > 0 {
+		if s.inUse[ent.key] > 0 {
 			elem = prev
 			continue
 		}
@@ -716,7 +660,6 @@ func (s *Store) PutMeta(key string, meta Meta) error {
 		return nil
 	}
 	ent := elem.Value.(*entry)
-	meta.Protected = ent.meta.Protected
 	if ent.hasMeta {
 		meta = mergeMeta(ent.meta, meta)
 	}
@@ -816,11 +759,10 @@ func (s *Store) Stats() Stats {
 	defer s.mu.Unlock()
 
 	return Stats{
-		Count:          len(s.items),
-		TotalBytes:     s.totalBytes,
-		ProtectedBytes: s.protectedBytes,
-		MaxBytes:       s.maxBytes,
-		Dir:            s.dir,
+		Count:      len(s.items),
+		TotalBytes: s.totalBytes,
+		MaxBytes:   s.maxBytes,
+		Dir:        s.dir,
 	}
 }
 
@@ -828,10 +770,10 @@ func (s *Store) evictLocked() {
 	if s.maxBytes < 0 {
 		return
 	}
-	for elem := s.order.Back(); elem != nil && s.totalBytes-s.protectedBytes > s.maxBytes; {
+	for elem := s.order.Back(); elem != nil && s.totalBytes > s.maxBytes; {
 		prev := elem.Prev()
 		ent := elem.Value.(*entry)
-		if ent.meta.Protected || s.inUse[ent.key] > 0 {
+		if s.inUse[ent.key] > 0 {
 			elem = prev
 			continue
 		}
@@ -850,9 +792,6 @@ func (s *Store) removeElemLocked(elem *list.Element) {
 	delete(s.items, ent.key)
 	s.notifyLocked()
 	_ = os.Remove(s.metaPath(ent.key))
-	if ent.meta.Protected {
-		s.protectedBytes -= ent.size
-	}
 	s.totalBytes -= ent.size
 	if s.totalBytes < 0 {
 		s.totalBytes = 0

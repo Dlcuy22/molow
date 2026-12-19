@@ -64,30 +64,6 @@ func (t *StreamTracker) RetainOnly(ref string) {
 	t.mu.Unlock()
 }
 
-// ProtectActive marks the existing transfer before its last reader releases it.
-func (t *StreamTracker) ProtectActive(key string) bool {
-	if t == nil {
-		return false
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	for _, b := range t.byRef {
-		if b.id != key {
-			continue
-		}
-		b.mu.Lock()
-		active := b.meta != nil && b.path != "" && b.err == nil && !b.cleaned && !b.committed && (!b.done || b.readers > 0)
-		if active {
-			b.meta.Protected = true
-		}
-		b.mu.Unlock()
-		if active {
-			return true
-		}
-	}
-	return false
-}
-
 // Progress reports the current download metrics for ref if actively tracked.
 func (t *StreamTracker) Progress(ref string) (downloaded, total int64, done, waiting, ok bool) {
 	if t == nil || ref == "" {

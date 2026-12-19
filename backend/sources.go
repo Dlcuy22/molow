@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/dlcuy22/molo/provider"
+	"github.com/dlcuy22/molow/internal/downloadtrack"
 	"github.com/dlcuy22/molow/internal/library"
 	"github.com/dlcuy22/molow/internal/library/local"
 	"github.com/dlcuy22/molow/internal/library/sqlite"
@@ -40,6 +41,21 @@ type LyricFetcher interface {
 type PlaybackObserver interface {
 	OnTrackStart(ctx context.Context, ref string, durationMs int64)
 	OnTrackEnd(ctx context.Context, ref string, playedMs int64)
+}
+
+// TrackDownloadRequest describes one remote track save into downloadtrack.
+type TrackDownloadRequest struct {
+	Ref        string
+	LibraryID  string
+	Dst        *downloadtrack.Store
+	Folder     string
+	OnProgress func(title string, downloaded, total int64)
+}
+
+// TrackDownloader downloads one remote track directly to the user's Music/MoLow
+// store with embedded metadata and cover art, reporting byte progress.
+type TrackDownloader interface {
+	DownloadTrack(ctx context.Context, req TrackDownloadRequest) error
 }
 
 // audioRouter implements provider.AudioProvider and routes playback, cover,
@@ -182,6 +198,21 @@ func (r *audioRouter) NotifyTrackEnd(ctx context.Context, ref string, playedMs i
 			obs.OnTrackEnd(ctx, ref, playedMs)
 		}
 	}
+}
+
+func (r *audioRouter) DownloadTrack(ctx context.Context, req TrackDownloadRequest) error {
+	for _, a := range r.matchingAdapters(req.Ref) {
+		if d, ok := a.(TrackDownloader); ok {
+			return d.DownloadTrack(ctx, req)
+		}
+		if p := a.Provider(); p != nil {
+			if d, ok := p.(TrackDownloader); ok {
+				return d.DownloadTrack(ctx, req)
+			}
+		}
+	}
+
+	return provider.ErrNoProvider
 }
 
 func (r *audioRouter) Close() {

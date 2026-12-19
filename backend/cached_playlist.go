@@ -6,24 +6,196 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dlcuy22/molow/internal/downloadtrack"
 	"github.com/dlcuy22/molow/internal/library"
 	"github.com/dlcuy22/molow/internal/trackcache"
 )
 
 const (
-	// cachedPlaylistID is the stable id of the list built from the track cache.
-	// It never reaches a provider, so it cannot collide with a stored row.
-	cachedPlaylistID   = "__cached__"
-	cachedPlaylistName = "Cached Tracks"
+	// cachedPlaylistID and downloadedPlaylistID name virtual auto playlists
+	// that never reach a provider so they cannot collide with stored rows.
+	cachedPlaylistID       = "__cached__"
+	cachedPlaylistName     = "Cached Tracks"
+	downloadedPlaylistID   = "__downloaded__"
+	downloadedPlaylistName = "Downloaded"
 
 	// cachedCoverFetchTimeout bounds one artwork lookup when the list opens.
 	cachedCoverFetchTimeout = 10 * time.Second
 )
 
-func isCachedPlaylist(id string) bool { return id == cachedPlaylistID }
+func isAutoPlaylist(id string) bool {
+	return id == cachedPlaylistID || id == downloadedPlaylistID
+}
 
-func cachedPlaylistError() error {
+func autoPlaylistError(id string) error {
+	if id == downloadedPlaylistID {
+		return fmt.Errorf("library: %q is built from downloads and cannot be edited", downloadedPlaylistName)
+	}
 	return fmt.Errorf("library: %q is built from the cache and cannot be edited", cachedPlaylistName)
+}
+
+func (s *PlayerService) downloadedEntries(libraryID string) []downloadtrack.Entry {
+	if s == nil || s.downloads == nil || libraryID == "" {
+		return nil
+	}
+	all := s.downloads.Entries()
+	out := make([]downloadtrack.Entry, 0, len(all))
+	seen := make(map[string]struct{}, len(all))
+	for _, entry := range all {
+		entLib := entry.LibraryID
+		if entLib == "" {
+			_, entLib, _, _ = library.ParseRemoteRef(entry.Ref)
+		}
+		if entLib != libraryID {
+			continue
+		}
+		key := entry.Key
+		if key == "" {
+			key = downloadKeyFor(entry.Ref)
+		}
+		if key != "" {
+			if _, dup := seen[key]; dup {
+				continue
+			}
+			seen[key] = struct{}{}
+		}
+		out = append(out, entry)
+	}
+
+	return out
+}
+
+func collectPlaylistCovers(trackCovers []string) (string, []string) {
+	seen := make(map[string]struct{}, 4)
+	var first string
+	var list []string
+	for _, cover := range trackCovers {
+		if cover == "" {
+			continue
+		}
+		if _, dup := seen[cover]; dup {
+			continue
+		}
+		seen[cover] = struct{}{}
+		if first == "" {
+			first = cover
+		}
+		list = append(list, cover)
+		if len(list) == 4 {
+			break
+		}
+	}
+	return first, list
+}
+
+func (s *PlayerService) downloadedTrack(libraryID string, entry downloadtrack.Entry) library.Track {
+	tags := downloadtrack.ReadFileTags(entry.Path)
+	kind, refLib, native, ok := library.ParseRemoteRef(entry.Ref)
+	if !ok && isYTMRef(entry.Ref) {
+		kind = library.KindYTM
+		native = ytmID(entry.Ref)
+	}
+	tr := library.Track{
+		Ref:        entry.Ref,
+		LibraryID:  firstNonEmpty(entry.LibraryID, refLib, libraryID),
+		Kind:       kind,
+		NativeID:   native,
+		Title:      tags.Title,
+		Artist:     tags.Artist,
+		Album:      tags.Album,
+		DurationMs: tags.DurationMs,
+		Flags:      library.FlagPlayable,
+	}
+	if store, ok := s.libraryStore(); ok {
+		if cat, found, err := store.TrackByRef(entry.Ref); err == nil && found && cat.Ref != "" {
+			tr.Title = firstNonEmpty(tr.Title, cat.Title)
+			tr.Artist = firstNonEmpty(tr.Artist, cat.Artist)
+			tr.Album = firstNonEmpty(tr.Album, cat.Album)
+			tr.CoverID = cat.CoverID
+			tr.Liked = cat.Liked
+			if tr.DurationMs <= 0 {
+				tr.DurationMs = cat.DurationMs
+			}
+			if tr.NativeID == "" {
+				tr.NativeID = cat.NativeID
+			}
+		} else if liked, err := store.Liked(entry.Ref); err == nil {
+			tr.Liked = liked
+		}
+	}
+	if tr.DurationMs <= 0 {
+		tr.DurationMs = downloadtrack.ReadFileDurationMs(entry.Path)
+	}
+	if len(tags.Cover) > 0 && s.art != nil && (tr.CoverID == "" || !s.art.Has(tr.CoverID)) {
+		if cid, err := s.art.Put(tags.Cover); err == nil && cid != "" {
+			tr.CoverID = cid
+		}
+	}
+	tr.Title = firstNonEmpty(tr.Title, tr.NativeID, entry.Ref)
+
+	return tr
+}
+
+func (s *PlayerService) downloadedPlaylist(libraryID string) (library.Playlist, bool) {
+	entries := s.downloadedEntries(libraryID)
+	if len(entries) == 0 {
+		return library.Playlist{}, false
+	}
+	covers := make([]string, 0, 4)
+	seenCovers := make(map[string]bool, 4)
+	for _, entry := range entries {
+		cid := ""
+		if store, ok := s.libraryStore(); ok {
+			if cat, found, err := store.TrackByRef(entry.Ref); err == nil && found {
+				cid = cat.CoverID
+			}
+		}
+		if (cid == "" || (s.art != nil && !s.art.Has(cid))) && s.art != nil {
+			if tags := downloadtrack.ReadFileTags(entry.Path); len(tags.Cover) > 0 {
+				if id, err := s.art.Put(tags.Cover); err == nil {
+					cid = id
+				}
+			}
+		}
+		if cid == "" || seenCovers[cid] {
+			continue
+		}
+		seenCovers[cid] = true
+		covers = append(covers, cid)
+		if len(covers) >= 4 {
+			break
+		}
+	}
+	coverID, coverIDs := collectPlaylistCovers(covers)
+
+	return library.Playlist{
+		ID:          downloadedPlaylistID,
+		LibraryID:   libraryID,
+		Name:        downloadedPlaylistName,
+		Description: "Tracks downloaded on this device",
+		CoverID:     coverID,
+		CoverIDs:    coverIDs,
+		TrackCount:  len(entries),
+		Owned:       false,
+		Virtual:     true,
+	}, true
+}
+
+func (s *PlayerService) downloadedPlaylistPage(libraryID string) library.Page {
+	entries := s.downloadedEntries(libraryID)
+	items := make([]library.Track, 0, len(entries))
+	for _, entry := range entries {
+		items = append(items, s.downloadedTrack(libraryID, entry))
+	}
+
+	return library.Page{Shelves: []library.Shelf{{
+		ID:     "tracks",
+		Title:  downloadedPlaylistName,
+		Layout: "list",
+		Kind:   "tracks",
+		Items:  items,
+		Total:  len(items),
+	}}}
 }
 
 // cachedEntries lists the tracks cached for one library, newest download first.
@@ -55,29 +227,16 @@ func (s *PlayerService) cachedPlaylist(libraryID string) (library.Playlist, bool
 		ID:          cachedPlaylistID,
 		LibraryID:   libraryID,
 		Name:        cachedPlaylistName,
-		Description: "Tracks saved on this device",
+		Description: "Temporary playback cache on this device",
 		TrackCount:  len(entries),
 		Owned:       false,
 		Virtual:     true,
 	}
-	seen := make(map[string]struct{}, 4)
+	covers := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		cover := entry.Meta.CoverID
-		if cover == "" {
-			continue
-		}
-		if _, dup := seen[cover]; dup {
-			continue
-		}
-		seen[cover] = struct{}{}
-		if pl.CoverID == "" {
-			pl.CoverID = cover
-		}
-		pl.CoverIDs = append(pl.CoverIDs, cover)
-		if len(pl.CoverIDs) == 4 {
-			break
-		}
+		covers = append(covers, entry.Meta.CoverID)
 	}
+	pl.CoverID, pl.CoverIDs = collectPlaylistCovers(covers)
 
 	return pl, true
 }
@@ -335,11 +494,23 @@ func (s *PlayerService) cachedTrack(libraryID string, entry trackcache.Entry) li
 	return tr
 }
 
-// injectCachedPlaylist prepends the cached list to a page's playlist shelf,
-// creating the shelf when the library has no playlists yet.
+func (s *PlayerService) autoPlaylists(libraryID string) []library.Playlist {
+	var auto []library.Playlist
+	if pl, ok := s.downloadedPlaylist(libraryID); ok {
+		auto = append(auto, pl)
+	}
+	if pl, ok := s.cachedPlaylist(libraryID); ok {
+		auto = append(auto, pl)
+	}
+
+	return auto
+}
+
+// injectCachedPlaylist prepends the Downloaded and Cached auto playlists to a
+// page's playlist shelf, creating the shelf when the library has none yet.
 func (s *PlayerService) injectCachedPlaylist(libraryID string, page library.Page) library.Page {
-	pl, ok := s.cachedPlaylist(libraryID)
-	if !ok {
+	auto := s.autoPlaylists(libraryID)
+	if len(auto) == 0 {
 		return page
 	}
 	for i := range page.Shelves {
@@ -347,7 +518,7 @@ func (s *PlayerService) injectCachedPlaylist(libraryID string, page library.Page
 		if shelf.Kind != "playlists" {
 			continue
 		}
-		shelf.Playlists = append([]library.Playlist{pl}, shelf.Playlists...)
+		shelf.Playlists = append(auto, shelf.Playlists...)
 		shelf.Total = len(shelf.Playlists)
 
 		return page
@@ -357,8 +528,8 @@ func (s *PlayerService) injectCachedPlaylist(libraryID string, page library.Page
 		Title:     "Playlists",
 		Layout:    "grid",
 		Kind:      "playlists",
-		Playlists: []library.Playlist{pl},
-		Total:     1,
+		Playlists: auto,
+		Total:     len(auto),
 	}}, page.Shelves...)
 
 	return page

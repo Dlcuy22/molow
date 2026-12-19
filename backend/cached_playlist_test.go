@@ -1,7 +1,11 @@
 package backend
 
 import (
+	"bytes"
 	"context"
+	"image"
+	"image/color"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +15,7 @@ import (
 
 	ytm "github.com/dlcuy22/ytm-go"
 
+	"github.com/dlcuy22/molow/internal/downloadtrack"
 	"github.com/dlcuy22/molow/internal/library"
 	"github.com/dlcuy22/molow/internal/trackcache"
 )
@@ -253,6 +258,81 @@ func TestCachedPlaylistIsInjectedAndReadOnly(t *testing.T) {
 	if err := svc.DeletePlaylist("libA", cachedPlaylistID); err == nil {
 		t.Fatal("DeletePlaylist accepted the cached list")
 	}
+	if err := svc.AddToPlaylist("libA", downloadedPlaylistID, []string{"ytm:libA:va"}); err == nil {
+		t.Fatal("AddToPlaylist accepted the downloaded list")
+	}
+	if err := svc.RemoveFromPlaylist("libA", downloadedPlaylistID, nil); err == nil {
+		t.Fatal("RemoveFromPlaylist accepted the downloaded list")
+	}
+	if err := svc.RenamePlaylist("libA", downloadedPlaylistID, "Nope"); err == nil {
+		t.Fatal("RenamePlaylist accepted the downloaded list")
+	}
+	if err := svc.DeletePlaylist("libA", downloadedPlaylistID); err == nil {
+		t.Fatal("DeletePlaylist accepted the downloaded list")
+	}
+}
+
+func TestDownloadedAutoPlaylistSeparatesFromCachedTracks(t *testing.T) {
+	svc, _ := newYTMTestService(t)
+	libID, err := svc.ensureYTMLibrary(&Credentials{ChannelID: "UCdl", Name: "DL"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dl, _, _ := testDownloadStore(t)
+	cacheStore, cacheDir := newCacheTestStore(t)
+	svc.downloads = dl
+	svc.tracks = cacheStore
+
+	commitCachedTrack(t, cacheStore, cacheDir, "cached1", trackcache.Meta{
+		Ref: "ytm:" + libID + ":cached1", LibraryID: libID, Kind: "ytm", NativeID: "cached1", Title: "Volatile",
+	})
+
+	flacData, err := os.ReadFile(filepath.Join("..", "molo", "decode", "testdata", "sine_stereo_48k.flac"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := filepath.Join(t.TempDir(), "dl.flac")
+	if err := os.WriteFile(tmp, flacData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cover := testCoverBytes(t)
+	meta := downloadtrack.TrackMeta{
+		Title: "Persistent", Artist: "Artist", Album: "Album", Cover: cover, CoverMIME: "image/png",
+	}
+	tagged, ext, err := downloadtrack.PrepareTaggedFile(tmp, ".flac", t.TempDir(), meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dlRef := "ytm:" + libID + ":dl1"
+	if _, err := dl.Commit(downloadKeyFor(dlRef), dlRef, libID, "", ext, tagged, meta); err != nil {
+		t.Fatal(err)
+	}
+
+	playlistsPage, err := svc.LibraryFeed(libID, "playlists", "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lists := playlistsPage.Shelves[0].Playlists
+	if len(lists) != 2 || lists[0].ID != downloadedPlaylistID || lists[1].ID != cachedPlaylistID {
+		t.Fatalf("playlists = %+v, want Downloaded then Cached Tracks", lists)
+	}
+
+	dlPage, err := svc.LibraryFeed(libID, "playlist:"+downloadedPlaylistID, "", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dlItems := dlPage.Shelves[0].Items
+	if len(dlItems) != 1 || dlItems[0].Title != "Persistent" || dlItems[0].CoverID == "" {
+		t.Fatalf("downloaded items = %+v", dlItems)
+	}
+
+	cachePage, err := svc.LibraryFeed(libID, "playlist:"+cachedPlaylistID, "", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cachePage.Shelves[0].Items) != 1 || cachePage.Shelves[0].Items[0].Title != "Volatile" {
+		t.Fatalf("cached items = %+v", cachePage.Shelves[0].Items)
+	}
 }
 
 func TestQueueRowFallsBackToTheCachePair(t *testing.T) {
@@ -330,4 +410,70 @@ func TestYTMQueueRefIsScopedToTheOwningLibrary(t *testing.T) {
 	}
 
 	_ = first
+}
+
+func TestDownloadedPlaylistCollectsDistinctCovers(t *testing.T) {
+	svc, _ := newYTMTestService(t)
+	libID, err := svc.ensureYTMLibrary(&Credentials{ChannelID: "UCcov", Name: "Covers"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dl, _, _ := testDownloadStore(t)
+	svc.downloads = dl
+
+	flacData, err := os.ReadFile(filepath.Join("..", "molo", "decode", "testdata", "sine_stereo_48k.flac"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encodeColor := func(r, g, b uint8) []byte {
+		img := image.NewRGBA(image.Rect(0, 0, 8, 8))
+		for y := range 8 {
+			for x := range 8 {
+				img.Set(x, y, color.RGBA{R: r, G: g, B: b, A: 255})
+			}
+		}
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+
+	colors := [][3]uint8{
+		{200, 20, 20},
+		{200, 20, 20},
+		{200, 20, 20},
+		{200, 20, 20},
+		{20, 200, 20},
+		{20, 20, 200},
+		{220, 180, 20},
+	}
+	for i, rgb := range colors {
+		tmp := filepath.Join(t.TempDir(), "song.flac")
+		if err := os.WriteFile(tmp, flacData, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		ref := library.ScopedRemoteRef(library.KindYTM, libID, string(rune('a'+i)))
+		meta := downloadtrack.TrackMeta{
+			Title:     "Track " + string(rune('A'+i)),
+			Artist:    "Artist",
+			Cover:     encodeColor(rgb[0], rgb[1], rgb[2]),
+			CoverMIME: "image/png",
+		}
+		tagged, ext, err := downloadtrack.PrepareTaggedFile(tmp, ".flac", t.TempDir(), meta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dl.Commit(downloadKeyFor(ref), ref, libID, "", ext, tagged, meta); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	pl, ok := svc.downloadedPlaylist(libID)
+	if !ok {
+		t.Fatal("expected downloaded playlist")
+	}
+	if len(pl.CoverIDs) != 4 {
+		t.Fatalf("distinct coverIds = %d (%v), want 4", len(pl.CoverIDs), pl.CoverIDs)
+	}
 }

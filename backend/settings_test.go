@@ -811,8 +811,8 @@ func TestPetitLyricsDelayClampsAndPersists(t *testing.T) {
 }
 
 func TestTrackCacheSettingsAndClear(t *testing.T) {
-	if defaultAppSettings().Stream.TrackCacheMaxMB != -1 || clampTrackCacheMaxMB(512) != 512 || clampTrackCacheMaxMB(0) != 0 {
-		t.Fatal("new settings must be unlimited without overriding existing limits")
+	if defaultAppSettings().Stream.TrackCacheMaxMB != defaultTrackCacheMaxMB || clampTrackCacheMaxMB(512) != 512 || clampTrackCacheMaxMB(0) != 0 || clampTrackCacheMaxMB(-1) != -1 {
+		t.Fatal("default track cache budget must be 1 GB without overriding existing limits")
 	}
 	isolateConfig(t)
 

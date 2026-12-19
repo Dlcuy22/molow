@@ -1408,12 +1408,17 @@ func (s *PlayerService) ToggleLike(path string) (bool, error) {
 
 // LibraryFeed answers one tab of a library.
 func (s *PlayerService) LibraryFeed(id, tab, cursor string, limit int) (library.Page, error) {
-	if tab == "playlist:"+cachedPlaylistID {
-		if _, ok := s.librarySource(id); !ok {
-			return library.Page{}, fmt.Errorf("library: unknown id %q", id)
+	if strings.HasPrefix(tab, "playlist:") {
+		plID := strings.TrimPrefix(tab, "playlist:")
+		if isAutoPlaylist(plID) {
+			if _, ok := s.librarySource(id); !ok {
+				return library.Page{}, fmt.Errorf("library: unknown id %q", id)
+			}
+			if plID == downloadedPlaylistID {
+				return s.downloadedPlaylistPage(id), nil
+			}
+			return s.cachedPlaylistPage(id), nil
 		}
-
-		return s.cachedPlaylistPage(id), nil
 	}
 	src, ok := s.librarySource(id)
 	if !ok {
@@ -1629,8 +1634,8 @@ func (s *PlayerService) Playlists(libraryID string) ([]library.Playlist, error) 
 	if err != nil {
 		return nil, err
 	}
-	if pl, ok := s.cachedPlaylist(libraryID); ok {
-		lists = append([]library.Playlist{pl}, lists...)
+	if auto := s.autoPlaylists(libraryID); len(auto) > 0 {
+		lists = append(auto, lists...)
 	}
 
 	return lists, nil
@@ -1658,8 +1663,8 @@ func (s *PlayerService) CreatePlaylist(libraryID, name, privacy string) (library
 
 // AddToPlaylist appends track refs to a playlist.
 func (s *PlayerService) AddToPlaylist(libraryID, playlistID string, refs []string) error {
-	if isCachedPlaylist(playlistID) {
-		return cachedPlaylistError()
+	if isAutoPlaylist(playlistID) {
+		return autoPlaylistError(playlistID)
 	}
 	writer, err := librarySourceAs[library.PlaylistWriter](s, libraryID, "cannot edit playlists")
 	if err != nil {
@@ -1710,8 +1715,8 @@ func (s *PlayerService) AddToPlaylist(libraryID, playlistID string, refs []strin
 
 // RemoveFromPlaylist removes track refs from a playlist.
 func (s *PlayerService) RemoveFromPlaylist(libraryID, playlistID string, refs []string) error {
-	if isCachedPlaylist(playlistID) {
-		return cachedPlaylistError()
+	if isAutoPlaylist(playlistID) {
+		return autoPlaylistError(playlistID)
 	}
 	writer, err := librarySourceAs[library.PlaylistWriter](s, libraryID, "cannot edit playlists")
 	if err != nil {
@@ -1727,8 +1732,8 @@ func (s *PlayerService) RemoveFromPlaylist(libraryID, playlistID string, refs []
 
 // RenamePlaylist changes a playlist's name, rejecting blank input.
 func (s *PlayerService) RenamePlaylist(libraryID, playlistID, name string) error {
-	if isCachedPlaylist(playlistID) {
-		return cachedPlaylistError()
+	if isAutoPlaylist(playlistID) {
+		return autoPlaylistError(playlistID)
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -1738,13 +1743,33 @@ func (s *PlayerService) RenamePlaylist(libraryID, playlistID, name string) error
 	if err != nil {
 		return err
 	}
-	return writer.RenamePlaylist(s.ctx, playlistID, name)
+	var oldName string
+	if store, ok := s.libraryStore(); ok {
+		if lists, lerr := store.Playlists(libraryID); lerr == nil {
+			for _, pl := range lists {
+				if pl.ID == playlistID && !pl.Virtual {
+					oldName = pl.Name
+					break
+				}
+			}
+		}
+	}
+	if err := writer.RenamePlaylist(s.ctx, playlistID, name); err != nil {
+		return err
+	}
+	if s.downloads != nil && oldName != "" && oldName != name {
+		if rerr := s.downloads.RenameFolder(libraryID, oldName, name); rerr != nil {
+			s.logger().Warn("downloadtrack: rename playlist folder failed", "library", libraryID, "from", oldName, "to", name, "error", rerr)
+		}
+	}
+
+	return nil
 }
 
 // DeletePlaylist removes a playlist and its entries while leaving catalogue tracks intact.
 func (s *PlayerService) DeletePlaylist(libraryID, playlistID string) error {
-	if isCachedPlaylist(playlistID) {
-		return cachedPlaylistError()
+	if isAutoPlaylist(playlistID) {
+		return autoPlaylistError(playlistID)
 	}
 	writer, err := librarySourceAs[library.PlaylistWriter](s, libraryID, "cannot edit playlists")
 	if err != nil {

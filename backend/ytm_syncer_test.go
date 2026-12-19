@@ -191,7 +191,6 @@ func TestYTMSourceDescribeBackoffStatus(t *testing.T) {
 	}
 }
 
-
 // Tick runs are gated by the stage 1 TTL. A sync younger than ytmStage1TTL
 // skips the tick; an older one runs.
 func TestYTMSyncerTickGatedByStage1TTL(t *testing.T) {
@@ -224,4 +223,3 @@ func TestYTMSyncerTickGatedByStage1TTL(t *testing.T) {
 		t.Fatal("tick 31m after stage 1 should run (past TTL)")
 	}
 }
-

@@ -349,7 +349,7 @@ const (
 const defaultOverlayOpacity = 20
 
 const (
-	defaultTrackCacheMaxMB  = -1
+	defaultTrackCacheMaxMB  = 1024
 	maxTrackCacheMaxMB      = 4096
 	defaultDownloadSizeUnit = "mb"
 )
@@ -674,9 +674,17 @@ type TrackCacheClear struct {
 	Bytes int64 `json:"bytes"`
 }
 
+// TrackCacheUsage reports storage consumed by automatic playback cache and
+// manual downloaded tracks.
 func (s *PlayerService) TrackCacheUsage() map[string]int64 {
-	stats := s.tracks.Stats()
-	return map[string]int64{"automatic": stats.TotalBytes - stats.ProtectedBytes, "protected": stats.ProtectedBytes}
+	var autoBytes, dlBytes int64
+	if s.tracks != nil {
+		autoBytes = s.tracks.Stats().TotalBytes
+	}
+	if s.downloads != nil {
+		dlBytes = s.downloads.Stats().TotalBytes
+	}
+	return map[string]int64{"automatic": autoBytes, "downloaded": dlBytes}
 }
 
 // ClearTrackCache removes every automatic copy that is not currently

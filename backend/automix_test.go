@@ -2,13 +2,22 @@ package backend
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/dlcuy22/molo"
+	"github.com/dlcuy22/molow/internal/library"
+	"github.com/dlcuy22/molow/internal/library/sqlite"
+	nd "github.com/dlcuy22/molow/internal/navidrome"
+	"github.com/dlcuy22/molow/internal/trackcache"
 	ytm "github.com/dlcuy22/ytm-go"
 )
 
@@ -412,5 +421,356 @@ func TestAutoMixContextActionsAndClearQueue(t *testing.T) {
 	snap := svc.Snapshot()
 	if len(snap.Queue) != 0 || len(snap.UpNext) != 0 || snap.State != "idle" {
 		t.Fatalf("Snapshot after ClearQueue = queue:%d upNext:%d state:%s", len(snap.Queue), len(snap.UpNext), snap.State)
+	}
+}
+
+func newNavidromeAutoMixTestService(t *testing.T, libID string, srv *httptest.Server) (*PlayerService, *autoMixFakePlayer, *sqlite.Store) {
+	t.Helper()
+	t.Setenv("APPDATA", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+
+	store, err := sqlite.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	if _, err := store.AddLibrary(library.Library{
+		ID:   libID,
+		Kind: library.KindNavidrome,
+		Name: "Hadeka",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	tracks, err := trackcache.Open(t.TempDir(), 32<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p := newAutoMixFakePlayer()
+	svc := &PlayerService{
+		player:   p,
+		closing:  make(chan struct{}),
+		ctx:      context.Background(),
+		ytm:      newYTMIndex(),
+		tracks:   tracks,
+		libStore: store,
+		state:    defaultSessionState(),
+	}
+	svc.index = newTagIndex()
+
+	if srv != nil {
+		client, err := nd.NewClient(nd.Config{
+			ServerURL: srv.URL,
+			Username:  "kelvin",
+			Password:  "secret",
+		}, srv.Client())
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc.navidromeManager().setClient(libID, navidromeLibraryConfig{ServerURL: srv.URL, Username: "kelvin"}, client)
+	}
+
+	return svc, p, store
+}
+
+func TestNavidromeAutoMixBlendsRemoteSimilarAndTasteAndRefills(t *testing.T) {
+	var simSongsCalls atomic.Int32
+	var simArtistCalls atomic.Int32
+	var seenSeeds sync.Map
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		q := r.URL.Query()
+		switch {
+		case strings.HasSuffix(r.URL.Path, "getSimilarSongs.view"):
+			simSongsCalls.Add(1)
+			seed := q.Get("id")
+			seenSeeds.Store(seed, true)
+			var songs []map[string]any
+			if seed == "s1" {
+				songs = []map[string]any{
+					{"id": "r1", "title": "Remote One", "artist": "Peer A", "album": "Single", "genre": "Synthwave", "duration": 180},
+					{"id": "r2", "title": "Remote Two", "artist": "Peer B", "album": "Single", "genre": "Synthwave", "duration": 200},
+				}
+			} else {
+				songs = []map[string]any{
+					{"id": "refill1", "title": "Refill One", "artist": "Refill Artist", "album": "Single", "genre": "Ambient", "coverArt": "cov-refill", "duration": 190},
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"subsonic-response": map[string]any{
+					"status":       "ok",
+					"similarSongs": map[string]any{"song": songs},
+				},
+			})
+		case strings.HasSuffix(r.URL.Path, "getSimilarSongs2.view"):
+			simArtistCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"subsonic-response": map[string]any{
+					"status": "ok",
+					"similarSongs2": map[string]any{
+						"song": []map[string]any{
+							{"id": "a1", "title": "Artist Peer", "artist": "Peer C", "album": "EP", "genre": "Synthwave", "duration": 210},
+						},
+					},
+				},
+			})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"subsonic-response": map[string]any{"status": "ok"}})
+		}
+	}))
+	defer srv.Close()
+
+	const libID = "nd_test"
+	svc, p, store := newNavidromeAutoMixTestService(t, libID, srv)
+
+	// Populate SQLite catalog with seed artist/genre + a user liked track in a different genre.
+	syncRows := []sqlite.RemoteTrackSync{
+		{Row: sqlite.TrackRow{NativeID: "s1", Title: "Seed Song", Artist: "Seed Artist", ArtistID: "ar-seed", Album: "Start LP", Genre: "Synthwave", DurationMs: 180_000}},
+		{Row: sqlite.TrackRow{NativeID: "liked1", Title: "Liked Pop", Artist: "Fav Artist", ArtistID: "ar-fav", Album: "Pop LP", Genre: "City Pop", DurationMs: 195_000}, Liked: true},
+		{Row: sqlite.TrackRow{NativeID: "rec1", Title: "Recent Jazz", Artist: "Jazz Artist", ArtistID: "ar-jazz", Album: "Night LP", Genre: "Jazz", DurationMs: 220_000}},
+		{Row: sqlite.TrackRow{NativeID: "r1", Title: "Remote One", Artist: "Peer A", Album: "Single", Genre: "Synthwave", DurationMs: 180_000}},
+		{Row: sqlite.TrackRow{NativeID: "r2", Title: "Remote Two", Artist: "Peer B", Album: "Single", Genre: "Synthwave", DurationMs: 200_000}},
+		{Row: sqlite.TrackRow{NativeID: "a1", Title: "Artist Peer", Artist: "Peer C", Album: "EP", Genre: "Synthwave", DurationMs: 210_000}},
+	}
+	if err := store.SyncRemoteTracks(libID, library.KindNavidrome, syncRows, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	recentRef := library.ScopedRemoteRef(library.KindNavidrome, libID, "rec1")
+	if _, err := store.RecordPlay(sqlite.PlayEvent{
+		LibraryID: libID,
+		Ref:       recentRef,
+		Title:     "Recent Jazz",
+		Artist:    "Jazz Artist",
+		StartedAt: time.Now().Add(-2 * time.Hour).Unix(),
+		PlayedMs:  150_000,
+		Completed: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	seedRef := library.ScopedRemoteRef(library.KindNavidrome, libID, "s1")
+	if err := svc.PlayRefs([]string{seedRef}); err != nil {
+		t.Fatalf("PlayRefs: %v", err)
+	}
+
+	waitUntil(t, func() bool {
+		snap := svc.Snapshot()
+		return !snap.AutoMixLoading && len(snap.UpNext) == 5
+	})
+
+	snap := svc.Snapshot()
+	if got := p.Queue(); !slices.Equal(got, []string{seedRef}) {
+		t.Fatalf("Queue = %v, want only seed %q", got, seedRef)
+	}
+	if simSongsCalls.Load() != 1 || simArtistCalls.Load() != 1 {
+		t.Fatalf("similar calls = (%d, %d), want (1, 1)", simSongsCalls.Load(), simArtistCalls.Load())
+	}
+	upNextPaths := make(map[string]bool, len(snap.UpNext))
+	for _, r := range snap.UpNext {
+		upNextPaths[r.Path] = true
+	}
+	likedRef := library.ScopedRemoteRef(library.KindNavidrome, libID, "liked1")
+	if !upNextPaths[likedRef] || !upNextPaths[recentRef] {
+		t.Fatalf("expected taste tracks (liked + recent) blended into UpNext, got %+v", snap.UpNext)
+	}
+
+	// Advancing to the first Up Next track drops remaining count below 5 and triggers re-seed from new active track.
+	if err := svc.Next(); err != nil {
+		t.Fatalf("Next: %v", err)
+	}
+	waitUntil(t, func() bool {
+		return simSongsCalls.Load() >= 2 && !svc.Snapshot().AutoMixLoading
+	})
+	refillRef := library.ScopedRemoteRef(library.KindNavidrome, libID, "refill1")
+	var refillRow QueueRow
+	foundRefill := false
+	for _, r := range svc.Snapshot().UpNext {
+		if r.Path == refillRef {
+			refillRow = r
+			foundRefill = true
+			break
+		}
+	}
+	if !foundRefill {
+		t.Fatalf("expected re-seeded refill track %q in UpNext %+v", refillRef, svc.Snapshot().UpNext)
+	}
+	if !strings.HasPrefix(refillRow.CoverID, "ndc_") {
+		t.Fatalf("expected deterministic cover hint id for unsynced song, got %q", refillRow.CoverID)
+	}
+	if hint := svc.lookupCoverHint(refillRow.CoverID); hint != refillRef {
+		t.Fatalf("lookupCoverHint(%q) = %q, want %q", refillRow.CoverID, hint, refillRef)
+	}
+	if head, _ := seenSeeds.Load("s1"); head != true {
+		t.Fatalf("expected initial seed s1 to be queried")
+	}
+}
+
+func TestNavidromeAutoMixFallbackWhenServerHasNoSimilarAgent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"subsonic-response": map[string]any{
+				"status":        "ok",
+				"similarSongs":  map[string]any{"song": []any{}},
+				"similarSongs2": map[string]any{"song": []any{}},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	const libID = "nd_nolastfm"
+	svc, p, store := newNavidromeAutoMixTestService(t, libID, srv)
+	rows := make([]sqlite.RemoteTrackSync, 0, 8)
+	for i := 0; i < 8; i++ {
+		rows = append(rows, sqlite.RemoteTrackSync{
+			Row: sqlite.TrackRow{
+				NativeID:   fmt.Sprintf("n%d", i),
+				Title:      fmt.Sprintf("Catalog %d", i),
+				Artist:     fmt.Sprintf("Artist %d", i%4),
+				Genre:      "Electronic",
+				DurationMs: 180_000,
+			},
+			Liked: i == 5,
+		})
+	}
+	if err := store.SyncRemoteTracks(libID, library.KindNavidrome, rows, true, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	seedRef := library.ScopedRemoteRef(library.KindNavidrome, libID, "n0")
+	if err := svc.PlayRefs([]string{seedRef}); err != nil {
+		t.Fatalf("PlayRefs: %v", err)
+	}
+	waitUntil(t, func() bool {
+		snap := svc.Snapshot()
+		return !snap.AutoMixLoading && len(snap.UpNext) > 0
+	})
+
+	snap := svc.Snapshot()
+	if len(snap.UpNext) < 4 {
+		t.Fatalf("expected SQLite/taste fallback to populate UpNext, got %+v", snap.UpNext)
+	}
+	if err := svc.PlayUpNext(0); err != nil {
+		t.Fatalf("PlayUpNext: %v", err)
+	}
+	if got := p.Queue(); len(got) != 2 {
+		t.Fatalf("Queue after PlayUpNext = %v, want 2 items", got)
+	}
+}
+
+func TestNavidromeAutoMixOfflineOnlyStagesCachedTracks(t *testing.T) {
+	const libID = "nd_offline"
+	// Nil server simulates disconnected/offline state.
+	svc, _, store := newNavidromeAutoMixTestService(t, libID, nil)
+
+	rows := []sqlite.RemoteTrackSync{
+		{Row: sqlite.TrackRow{NativeID: "seed", Title: "Seed", Artist: "A1", Genre: "Rock", DurationMs: 180_000}},
+		{Row: sqlite.TrackRow{NativeID: "cached1", Title: "Cached One", Artist: "A2", Genre: "Rock", DurationMs: 180_000}, Liked: true},
+		{Row: sqlite.TrackRow{NativeID: "uncached1", Title: "Uncached One", Artist: "A3", Genre: "Rock", DurationMs: 180_000}, Liked: true},
+	}
+	if err := store.SyncRemoteTracks(libID, library.KindNavidrome, rows, true, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	cachedRef := library.ScopedRemoteRef(library.KindNavidrome, libID, "cached1")
+	uncachedRef := library.ScopedRemoteRef(library.KindNavidrome, libID, "uncached1")
+	if err := svc.tracks.Put(navidromeStableHash(cachedRef), []byte("audio")); err != nil {
+		t.Fatal(err)
+	}
+
+	seedRef := library.ScopedRemoteRef(library.KindNavidrome, libID, "seed")
+	if err := svc.PlayRefs([]string{seedRef}); err != nil {
+		t.Fatalf("PlayRefs: %v", err)
+	}
+	waitUntil(t, func() bool {
+		snap := svc.Snapshot()
+		return !snap.AutoMixLoading && len(snap.UpNext) == 1
+	})
+
+	snap := svc.Snapshot()
+	if snap.UpNext[0].Path != cachedRef {
+		t.Fatalf("offline UpNext = %+v, want only %q", snap.UpNext, cachedRef)
+	}
+	if snap.UpNext[0].Path == uncachedRef {
+		t.Fatalf("offline UpNext staged uncached ref %q", uncachedRef)
+	}
+}
+
+func TestAutoMixPromoteUpNextIndices(t *testing.T) {
+	svc, p := newAutoMixTestService(t, func(_ context.Context, songID string, _ *string, _ []ytm.RadioBuilderModifier) (*ytm.RadioData, error) {
+		return &ytm.RadioData{
+			Items: []ytm.Song{
+				{ID: songID + "_1", Name: "Mix 1"},
+				{ID: songID + "_2", Name: "Mix 2"},
+				{ID: songID + "_3", Name: "Mix 3"},
+				{ID: songID + "_4", Name: "Mix 4"},
+			},
+		}, nil
+	})
+	if err := svc.PlayRefs([]string{"ytm:s0", "ytm:s1"}); err != nil {
+		t.Fatalf("PlayRefs: %v", err)
+	}
+	waitUntil(t, func() bool { return len(svc.Snapshot().UpNext) == 4 })
+
+	// Promoting non-contiguous indices out of order preserves ascending Up Next order at target queue slot.
+	if err := svc.PromoteUpNextIndices([]int{3, 1, 1}, 1); err != nil {
+		t.Fatalf("PromoteUpNextIndices: %v", err)
+	}
+	if got := p.Queue(); !slices.Equal(got, []string{"ytm:s0", "ytm:s0_2", "ytm:s0_4", "ytm:s1"}) {
+		t.Fatalf("Queue = %v, want [s0 s0_2 s0_4 s1]", got)
+	}
+	if upNext := svc.Snapshot().UpNext; len(upNext) != 2 || upNext[0].Path != "ytm:s0_1" || upNext[1].Path != "ytm:s0_3" {
+		t.Fatalf("remaining UpNext = %+v, want [s0_1 s0_3]", upNext)
+	}
+
+	if err := svc.PromoteUpNextIndices([]int{5}, 0); err == nil {
+		t.Fatal("expected out-of-range error for invalid Up Next index")
+	}
+}
+
+func TestAutoMixMoveUpNextAndMoveUpNextIndices(t *testing.T) {
+	svc, _ := newAutoMixTestService(t, func(_ context.Context, _ string, _ *string, _ []ytm.RadioBuilderModifier) (*ytm.RadioData, error) {
+		return &ytm.RadioData{
+			Items: []ytm.Song{
+				{ID: "u0", Name: "Up 0"},
+				{ID: "u1", Name: "Up 1"},
+				{ID: "u2", Name: "Up 2"},
+				{ID: "u3", Name: "Up 3"},
+			},
+		}, nil
+	})
+	if err := svc.PlayRefs([]string{"ytm:seed"}); err != nil {
+		t.Fatalf("PlayRefs: %v", err)
+	}
+	waitUntil(t, func() bool { return len(svc.Snapshot().UpNext) == 4 })
+
+	if err := svc.MoveUpNext(3, 1); err != nil {
+		t.Fatalf("MoveUpNext: %v", err)
+	}
+	var paths []string
+	for _, r := range svc.Snapshot().UpNext {
+		paths = append(paths, r.Path)
+	}
+	if !slices.Equal(paths, []string{"ytm:u0", "ytm:u3", "ytm:u1", "ytm:u2"}) {
+		t.Fatalf("UpNext after MoveUpNext = %v", paths)
+	}
+
+	if err := svc.MoveUpNextIndices([]int{0, 2}, 2); err != nil {
+		t.Fatalf("MoveUpNextIndices: %v", err)
+	}
+	paths = paths[:0]
+	for _, r := range svc.Snapshot().UpNext {
+		paths = append(paths, r.Path)
+	}
+	if !slices.Equal(paths, []string{"ytm:u3", "ytm:u2", "ytm:u0", "ytm:u1"}) {
+		t.Fatalf("UpNext after MoveUpNextIndices = %v", paths)
+	}
+
+	if err := svc.MoveUpNextIndices([]int{0, 2}, 3); err == nil {
+		t.Fatal("expected out-of-range error for destination past end")
 	}
 }

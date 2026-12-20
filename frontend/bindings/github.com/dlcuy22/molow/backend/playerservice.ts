@@ -529,6 +529,21 @@ export function MoveQueueIndices(indices: number[] | null, to: number): $Cancell
     return $Call.ByID(1031996500, indices, to);
 }
 
+/**
+ * MoveUpNext reorders one staged Up Next suggestion from index from to index to.
+ */
+export function MoveUpNext($from: number, to: number): $CancellablePromise<void> {
+    return $Call.ByID(3299327432, $from, to);
+}
+
+/**
+ * MoveUpNextIndices gathers staged Up Next tracks at indices into a contiguous
+ * block at position to without altering playback.
+ */
+export function MoveUpNextIndices(indices: number[] | null, to: number): $CancellablePromise<void> {
+    return $Call.ByID(2283269141, indices, to);
+}
+
 export function Next(): $CancellablePromise<void> {
     return $Call.ByID(2449464548);
 }
@@ -685,6 +700,14 @@ export function PreviewStop(): $CancellablePromise<void> {
  */
 export function ProbeLyricsProvider(path: string, provider: string): $CancellablePromise<$models.LyricsProviderCandidate> {
     return $Call.ByID(2828693204, path, provider);
+}
+
+/**
+ * PromoteUpNextIndices pops all Up Next tracks at indices and inserts them as a
+ * contiguous block at position to in the queue without interrupting playback.
+ */
+export function PromoteUpNextIndices(indices: number[] | null, to: number): $CancellablePromise<void> {
+    return $Call.ByID(524809332, indices, to);
 }
 
 /**

@@ -211,7 +211,7 @@ type PlayerService struct {
 	// lyrics tracks active lyric-fetch deduplication and cached sidecar state.
 	lyrics lyricsState
 
-	// autoMix stages YouTube Music Song Radio suggestions outside the engine queue.
+	// autoMix stages Up Next radio suggestions outside the engine queue.
 	autoMix autoMixState
 
 	log *slog.Logger

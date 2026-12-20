@@ -2,16 +2,23 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"hash/fnv"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/dlcuy22/molo"
 	"github.com/dlcuy22/molow/internal/library"
+	libhome "github.com/dlcuy22/molow/internal/library/home"
+	ndlib "github.com/dlcuy22/molow/internal/library/navidrome"
+	"github.com/dlcuy22/molow/internal/library/sqlite"
+	nd "github.com/dlcuy22/molow/internal/navidrome"
 )
 
 const (
-	// autoMixLowWatermark triggers a continuation fetch before Up Next runs dry
+	// autoMixLowWatermark triggers a background refill before Up Next runs dry
 	// so sequential track completions never wait on a network round trip.
 	autoMixLowWatermark = 5
 
@@ -19,7 +26,7 @@ const (
 	// sessions stay bounded while avoiding immediate repeats.
 	autoMixRecentLimit = 500
 
-	// autoMixFetchTimeout bounds a single InnerTube /next radio fetch.
+	// autoMixFetchTimeout bounds a single remote radio fetch.
 	autoMixFetchTimeout = 20 * time.Second
 
 	// autoMixPromotedTTL keeps a just-promoted track recognized across the brief
@@ -36,6 +43,7 @@ type autoMixState struct {
 	mu           sync.Mutex
 	disabled     bool
 	seedRef      string
+	refillSeed   string
 	promotedRef  string
 	promotedAt   time.Time
 	continuation string
@@ -71,6 +79,7 @@ func (a *autoMixState) clearPendingEOF() {
 
 func (a *autoMixState) clearLocked() {
 	a.seedRef = ""
+	a.refillSeed = ""
 	a.promotedRef = ""
 	a.promotedAt = time.Time{}
 	a.continuation = ""
@@ -79,6 +88,30 @@ func (a *autoMixState) clearLocked() {
 	a.fetchGen++
 	a.items = nil
 	a.pendingEOF = false
+}
+
+func autoMixKind(ref string) string {
+	switch {
+	case isYTMRef(ref):
+		return "ytm"
+	case isNavidromeRef(ref):
+		return "navidrome"
+	default:
+		return ""
+	}
+}
+
+func autoMixTrackKeys(ref string) []string {
+	if ref == "" {
+		return nil
+	}
+	if isYTMRef(ref) {
+		if id := ytmID(ref); id != "" && id != ref {
+			return []string{ref, id}
+		}
+	}
+
+	return []string{ref}
 }
 
 func (a *autoMixState) snapshot() (rows []QueueRow, disabled bool, loading bool) {
@@ -146,22 +179,26 @@ func (a *autoMixState) pruneQueuedLocked(queue []QueueRow) {
 	}
 	inQueue := make(map[string]struct{}, len(queue)*2)
 	for _, r := range queue {
-		if r.Path != "" {
-			inQueue[r.Path] = struct{}{}
-		}
-		if id := ytmID(r.Path); id != "" {
-			inQueue[id] = struct{}{}
+		for _, k := range autoMixTrackKeys(r.Path) {
+			inQueue[k] = struct{}{}
 		}
 	}
 	kept := a.items[:0]
 	for _, it := range a.items {
-		if _, dupPath := inQueue[it.row.Path]; dupPath {
-			continue
-		}
-		if it.track.ID != "" {
-			if _, dupID := inQueue[it.track.ID]; dupID {
-				continue
+		dup := false
+		for _, k := range autoMixTrackKeys(it.row.Path) {
+			if _, ok := inQueue[k]; ok {
+				dup = true
+				break
 			}
+		}
+		if !dup && it.track.ID != "" {
+			if _, ok := inQueue[it.track.ID]; ok {
+				dup = true
+			}
+		}
+		if dup {
+			continue
 		}
 		it.row.Index = len(kept)
 		kept = append(kept, it)
@@ -202,6 +239,82 @@ func (a *autoMixState) removeAt(index int) (autoMixItem, bool) {
 	return a.popAtLocked(index, false)
 }
 
+func sortedUniqueIndices(indices []int) []int {
+	sorted := slices.Clone(indices)
+	slices.Sort(sorted)
+	return slices.Compact(sorted)
+}
+
+func (a *autoMixState) validateIndicesLocked(sorted, orig []int) error {
+	if sorted[0] < 0 || sorted[len(sorted)-1] >= len(a.items) {
+		return fmt.Errorf("%w: %v", molo.ErrIndexOutOfRange, orig)
+	}
+	return nil
+}
+
+func (a *autoMixState) popIndices(indices []int) ([]autoMixItem, error) {
+	if len(indices) == 0 {
+		return nil, nil
+	}
+	sorted := sortedUniqueIndices(indices)
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if err := a.validateIndicesLocked(sorted, indices); err != nil {
+		return nil, err
+	}
+	out := make([]autoMixItem, len(sorted))
+	for i, idx := range sorted {
+		out[i] = a.items[idx]
+	}
+	for i := len(sorted) - 1; i >= 0; i-- {
+		a.popAtLocked(sorted[i], false)
+	}
+
+	return out, nil
+}
+
+func (a *autoMixState) moveIndices(indices []int, to int) error {
+	if len(indices) == 0 {
+		return fmt.Errorf("%w: empty indices", molo.ErrIndexOutOfRange)
+	}
+	sorted := sortedUniqueIndices(indices)
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if err := a.validateIndicesLocked(sorted, indices); err != nil {
+		return err
+	}
+	if to < 0 || to > len(a.items)-len(sorted) {
+		return fmt.Errorf("%w: %d", molo.ErrIndexOutOfRange, to)
+	}
+
+	sel := make(map[int]bool, len(sorted))
+	moved := make([]autoMixItem, len(sorted))
+	for i, idx := range sorted {
+		sel[idx] = true
+		moved[i] = a.items[idx]
+	}
+	rest := make([]autoMixItem, 0, len(a.items)-len(moved))
+	for i, it := range a.items {
+		if !sel[i] {
+			rest = append(rest, it)
+		}
+	}
+	next := make([]autoMixItem, 0, len(a.items))
+	next = append(next, rest[:to]...)
+	next = append(next, moved...)
+	next = append(next, rest[to:]...)
+	for i := range next {
+		next[i].row.Index = i
+	}
+	a.items = next
+
+	return nil
+}
+
 func (a *autoMixState) popAtLocked(index int, record bool) (autoMixItem, bool) {
 	it := a.items[index]
 	copy(a.items[index:], a.items[index+1:])
@@ -217,8 +330,17 @@ func (a *autoMixState) popAtLocked(index int, record bool) (autoMixItem, bool) {
 	if it.track.ID != "" {
 		a.rememberLocked(it.track.ID)
 	}
+	if isNavidromeRef(it.row.Path) {
+		a.rememberLocked(it.row.Path)
+	}
 
 	return it, true
+}
+
+func (s *PlayerService) stageAutoMixItem(it autoMixItem) {
+	if isYTMRef(it.row.Path) && it.track.ID != "" {
+		s.ytm.put(it.track)
+	}
 }
 
 // SetAutoMixDisabled persists the Disable Auto Mix preference and clears or
@@ -259,7 +381,7 @@ func (s *PlayerService) PlayUpNext(index int) error {
 		return fmt.Errorf("%w: %d", molo.ErrIndexOutOfRange, index)
 	}
 	s.autoMix.clearPendingEOF()
-	s.ytm.put(item.track)
+	s.stageAutoMixItem(item)
 
 	return s.command(func() error {
 		snap := s.player.Snapshot()
@@ -298,7 +420,7 @@ func (s *PlayerService) InsertNextUpNext(index int) error {
 	if !ok {
 		return fmt.Errorf("%w: %d", molo.ErrIndexOutOfRange, index)
 	}
-	s.ytm.put(item.track)
+	s.stageAutoMixItem(item)
 
 	return s.command(func() error {
 		snap := s.player.Snapshot()
@@ -320,11 +442,55 @@ func (s *PlayerService) AppendUpNext(index int) error {
 	if !ok {
 		return fmt.Errorf("%w: %d", molo.ErrIndexOutOfRange, index)
 	}
-	s.ytm.put(item.track)
+	s.stageAutoMixItem(item)
 
 	return s.command(func() error {
 		return s.player.InsertQueue(len(s.player.Queue()), []string{item.row.Path})
 	})
+}
+
+// PromoteUpNextIndices pops all Up Next tracks at indices and inserts them as a
+// contiguous block at position to in the queue without interrupting playback.
+func (s *PlayerService) PromoteUpNextIndices(indices []int, to int) error {
+	if s.player == nil {
+		return fmt.Errorf("player is not initialized")
+	}
+	items, err := s.autoMix.popIndices(indices)
+	if err != nil {
+		return err
+	}
+	if len(items) == 0 {
+		return nil
+	}
+	paths := make([]string, len(items))
+	for i, it := range items {
+		s.stageAutoMixItem(it)
+		paths[i] = it.row.Path
+	}
+
+	return s.command(func() error {
+		queue := s.player.Queue()
+		at := max(0, min(len(queue), to))
+		return s.player.InsertQueue(at, paths)
+	})
+}
+
+// MoveUpNext reorders one staged Up Next suggestion from index from to index to.
+func (s *PlayerService) MoveUpNext(from, to int) error {
+	return s.MoveUpNextIndices([]int{from}, to)
+}
+
+// MoveUpNextIndices gathers staged Up Next tracks at indices into a contiguous
+// block at position to without altering playback.
+func (s *PlayerService) MoveUpNextIndices(indices []int, to int) error {
+	if err := s.autoMix.moveIndices(indices, to); err != nil {
+		return err
+	}
+	if s.player != nil {
+		s.emitState(s.Snapshot())
+	}
+
+	return nil
 }
 
 // RemoveUpNext removes one track at index from staged Up Next suggestions.
@@ -352,7 +518,7 @@ func (s *PlayerService) nextWithAutoMix() error {
 	queue := s.player.Queue()
 	if repeatName(snap.Repeat) == "off" && len(queue) > 0 && snap.QueueIndex >= len(queue)-1 {
 		if item, ok := s.autoMix.popHead(); ok {
-			s.ytm.put(item.track)
+			s.stageAutoMixItem(item)
 			return s.command(func() error {
 				curSnap := s.player.Snapshot()
 				curQueue := s.player.Queue()
@@ -410,22 +576,42 @@ func (s *PlayerService) noteAutoMixEvent(ev molo.Event, snap Snapshot) {
 		return
 	}
 
-	s.ytm.put(promote.track)
+	s.stageAutoMixItem(*promote)
 	if err := s.player.InsertQueueAndPlay(len(snap.Queue), []string{promote.row.Path}); err != nil {
 		s.logger().Debug("automix: promote skipped", "path", promote.row.Path, "error", err)
 	}
 }
 
+func (s *PlayerService) canMixNavidrome() bool {
+	if _, ok := s.libraryStore(); ok {
+		return true
+	}
+	s.ndMgrMu.Lock()
+	mgr := s.ndMgr
+	s.ndMgrMu.Unlock()
+	if mgr == nil {
+		return false
+	}
+	mgr.mu.RLock()
+	has := len(mgr.clients) > 0
+	mgr.mu.RUnlock()
+
+	return has
+}
+
 func (s *PlayerService) syncAutoMix(snap Snapshot) {
-	if s.ytmProv == nil {
+	canYTM := s.ytmProv != nil
+	canNavidrome := s.canMixNavidrome()
+	if !canYTM && !canNavidrome {
 		return
 	}
 
 	var (
-		startFetch bool
-		gen        uint64
-		seedRef    string
-		cont       *string
+		startYTM       bool
+		startNavidrome bool
+		gen            uint64
+		seedRef        string
+		cont           *string
 	)
 
 	s.autoMix.mu.Lock()
@@ -455,36 +641,85 @@ func (s *PlayerService) syncAutoMix(snap Snapshot) {
 		}
 	}
 
-	if s.autoMix.seedRef == "" || !seedInQueue {
-		if isYTMRef(snap.Path) {
+	activeKind := autoMixKind(snap.Path)
+	seedKind := autoMixKind(s.autoMix.seedRef)
+	rememberQueued := func() {
+		for _, r := range snap.Queue {
+			for _, k := range autoMixTrackKeys(r.Path) {
+				s.autoMix.rememberLocked(k)
+			}
+		}
+	}
+
+	if s.autoMix.seedRef == "" || !seedInQueue || (activeKind != "" && activeKind != seedKind) {
+		switch {
+		case activeKind == "ytm" && canYTM:
 			s.autoMix.clearLocked()
 			s.autoMix.seedRef = snap.Path
 			s.autoMix.loading = true
 			s.autoMix.fetching = true
-			for _, r := range snap.Queue {
-				if id := ytmID(r.Path); id != "" {
-					s.autoMix.rememberLocked(id)
-				}
-			}
+			rememberQueued()
 			gen = s.autoMix.fetchGen
 			seedRef = s.autoMix.seedRef
-			startFetch = true
-		} else if !seedInQueue {
+			startYTM = true
+		case activeKind == "navidrome" && canNavidrome:
+			s.autoMix.clearLocked()
+			s.autoMix.seedRef = snap.Path
+			s.autoMix.refillSeed = snap.Path
+			s.autoMix.loading = true
+			s.autoMix.fetching = true
+			rememberQueued()
+			gen = s.autoMix.fetchGen
+			seedRef = s.autoMix.seedRef
+			startNavidrome = true
+		case !seedInQueue:
 			s.autoMix.clearLocked()
 		}
-	} else if len(s.autoMix.items) < autoMixLowWatermark && s.autoMix.continuation != "" && !s.autoMix.fetching {
-		s.autoMix.fetching = true
-		gen = s.autoMix.fetchGen
-		seedRef = s.autoMix.seedRef
-		c := s.autoMix.continuation
-		cont = &c
-		startFetch = true
+	} else if len(s.autoMix.items) < autoMixLowWatermark && !s.autoMix.fetching {
+		switch {
+		case seedKind == "ytm" && canYTM && s.autoMix.continuation != "":
+			s.autoMix.fetching = true
+			gen = s.autoMix.fetchGen
+			seedRef = s.autoMix.seedRef
+			c := s.autoMix.continuation
+			cont = &c
+			startYTM = true
+		case seedKind == "navidrome" && activeKind == "navidrome" && canNavidrome && snap.Path != s.autoMix.refillSeed:
+			// Navidrome has no pagination cursor, so low-watermark refills re-seed from the playing track.
+			s.autoMix.seedRef = snap.Path
+			s.autoMix.refillSeed = snap.Path
+			s.autoMix.fetching = true
+			if len(s.autoMix.items) == 0 {
+				s.autoMix.loading = true
+			}
+			rememberQueued()
+			gen = s.autoMix.fetchGen
+			seedRef = s.autoMix.seedRef
+			startNavidrome = true
+		}
 	}
 	s.autoMix.mu.Unlock()
 
-	if startFetch {
+	if startYTM {
 		go s.fetchAutoMixPage(gen, seedRef, cont)
+	} else if startNavidrome {
+		go s.fetchNavidromeMixPage(gen, seedRef)
 	}
+}
+
+func (s *PlayerService) liveQueueKeys() map[string]struct{} {
+	var liveQueue []string
+	if s.player != nil {
+		liveQueue = s.player.Queue()
+	}
+	inQueue := make(map[string]struct{}, len(liveQueue)*2)
+	for _, ref := range liveQueue {
+		for _, k := range autoMixTrackKeys(ref) {
+			inQueue[k] = struct{}{}
+		}
+	}
+
+	return inQueue
 }
 
 func (s *PlayerService) fetchAutoMixPage(gen uint64, seedRef string, continuation *string) {
@@ -501,22 +736,13 @@ func (s *PlayerService) fetchAutoMixPage(gen uint64, seedRef string, continuatio
 	}
 
 	libID := ytmRefLibraryID(seedRef)
-	var liveQueue []string
-	if s.player != nil {
-		liveQueue = s.player.Queue()
-	}
-	inQueue := make(map[string]struct{}, len(liveQueue)*2)
-	for _, ref := range liveQueue {
-		if ref != "" {
-			inQueue[ref] = struct{}{}
-		}
-		if id := ytmID(ref); id != "" {
-			inQueue[id] = struct{}{}
-		}
-	}
+	inQueue := s.liveQueueKeys()
 
-	var notify bool
-	var toCache []ytmTrack
+	var (
+		fresh    []autoMixItem
+		fallback []autoMixItem
+		toCache  []ytmTrack
+	)
 
 	s.autoMix.mu.Lock()
 	if s.autoMix.disabled || s.autoMix.fetchGen != gen || s.autoMix.seedRef != seedRef {
@@ -536,8 +762,8 @@ func (s *PlayerService) fetchAutoMixPage(gen uint64, seedRef string, continuatio
 			}
 		}
 
-		fresh := make([]autoMixItem, 0, len(results))
-		fallback := make([]autoMixItem, 0, len(results))
+		fresh = make([]autoMixItem, 0, len(results))
+		fallback = make([]autoMixItem, 0, len(results))
 		for _, r := range results {
 			if r.VideoID == "" {
 				continue
@@ -599,14 +825,290 @@ func (s *PlayerService) fetchAutoMixPage(gen uint64, seedRef string, continuatio
 			toCache = append(toCache, item.track)
 		}
 	}
-	notify = true
 	s.autoMix.mu.Unlock()
 
 	for _, t := range toCache {
 		s.ytm.put(t)
 		s.recordCoverHint(t.coverID(), ytmRef(t.ID))
 	}
-	if notify && s.player != nil {
+	if s.player != nil {
 		s.emitState(s.Snapshot())
 	}
+}
+
+func (s *PlayerService) fetchNavidromeMixPage(gen uint64, seedRef string) {
+	libID, songID, ok := ndlib.ParseRef(seedRef)
+	if !ok {
+		s.clearAutoMixLoading(gen, seedRef)
+		return
+	}
+
+	parent := s.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, autoMixFetchTimeout)
+	defer cancel()
+
+	store, hasStore := s.libraryStore()
+	var (
+		seedTrack    library.Track
+		seedArtistID string
+	)
+	seedTrack.Ref = seedRef
+	seedTrack.LibraryID = libID
+	seedTrack.Kind = library.KindNavidrome
+	seedTrack.NativeID = songID
+	if hasStore {
+		if tr, found, err := store.TrackByRef(seedRef); err == nil && found {
+			seedTrack = tr
+		}
+		if rm, found, err := store.TrackRemoteMeta(seedRef); err == nil && found {
+			seedArtistID = rm.ArtistID
+		}
+	}
+
+	client, clientSongID, hasClient := s.navidromeClient(libID, seedRef)
+	if songID == "" {
+		songID = clientSongID
+	}
+
+	remoteTracks, offline := s.fetchNavidromeSimilar(ctx, client, hasClient, hasStore, store, libID, songID, &seedTrack, seedArtistID)
+
+	inQueue := s.liveQueueKeys()
+	excludeRefs := make(map[string]bool, len(inQueue)+8)
+	for k := range inQueue {
+		excludeRefs[k] = true
+	}
+	recentRefs := make(map[string]bool)
+
+	s.autoMix.mu.Lock()
+	if s.autoMix.disabled || s.autoMix.fetchGen != gen || s.autoMix.seedRef != seedRef {
+		s.autoMix.mu.Unlock()
+		return
+	}
+	for _, it := range s.autoMix.items {
+		if it.row.Path != "" {
+			excludeRefs[it.row.Path] = true
+		}
+	}
+	for k := range s.autoMix.recentSet {
+		recentRefs[k] = true
+	}
+	s.autoMix.mu.Unlock()
+
+	var allowFilter func(library.Track) bool
+	if offline {
+		allowFilter = func(tr library.Track) bool {
+			return s.availableOffline(tr.Ref)
+		}
+	}
+
+	mixTracks, _, err := libhome.BuildNavidromeMix(store, libID, seedTrack, remoteTracks, excludeRefs, recentRefs, allowFilter, time.Now(), nil)
+	if err != nil {
+		s.logger().Info("automix: build navidrome mix failed", "seed", seedRef, "error", err)
+	}
+
+	liveQueue := s.liveQueueKeys()
+	var hints []autoMixItem
+
+	s.autoMix.mu.Lock()
+	if s.autoMix.disabled || s.autoMix.fetchGen != gen || s.autoMix.seedRef != seedRef {
+		s.autoMix.mu.Unlock()
+		return
+	}
+	s.autoMix.fetching = false
+	s.autoMix.loading = false
+
+	inMix := make(map[string]struct{}, len(s.autoMix.items))
+	for _, it := range s.autoMix.items {
+		if it.row.Path != "" {
+			inMix[it.row.Path] = struct{}{}
+		}
+	}
+	for _, tr := range mixTracks {
+		if tr.Ref == "" {
+			continue
+		}
+		if _, queued := liveQueue[tr.Ref]; queued {
+			continue
+		}
+		if _, dup := inMix[tr.Ref]; dup {
+			continue
+		}
+		inMix[tr.Ref] = struct{}{}
+		item := autoMixItem{
+			row: QueueRow{
+				Index:   len(s.autoMix.items),
+				Path:    tr.Ref,
+				Name:    tr.Title,
+				Title:   tr.Title,
+				Artist:  tr.Artist,
+				Album:   tr.Album,
+				CoverID: tr.CoverID,
+			},
+		}
+		s.autoMix.items = append(s.autoMix.items, item)
+		hints = append(hints, item)
+	}
+	s.autoMix.mu.Unlock()
+
+	for _, it := range hints {
+		s.recordCoverHint(it.row.CoverID, it.row.Path)
+	}
+	if s.player != nil {
+		s.emitState(s.Snapshot())
+	}
+}
+
+func (s *PlayerService) navidromeClient(libID, ref string) (*nd.Client, string, bool) {
+	s.ndMgrMu.Lock()
+	mgr := s.ndMgr
+	s.ndMgrMu.Unlock()
+	if mgr == nil {
+		return nil, "", false
+	}
+	if libID != "" {
+		if c, ok := mgr.clientForLibrary(libID); ok {
+			_, songID, _ := ndlib.ParseRef(ref)
+			return c, songID, true
+		}
+	}
+
+	return mgr.clientForRef(ref)
+}
+
+func (s *PlayerService) clearAutoMixLoading(gen uint64, seedRef string) {
+	cleared := false
+	s.autoMix.mu.Lock()
+	if !s.autoMix.disabled && s.autoMix.fetchGen == gen && s.autoMix.seedRef == seedRef {
+		cleared = s.autoMix.loading || s.autoMix.fetching
+		s.autoMix.fetching = false
+		s.autoMix.loading = false
+	}
+	s.autoMix.mu.Unlock()
+	if cleared && s.player != nil {
+		s.emitState(s.Snapshot())
+	}
+}
+
+func (s *PlayerService) fetchNavidromeSimilar(
+	ctx context.Context,
+	client *nd.Client,
+	hasClient bool,
+	hasStore bool,
+	store *sqlite.Store,
+	libID string,
+	songID string,
+	seedTrack *library.Track,
+	seedArtistID string,
+) ([]library.Track, bool) {
+	if !hasClient || client == nil {
+		return nil, true
+	}
+
+	if (seedTrack.Title == "" || seedArtistID == "") && songID != "" {
+		if sg, err := client.GetSong(ctx, songID); err == nil {
+			if seedTrack.Title == "" {
+				seedTrack.Title = sg.Title
+				seedTrack.Artist = sg.Artist
+				seedTrack.Album = sg.Album
+				seedTrack.Genre = sg.Genre
+				seedTrack.Year = sg.Year
+			}
+			if seedArtistID == "" {
+				seedArtistID = sg.ArtistID
+			}
+		}
+	}
+
+	var (
+		wg       sync.WaitGroup
+		simSongs []nd.Song
+		simErr   error
+		artSongs []nd.Song
+		artErr   error
+	)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		simSongs, simErr = client.GetSimilarSongs(ctx, songID, 30)
+	}()
+	if seedArtistID != "" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			artSongs, artErr = client.GetSimilarSongs2(ctx, seedArtistID, 20)
+		}()
+	}
+	wg.Wait()
+
+	var apiErr *nd.APIError
+	simNetErr := simErr != nil && !errors.As(simErr, &apiErr)
+	artNetErr := artErr != nil && !errors.As(artErr, &apiErr)
+	offline := simNetErr && (seedArtistID == "" || artNetErr)
+	if simErr != nil && !errors.Is(simErr, context.Canceled) {
+		s.logger().Info("automix: GetSimilarSongs failed", "songId", songID, "error", simErr)
+	}
+
+	combined := make([]nd.Song, 0, len(simSongs)+len(artSongs))
+	combined = append(combined, simSongs...)
+	combined = append(combined, artSongs...)
+	if len(combined) == 0 && !offline && !hasStore {
+		if rnd, err := client.GetRandomSongs(ctx, 25, seedTrack.Genre); err == nil {
+			combined = append(combined, rnd...)
+		}
+	}
+
+	seen := make(map[string]bool, len(combined))
+	out := make([]library.Track, 0, len(combined))
+	for _, sg := range combined {
+		if sg.ID == "" {
+			continue
+		}
+		ref := navidromeRefPrefix + sg.ID
+		if libID != "" {
+			ref = library.ScopedRemoteRef(library.KindNavidrome, libID, sg.ID)
+		}
+		if seen[ref] {
+			continue
+		}
+		seen[ref] = true
+		if hasStore {
+			if tr, found, err := store.TrackByRef(ref); err == nil && found {
+				out = append(out, tr)
+				continue
+			}
+		}
+		coverID := ""
+		if sg.CoverArt != "" {
+			coverID = navidromeCoverHintID(libID, sg.CoverArt)
+		}
+		out = append(out, library.Track{
+			Ref:        ref,
+			LibraryID:  libID,
+			Kind:       library.KindNavidrome,
+			NativeID:   sg.ID,
+			Title:      sg.Title,
+			Artist:     sg.Artist,
+			Album:      sg.Album,
+			Genre:      sg.Genre,
+			Year:       sg.Year,
+			DurationMs: int64(sg.Duration) * 1000,
+			CoverID:    coverID,
+			Flags:      library.FlagPlayable | library.FlagLikeable,
+		})
+	}
+	return out, offline
+}
+
+// navidromeCoverHintID builds a deterministic short id so unsynced remote tracks
+// trigger /art/<id> lazy materialization via recordCoverHint and CoverBytes.
+func navidromeCoverHintID(libID, coverArt string) string {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(libID))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(coverArt))
+
+	return fmt.Sprintf("ndc_%016x", h.Sum64())
 }

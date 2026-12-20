@@ -3,15 +3,17 @@ import type { QueueRow } from "../../../bindings/github.com/dlcuy22/molow/backen
 import type { TrackSelectionHandle } from "../track-selection";
 import {
   beginSlotDrag,
+  captureMergeGhosts,
   capturePointer,
   classifyPendingDrag,
+  clearMergeGhosts,
   collapseSelectionForDrag,
   DRAG_HOLD_MS,
   expandSelectionAfterDrag,
   isContiguousBlockAt,
   measureSlots,
   moveItem,
-  prefersReducedMotion,
+  playMergeGhosts,
   queueRowKeys,
   refreshDragSlots,
   reindexQueueRows,
@@ -25,13 +27,38 @@ import {
   type VerticalDragSession,
 } from "./vertical-reorder";
 
+export interface ExternalQueueTransfer {
+  heldRows: QueueRow[];
+  heldKeys: string[];
+  sourceIndices: number[];
+  preSourceRows: QueueRow[];
+  grabbedRow: QueueRow;
+  grabbedKey: string;
+  selectedSourceIndices: number[];
+  pointerId: number | null;
+  grabOffsetY: number;
+  clientY: number;
+}
+
 export interface QueueDragOptions {
   initialRows: readonly QueueRow[];
   selection: TrackSelectionHandle;
   getRows: () => readonly QueueRow[];
   getRowsContainer: () => HTMLElement | undefined;
   getIndexOffset?: () => number;
+  allowSingleRow?: boolean;
   onBeforeGroupCollapse?: (grabbedIdx: number, slotIndex: number, collapsedLen: number) => void;
+  onBeforeAdoptExternal?: (newLen: number) => void;
+  shouldCrossTop?: (cardCenterY: number, desiredTop: number) => boolean;
+  onCrossTop?: (transfer: ExternalQueueTransfer) => Promise<boolean> | boolean;
+  shouldCrossBottom?: (cardCenterY: number, desiredTop: number) => boolean;
+  onCrossBottom?: (transfer: ExternalQueueTransfer) => Promise<boolean> | boolean;
+  onPromoteExternal?: (
+    sourceIndices: number[],
+    toQueueIndex: number,
+    promotedRows: readonly QueueRow[],
+  ) => void;
+  onCancelExternal?: (preSourceRows: readonly QueueRow[], selectedIndices: readonly number[]) => void;
   onMove: (from: number, to: number) => void;
   onMoveGroup: (indices: number[], to: number) => void;
 }
@@ -71,6 +98,9 @@ export class QueueDragController {
   private latestClientY = 0;
   private singleSelectedOnStart = false;
   private mergeGhosts: HTMLElement[] = [];
+  private externalTransfer: ExternalQueueTransfer | null = null;
+  private handoffInFlight = false;
+  private sourceDetached = false;
 
   constructor(opts: QueueDragOptions) {
     this.opts = opts;
@@ -81,7 +111,12 @@ export class QueueDragController {
   readonly shouldIgnoreClick = (): boolean => this.suppressClickAfterDrag;
 
   get isGestureActive(): boolean {
-    return this.draggingKey !== null || this.pendingDrag !== null || this.activatingGroup;
+    return (
+      this.draggingKey !== null ||
+      this.pendingDrag !== null ||
+      this.activatingGroup ||
+      this.sourceDetached
+    );
   }
 
   syncRows(incoming: readonly QueueRow[]): void {
@@ -90,7 +125,15 @@ export class QueueDragController {
     }
     this.lastRowsProp = incoming;
     // Freeze incoming snapshots while holding or dragging so slot indices cannot shift mid-gesture.
-    if (untrack(() => this.draggingKey !== null || this.pendingDrag !== null || this.activatingGroup)) {
+    if (
+      untrack(
+        () =>
+          this.draggingKey !== null ||
+          this.pendingDrag !== null ||
+          this.activatingGroup ||
+          this.sourceDetached,
+      )
+    ) {
       const baseline = this.activeGroup?.preDragRows ?? untrack(() => this.displayRows);
       if (
         (untrack(() => this.draggingKey) !== null || this.activatingGroup) &&
@@ -117,105 +160,38 @@ export class QueueDragController {
   cleanup(): void {
     clearTimeout(this.holdTimer);
     this.cancelPendingSync();
-    this.clearMergeGhosts();
+    clearMergeGhosts(this.mergeGhosts);
   }
 
-  private clearMergeGhosts(): void {
-    for (const ghost of this.mergeGhosts) {
-      for (const anim of ghost.getAnimations?.() ?? []) {
-        anim.cancel();
-      }
-      ghost.remove();
-    }
-    this.mergeGhosts = [];
+  confirmExternalRemoval(): void {
+    this.handoffInFlight = false;
+    this.sourceDetached = false;
+    this.scheduleCommitSync(this.displayRows);
   }
 
-  private captureMergeGhosts(
-    container: HTMLElement,
-    group: CollapsedGroupDrag<QueueRow>,
-  ): Array<{ clone: HTMLElement; rect: DOMRect }> {
-    if (
-      prefersReducedMotion() ||
-      typeof HTMLElement === "undefined" ||
-      typeof container.appendChild !== "function" ||
-      typeof container.getBoundingClientRect !== "function"
-    ) {
-      return [];
-    }
-    const heldSet = new Set(group.heldKeys);
-    const out: Array<{ clone: HTMLElement; rect: DOMRect }> = [];
-    for (const el of container.querySelectorAll<HTMLElement>(":scope > div[data-drag-key]")) {
-      const rowKey = el.dataset.dragKey ?? "";
-      if (!rowKey || rowKey === group.grabbedKey || !heldSet.has(rowKey)) {
-        continue;
-      }
-      if (typeof el.cloneNode !== "function" || typeof el.getBoundingClientRect !== "function") {
-        continue;
-      }
-      const clone = el.cloneNode(true) as HTMLElement;
-      clone.removeAttribute("data-drag-key");
-      clone.removeAttribute("data-track-index");
-      clone.removeAttribute("data-dragging");
-      clone.removeAttribute("data-merging-target");
-      clone.removeAttribute("data-picked");
-      clone.setAttribute("aria-hidden", "true");
-      clone
-        .querySelectorAll?.("[data-pick],[data-play],[data-drag-key],[data-track-index]")
-        .forEach((node) => {
-          node.removeAttribute("data-pick");
-          node.removeAttribute("data-play");
-          node.removeAttribute("data-drag-key");
-          node.removeAttribute("data-track-index");
-        });
-      clone.querySelectorAll?.("button,[tabindex]").forEach((node) => {
-        (node as HTMLElement).tabIndex = -1;
-      });
-      out.push({ clone, rect: el.getBoundingClientRect() });
-    }
-    return out;
-  }
-
-  private playMergeGhosts(
-    container: HTMLElement,
-    ghosts: Array<{ clone: HTMLElement; rect: DOMRect }>,
-    targetViewportTop: number,
+  restoreFromCancelledExternal(
+    preSourceRows: readonly QueueRow[],
+    selectedIndices: readonly number[],
   ): void {
-    this.clearMergeGhosts();
-    if (ghosts.length === 0) {
-      return;
-    }
-    const containerRect = container.getBoundingClientRect();
-    for (const { clone, rect } of ghosts) {
-      clone.style.position = "absolute";
-      clone.style.left = `${rect.left - containerRect.left}px`;
-      clone.style.top = `${rect.top - containerRect.top}px`;
-      clone.style.width = `${rect.width}px`;
-      clone.style.height = `${rect.height}px`;
-      clone.style.zIndex = "9";
-      clone.style.pointerEvents = "none";
-      clone.style.margin = "0";
-      container.appendChild(clone);
-      if (typeof clone.animate !== "function") {
-        clone.remove();
-        continue;
-      }
-      this.mergeGhosts.push(clone);
-      const dy = targetViewportTop - rect.top;
-      const anim = clone.animate(
-        [
-          { transform: "translate3d(0, 0, 0) scale(1)", opacity: 0.92 },
-          { transform: `translate3d(0, ${dy}px, 0) scale(0.96)`, opacity: 0 },
-        ],
-        { duration: 160, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "forwards" },
+    this.handoffInFlight = false;
+    this.sourceDetached = false;
+    this.cancelPendingSync();
+    this.displayRows = [...preSourceRows];
+    if (selectedIndices.length > 0) {
+      this.opts.selection.commitGroupReorder(
+        preSourceRows.map((r) => r.path),
+        selectedIndices,
       );
-      anim.onfinish = () => {
-        clone.remove();
-        const idx = this.mergeGhosts.indexOf(clone);
-        if (idx >= 0) {
-          this.mergeGhosts.splice(idx, 1);
-        }
-      };
+    } else {
+      this.opts.selection.clear();
     }
+  }
+
+  private clearExternalAdoption(): void {
+    this.externalTransfer = null;
+    this.draggingKey = null;
+    this.activeGroupCount = 0;
+    this.displayRows = [...this.opts.getRows()];
   }
 
   private clearPending(): void {
@@ -249,7 +225,8 @@ export class QueueDragController {
       e.ctrlKey ||
       e.metaKey ||
       !queueRowsEl ||
-      this.displayRows.length < 2
+      this.displayRows.length === 0 ||
+      (!this.opts.allowSingleRow && this.displayRows.length < 2)
     ) {
       return;
     }
@@ -261,7 +238,7 @@ export class QueueDragController {
       return;
     }
     this.suppressClickAfterDrag = false;
-    this.clearMergeGhosts();
+    clearMergeGhosts(this.mergeGhosts);
     this.cancelPendingSync();
     this.dragPointerId = e.pointerId;
     this.latestClientY = e.clientY;
@@ -289,7 +266,7 @@ export class QueueDragController {
       this.clearPending();
       return;
     }
-    const { key, index } = this.pendingDrag;
+    const { key, index, startY } = this.pendingDrag;
     this.clearPending();
     this.cancelPendingSync();
 
@@ -308,7 +285,7 @@ export class QueueDragController {
         queueRowsEl,
         ":scope > div[data-drag-key]",
         key,
-        clientY,
+        startY,
         index,
       );
       if (!session) {
@@ -317,7 +294,13 @@ export class QueueDragController {
       this.singleSelectedOnStart = selectedIndices.length === 1 && selectedIndices[0] === index;
       this.dragSession = session;
       this.draggingKey = key;
-      this.dragTranslateY = 0;
+      this.activeGroupCount = 0;
+      const offset = this.opts.getIndexOffset?.() ?? 0;
+      const visibleIdx = index - offset;
+      const step = stepSlotDrag(session, visibleIdx, clientY, {
+        unclampedTop: Boolean(this.opts.shouldCrossTop && this.opts.onCrossTop),
+      });
+      this.dragTranslateY = step.translateY;
       this.rowsShiftedDuringDrag = false;
       if (this.dragPointerId !== null) {
         capturePointer(queueRowsEl, this.dragPointerId);
@@ -327,8 +310,8 @@ export class QueueDragController {
 
     const preSlots = measureSlots(queueRowsEl, ":scope > div[data-drag-key]");
     const grabbedSlot = preSlots.find((s) => s.key === key);
-    const grabOffsetInRow = grabbedSlot ? clientY - grabbedSlot.top : undefined;
-    const ghosts = this.captureMergeGhosts(queueRowsEl, group);
+    const grabOffsetInRow = grabbedSlot ? startY - grabbedSlot.top : undefined;
+    const ghosts = captureMergeGhosts(queueRowsEl, group.grabbedKey, group.heldKeys);
 
     const token = ++this.activationToken;
     this.activatingGroup = true;
@@ -403,14 +386,14 @@ export class QueueDragController {
     }
     const currentSlotIdx = this.keyList.indexOf(group.grabbedKey) - offset;
     const targetTop = (postSlots[currentSlotIdx]?.top ?? newSlot?.top ?? currentY) + this.dragTranslateY;
-    this.playMergeGhosts(queueRowsEl, ghosts, targetTop);
+    playMergeGhosts(queueRowsEl, ghosts, targetTop, this.mergeGhosts);
     if (this.dragPointerId !== null) {
       capturePointer(queueRowsEl, this.dragPointerId);
     }
   }
 
   private restoreGroup(group: CollapsedGroupDrag<QueueRow>, clearSelection: boolean): void {
-    this.clearMergeGhosts();
+    clearMergeGhosts(this.mergeGhosts);
     this.activatingGroup = false;
     this.mergingKey = null;
     this.activeGroup = null;
@@ -439,7 +422,7 @@ export class QueueDragController {
         return;
       }
     }
-    if (!this.dragSession || this.draggingKey === null) {
+    if (!this.dragSession || this.draggingKey === null || this.handoffInFlight) {
       return;
     }
     if ((e.buttons & 1) === 0) {
@@ -452,7 +435,29 @@ export class QueueDragController {
     if (visibleIdx < 0) {
       return;
     }
-    const { targetIdx, translateY } = stepSlotDrag(this.dragSession, visibleIdx, e.clientY);
+
+    const desiredTop = e.clientY - this.dragSession.grabOffsetY;
+    const cardCenterY = desiredTop + this.dragSession.height / 2;
+    if (
+      this.opts.onCrossTop &&
+      this.opts.shouldCrossTop?.(cardCenterY, desiredTop)
+    ) {
+      void this.triggerHandoff("top", e.clientY);
+      return;
+    }
+    if (
+      this.externalTransfer &&
+      this.opts.onCrossBottom &&
+      this.opts.shouldCrossBottom?.(cardCenterY, desiredTop)
+    ) {
+      void this.triggerHandoff("bottom", e.clientY);
+      return;
+    }
+
+    const { targetIdx, translateY } = stepSlotDrag(this.dragSession, visibleIdx, e.clientY, {
+      unclampedTop: Boolean(this.opts.shouldCrossTop && this.opts.onCrossTop),
+      unclampedBottom: this.externalTransfer !== null && Boolean(this.opts.onCrossBottom),
+    });
     if (targetIdx !== visibleIdx) {
       const toFullIdx = offset + targetIdx;
       this.displayRows = reindexQueueRows(moveItem(this.displayRows, currentFullIdx, toFullIdx));
@@ -463,10 +468,246 @@ export class QueueDragController {
     this.dragTranslateY = translateY;
   }
 
+  private async triggerHandoff(direction: "top" | "bottom", clientY: number): Promise<void> {
+    if (!this.dragSession || !this.draggingKey || this.handoffInFlight) {
+      return;
+    }
+    const key = this.draggingKey;
+    const currentFullIdx = this.keyList.indexOf(key);
+    const session = this.dragSession;
+    const pointerId = this.dragPointerId;
+    const rowsEl = this.opts.getRowsContainer();
+    const backendRows = this.opts.getRows();
+    const backendKeys = queueRowKeys(backendRows);
+
+    let transfer: ExternalQueueTransfer;
+    if (this.externalTransfer) {
+      transfer = {
+        ...this.externalTransfer,
+        pointerId,
+        grabOffsetY: session.grabOffsetY,
+        clientY,
+      };
+    } else if (this.activeGroup) {
+      const g = this.activeGroup;
+      const sourceIndices = g.heldKeys
+        .map((k) => {
+          const bIdx = backendKeys.indexOf(k);
+          return bIdx >= 0 ? backendRows[bIdx].index : g.preDragKeys.indexOf(k);
+        })
+        .filter((i) => i >= 0)
+        .sort((a, b) => a - b);
+      const grabbedRow =
+        g.heldRows[g.heldKeys.indexOf(g.grabbedKey)] ??
+        this.displayRows[currentFullIdx] ??
+        g.heldRows[0];
+      transfer = {
+        heldRows: g.heldRows,
+        heldKeys: g.heldKeys,
+        sourceIndices,
+        preSourceRows: g.preDragRows,
+        grabbedRow,
+        grabbedKey: g.grabbedKey,
+        selectedSourceIndices: g.heldKeys
+          .map((k) => g.preDragKeys.indexOf(k))
+          .filter((i) => i >= 0),
+        pointerId,
+        grabOffsetY: session.grabOffsetY,
+        clientY,
+      };
+    } else {
+      const grabbedRow = this.displayRows[currentFullIdx];
+      const bIdx = backendKeys.indexOf(session.key);
+      const origIdx = bIdx >= 0 ? bIdx : session.startIndex;
+      const sourceIndex = backendRows[origIdx]?.index ?? origIdx;
+      transfer = {
+        heldRows: grabbedRow ? [grabbedRow] : [],
+        heldKeys: [session.key],
+        sourceIndices: [sourceIndex],
+        preSourceRows: [...backendRows],
+        grabbedRow,
+        grabbedKey: session.key,
+        selectedSourceIndices: this.singleSelectedOnStart ? [origIdx] : [],
+        pointerId,
+        grabOffsetY: session.grabOffsetY,
+        clientY,
+      };
+    }
+
+    if (rowsEl && pointerId !== null) {
+      releasePointer(rowsEl, pointerId);
+    }
+
+    const wasExternal = this.externalTransfer !== null;
+    this.handoffInFlight = true;
+    this.dragSession = null;
+    this.draggingKey = null;
+    this.dragPointerId = null;
+    this.dragTranslateY = 0;
+    this.activeGroup = null;
+    this.activeGroupKeys = null;
+    this.activeGroupCount = 0;
+    this.externalTransfer = null;
+    this.singleSelectedOnStart = false;
+    this.opts.selection.setDraggingGroup(false);
+    this.displayRows = wasExternal
+      ? [...backendRows]
+      : reindexQueueRows(this.displayRows.filter((_, i) => i !== currentFullIdx));
+    if (direction === "top" && !wasExternal) {
+      this.sourceDetached = true;
+    }
+
+    let accepted: boolean | undefined = false;
+    try {
+      accepted =
+        direction === "top"
+          ? await this.opts.onCrossTop?.(transfer)
+          : await this.opts.onCrossBottom?.(transfer);
+    } finally {
+      this.handoffInFlight = false;
+    }
+    if (!accepted) {
+      this.sourceDetached = false;
+      this.displayRows = transfer.preSourceRows;
+    }
+  }
+
+  async adoptExternalDrag(transfer: ExternalQueueTransfer, insertAtTop = false): Promise<boolean> {
+    const queueRowsEl = this.opts.getRowsContainer();
+    const token = ++this.activationToken;
+    this.clearPending();
+    this.cancelPendingSync();
+    clearMergeGhosts(this.mergeGhosts);
+    this.sourceDetached = false;
+
+    const isReturningToSource = !insertAtTop;
+    this.latestClientY = transfer.clientY;
+    this.dragPointerId = transfer.pointerId;
+
+    if (isReturningToSource && transfer.heldRows.length > 1) {
+      const heldSet = new Set(transfer.selectedSourceIndices);
+      const remaining = transfer.preSourceRows.filter((_, i) => !heldSet.has(i));
+      const allKeys = queueRowKeys(transfer.preSourceRows);
+      const unselectedKeys = allKeys.filter((_, i) => !heldSet.has(i));
+      const collapsedRows = reindexQueueRows([transfer.grabbedRow, ...remaining]);
+      const collapsedKeys = [transfer.grabbedKey, ...unselectedKeys];
+      this.activeGroup = {
+        collapsedRows,
+        collapsedKeys,
+        heldKeys: transfer.heldKeys,
+        heldRows: transfer.heldRows,
+        preDragRows: transfer.preSourceRows,
+        preDragKeys: allKeys,
+        grabbedKey: transfer.grabbedKey,
+        slotIndex: 0,
+      };
+      this.activeGroupKeys = collapsedKeys;
+      this.activeGroupCount = transfer.heldRows.length;
+      this.displayRows = collapsedRows;
+      this.opts.selection.setDraggingGroup(true, transfer.grabbedKey);
+      this.activatingGroup = true;
+    } else if (isReturningToSource) {
+      const heldKeySet = new Set(transfer.heldKeys);
+      const allKeys = queueRowKeys(transfer.preSourceRows);
+      const remaining = transfer.preSourceRows.filter((_, i) => !heldKeySet.has(allKeys[i]));
+      const next = reindexQueueRows([transfer.grabbedRow, ...remaining]);
+      const remainingKeys = allKeys.filter((k) => !heldKeySet.has(k));
+      this.activeGroup = null;
+      this.activeGroupKeys = [transfer.grabbedKey, ...remainingKeys];
+      this.activeGroupCount = 0;
+      this.singleSelectedOnStart = transfer.selectedSourceIndices.length > 0;
+      this.displayRows = next;
+    } else {
+      const base = [...this.opts.getRows()];
+      const insertIdx = base.length;
+      const next = reindexQueueRows([
+        ...base,
+        { ...transfer.grabbedRow, active: false },
+      ]);
+      const adoptedKey = queueRowKeys(next)[insertIdx];
+      this.externalTransfer = transfer;
+      this.activeGroup = null;
+      this.activeGroupKeys = null;
+      this.activeGroupCount = transfer.heldRows.length > 1 ? transfer.heldRows.length : 0;
+      this.displayRows = next;
+      this.draggingKey = adoptedKey;
+      this.opts.onBeforeAdoptExternal?.(next.length);
+    }
+
+    const abort = (): false => {
+      if (this.externalTransfer === transfer) {
+        this.clearExternalAdoption();
+      } else if (isReturningToSource) {
+        this.activeGroup = null;
+        this.activeGroupKeys = null;
+        this.activeGroupCount = 0;
+        this.opts.selection.setDraggingGroup(false);
+        this.displayRows = [...this.opts.getRows()];
+      }
+      return false;
+    };
+
+    await tick();
+    this.activatingGroup = false;
+    if (token !== this.activationToken) {
+      return abort();
+    }
+
+    const activeEl = queueRowsEl ?? this.opts.getRowsContainer();
+    if (!activeEl) {
+      return abort();
+    }
+    const targetKey = isReturningToSource ? transfer.grabbedKey : this.draggingKey;
+    if (!targetKey) {
+      return abort();
+    }
+    const slotIdx = this.keyList.indexOf(targetKey);
+    const session = beginSlotDrag(
+      activeEl,
+      ":scope > div[data-drag-key]",
+      targetKey,
+      transfer.clientY,
+      isReturningToSource
+        ? Math.max(0, transfer.selectedSourceIndices[0] ?? transfer.sourceIndices[0] ?? 0)
+        : slotIdx,
+      "dragKey",
+      transfer.grabOffsetY,
+    );
+    if (!session) {
+      return abort();
+    }
+    if (isReturningToSource && transfer.heldRows.length === 1) {
+      session.key = transfer.grabbedKey;
+    }
+    this.dragSession = session;
+    this.draggingKey = targetKey;
+    const offset = this.opts.getIndexOffset?.() ?? 0;
+    const visibleIdx = slotIdx - offset;
+    const step =
+      visibleIdx >= 0
+        ? stepSlotDrag(session, visibleIdx, this.latestClientY, {
+            unclampedTop: Boolean(this.opts.shouldCrossTop && this.opts.onCrossTop),
+            unclampedBottom: this.externalTransfer !== null && Boolean(this.opts.onCrossBottom),
+          })
+        : { targetIdx: visibleIdx, translateY: 0 };
+    if (visibleIdx >= 0 && step.targetIdx !== visibleIdx) {
+      const toFullIdx = offset + step.targetIdx;
+      this.displayRows = reindexQueueRows(moveItem(this.displayRows, slotIdx, toFullIdx));
+      if (this.activeGroupKeys) {
+        this.activeGroupKeys = moveItem(this.activeGroupKeys, slotIdx, toFullIdx);
+      }
+    }
+    this.dragTranslateY = step.translateY;
+    if (this.dragPointerId !== null) {
+      capturePointer(activeEl, this.dragPointerId);
+    }
+    return true;
+  }
+
   stopDrag(commit = true): void {
     const hadPending = this.pendingDrag !== null;
     this.clearPending();
-    this.clearMergeGhosts();
+    clearMergeGhosts(this.mergeGhosts);
 
     if (this.activatingGroup) {
       this.activationToken++;
@@ -479,6 +720,12 @@ export class QueueDragController {
     }
 
     if (!this.dragSession) {
+      if (this.externalTransfer) {
+        const ext = this.externalTransfer;
+        this.activationToken++;
+        this.clearExternalAdoption();
+        this.opts.onCancelExternal?.(ext.preSourceRows, ext.selectedSourceIndices);
+      }
       if (hadPending && !commit) {
         this.suppressClickAfterDrag = false;
       }
@@ -512,6 +759,25 @@ export class QueueDragController {
     this.dragPointerId = null;
 
     const backendRows = this.opts.getRows();
+
+    if (this.externalTransfer) {
+      const ext = this.externalTransfer;
+      this.externalTransfer = null;
+      this.activeGroupCount = 0;
+
+      if (!commit || targetIdx < 0) {
+        this.displayRows = [...backendRows];
+        this.opts.onCancelExternal?.(ext.preSourceRows, ext.selectedSourceIndices);
+        return;
+      }
+      const next = [...this.displayRows];
+      next.splice(targetIdx, 1, ...ext.heldRows.map((r) => ({ ...r, active: false })));
+      const expandedRows = reindexQueueRows(next);
+      this.displayRows = expandedRows;
+      this.scheduleCommitSync(expandedRows);
+      this.opts.onPromoteExternal?.(ext.sourceIndices, targetIdx, ext.heldRows);
+      return;
+    }
 
     if (this.activeGroup) {
       const group = this.activeGroup;
@@ -565,9 +831,12 @@ export class QueueDragController {
 
     if (commit && changed) {
       const resolved =
-        this.rowsShiftedDuringDrag || !sameQueuePaths(backendRows, this.displayRows)
+        this.rowsShiftedDuringDrag ||
+        this.activeGroupKeys !== null ||
+        !sameQueuePaths(backendRows, this.displayRows)
           ? resolveDragCommit(backendRows, this.displayRows, session.key, targetIdx)
           : { from: session.startIndex, to: targetIdx };
+      this.activeGroupKeys = null;
       this.rowsShiftedDuringDrag = false;
       if (!resolved) {
         if (singleSelected) {
@@ -589,6 +858,7 @@ export class QueueDragController {
         this.displayRows = [...backendRows];
       }
     } else {
+      this.activeGroupKeys = null;
       this.rowsShiftedDuringDrag = false;
       if (!commit || changed) {
         this.displayRows = [...backendRows];

@@ -951,6 +951,11 @@ export const commands = {
   },
   insertNextUpNext: (index: number) => invoke(PlayerService.InsertNextUpNext(index)),
   appendUpNext: (index: number) => invoke(PlayerService.AppendUpNext(index)),
+  moveUpNext: (from: number, to: number) => invoke(PlayerService.MoveUpNext(from, to)),
+  moveUpNextIndices: (indices: number[], to: number) =>
+    invoke(PlayerService.MoveUpNextIndices(indices, to)),
+  promoteUpNextIndices: (indices: number[], to: number) =>
+    invoke(PlayerService.PromoteUpNextIndices(indices, to)),
   removeUpNext: (index: number) => invoke(PlayerService.RemoveUpNext(index)),
   playYTMNow: (videoID: string) => {
     clearOptimisticPlay();

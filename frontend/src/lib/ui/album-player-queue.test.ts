@@ -205,6 +205,23 @@ describe("AlbumPlayerQueue", () => {
     expect(body).not.toContain("Hidden Mix Track");
   });
 
+  it("renders centered inline LoadingSpinner while Up Next suggestions are loading", () => {
+    const { body } = render(AlbumPlayerQueue, {
+      props: {
+        open: true,
+        rows: [row({ index: 0, path: "ytm:seed", title: "Seed Track", active: true })],
+        upNext: [],
+        autoMixDisabled: false,
+        autoMixLoading: true,
+      },
+    });
+
+    expect(body).toContain('role="status"');
+    expect(body).toContain("justify-center");
+    expect(body).toContain("inline-flex");
+    expect(body).toContain("Loading suggestions ../\\..");
+  });
+
   it("renders album covers as drag-reorder handles on queue rows without six-dots icons", () => {
     const rows = [
       row({ index: 0, path: "/m/1.flac", title: "Track One", active: true }),
@@ -404,6 +421,199 @@ describe("AlbumPlayerQueue", () => {
     expect(controller.displayRows[2].active).toBe(true);
     expect(selected).toEqual([2, 3]);
     controller.cleanup();
+  });
+
+  it("reorders within Up Next and hands off single or grouped Up Next drags into Queue via QueueDragController", async () => {
+    let queue = [
+      row({ index: 0, path: "/m/q0.flac", title: "Q0", active: true }),
+      row({ index: 1, path: "/m/q1.flac", title: "Q1" }),
+    ];
+    let upNext = [
+      row({ index: 0, path: "ytm:u0", title: "U0" }),
+      row({ index: 1, path: "ytm:u1", title: "U1" }),
+      row({ index: 2, path: "ytm:u2", title: "U2" }),
+    ];
+
+    let upNextSelected: number[] = [];
+    let upNextCommitted: { paths: readonly string[]; indices: readonly number[] } | null = null;
+    const upNextHandle = new TrackSelectionHandle();
+    upNextHandle.attach({
+      selectedIndices: () => [...upNextSelected],
+      clear: () => {
+        upNextSelected = [];
+      },
+      setDraggingGroup: () => {},
+      commitGroupReorder: (paths, indices) => {
+        upNextCommitted = { paths, indices };
+        upNextSelected = [...indices];
+      },
+    });
+    const queueHandle = new TrackSelectionHandle();
+
+    const upNextMoves: Array<[number, number]> = [];
+    const promoted: Array<{ indices: number[]; to: number }> = [];
+
+    let queueCtrl!: QueueDragController;
+    let upNextCtrl!: QueueDragController;
+
+    const queueEl = {
+      querySelectorAll: () =>
+        queueCtrl.keyList.map((key, idx) => ({
+          dataset: { dragKey: key },
+          getBoundingClientRect: () => ({ top: idx * 54, height: 52 }),
+        })),
+    } as unknown as HTMLElement;
+
+    const upNextEl = {
+      querySelectorAll: () =>
+        upNextCtrl.keyList.map((key, idx) => ({
+          dataset: { dragKey: key },
+          getBoundingClientRect: () => ({ top: 180 + idx * 54, height: 52 }),
+        })),
+    } as unknown as HTMLElement;
+
+    const upNextDividerTop = 140;
+
+    queueCtrl = new QueueDragController({
+      initialRows: queue,
+      selection: queueHandle,
+      getRows: () => queue,
+      getRowsContainer: () => queueEl,
+      shouldCrossBottom: (cardCenterY) => cardCenterY >= upNextDividerTop + 14,
+      onCrossBottom: (transfer) => upNextCtrl.adoptExternalDrag(transfer, false),
+      onPromoteExternal: (indices, to) => {
+        upNextHandle.clear();
+        upNextCtrl.confirmExternalRemoval();
+        promoted.push({ indices, to });
+      },
+      onCancelExternal: (preRows, sel) => {
+        upNextCtrl.restoreFromCancelledExternal(preRows, sel);
+      },
+      onMove: () => {},
+      onMoveGroup: () => {},
+    });
+
+    upNextCtrl = new QueueDragController({
+      initialRows: upNext,
+      selection: upNextHandle,
+      getRows: () => upNext,
+      getRowsContainer: () => upNextEl,
+      allowSingleRow: true,
+      shouldCrossTop: (cardCenterY) => cardCenterY < upNextDividerTop,
+      onCrossTop: (transfer) => queueCtrl.adoptExternalDrag(transfer, true),
+      onMove: (from, to) => upNextMoves.push([from, to]),
+      onMoveGroup: () => {},
+    });
+
+    // 1. Reorder within Up Next without crossing into Queue.
+    upNextCtrl.startDrag(
+      {
+        button: 0,
+        shiftKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        pointerId: 1,
+        clientX: 40,
+        clientY: 314,
+        stopPropagation: () => {},
+      } as unknown as PointerEvent,
+      "ytm:u2#0",
+      2,
+    );
+    upNextCtrl.onPointerMove({ clientX: 40, clientY: 206, buttons: 1 } as PointerEvent);
+    expect(upNextCtrl.dragging).toBe(true);
+    upNextCtrl.stopDrag(true);
+    expect(upNextMoves).toEqual([[2, 0]]);
+    expect(promoted).toEqual([]);
+    expect(upNextCtrl.displayRows.map((r) => r.path)).toEqual(["ytm:u2", "ytm:u0", "ytm:u1"]);
+
+    // Sync settled Up Next order.
+    upNext = [upNext[2], upNext[0], upNext[1]].map((r, i) => ({ ...r, index: i }));
+    upNextCtrl.syncRows(upNext);
+
+    // 2. Shift+select group [0, 2] and drag upward across divider into Queue slot 1.
+    upNextSelected = [0, 2];
+    upNextCtrl.startDrag(
+      {
+        button: 0,
+        shiftKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        pointerId: 2,
+        clientX: 40,
+        clientY: 314,
+        stopPropagation: () => {},
+      } as unknown as PointerEvent,
+      "ytm:u1#0",
+      2,
+    );
+    upNextCtrl.onPointerMove({ clientX: 40, clientY: 260, buttons: 1 } as PointerEvent);
+    await tick();
+    expect(upNextCtrl.dragging).toBe(true);
+    expect(upNextCtrl.activeGroupCount).toBe(2);
+
+    // Move upward across Queue threshold -> hands off directly to QueueDragController.
+    upNextCtrl.onPointerMove({ clientX: 40, clientY: 130, buttons: 1 } as PointerEvent);
+    await tick();
+    await Promise.resolve();
+    expect(upNextCtrl.dragging).toBe(false);
+    expect(queueCtrl.dragging).toBe(true);
+    expect(queueCtrl.activeGroupCount).toBe(2);
+
+    // Slide to slot 1 inside Queue (Q1 center = 80) and drop.
+    queueCtrl.onPointerMove({ clientX: 40, clientY: 80, buttons: 1 } as PointerEvent);
+    queueCtrl.stopDrag(true);
+
+    expect(promoted).toEqual([{ indices: [0, 2], to: 1 }]);
+    expect(upNextSelected).toEqual([]);
+    expect(upNextCtrl.displayRows.map((r) => r.path)).toEqual(["ytm:u0"]);
+    expect(queueCtrl.displayRows.map((r) => r.path)).toEqual([
+      "/m/q0.flac",
+      "ytm:u2",
+      "ytm:u1",
+      "/m/q1.flac",
+    ]);
+
+    // Stale snapshots before backend completes keep optimistic Queue order and clear after matching.
+    queueCtrl.syncRows(queue.map((r) => ({ ...r })));
+    expect(queueCtrl.displayRows.map((r) => r.path)).toEqual([
+      "/m/q0.flac",
+      "ytm:u2",
+      "ytm:u1",
+      "/m/q1.flac",
+    ]);
+
+    // 3. Returning back down from Queue restores Up Next and cancelling recovers pre-drag state.
+    upNext = [{ ...upNext[1], index: 0 }];
+    upNextCtrl.syncRows(upNext);
+    queue = queueCtrl.displayRows;
+    queueCtrl.syncRows(queue);
+
+    upNextSelected = [0];
+    upNextCtrl.startDrag(
+      {
+        button: 0,
+        shiftKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        pointerId: 3,
+        clientX: 40,
+        clientY: 206,
+        stopPropagation: () => {},
+      } as unknown as PointerEvent,
+      "ytm:u0#0",
+      0,
+    );
+    upNextCtrl.onPointerMove({ clientX: 40, clientY: 120, buttons: 1 } as PointerEvent);
+    await tick();
+    await Promise.resolve();
+    expect(queueCtrl.dragging).toBe(true);
+    queueCtrl.stopDrag(false);
+    expect(upNextCtrl.displayRows.map((r) => r.path)).toEqual(["ytm:u0"]);
+    expect(upNextCommitted?.indices).toEqual([0]);
+
+    queueCtrl.cleanup();
+    upNextCtrl.cleanup();
   });
 
   it("matches AlbumPlayerQueue slide-out panel, spacing, cover bars, marquee, and slim scrollbar in QueueWindow", () => {

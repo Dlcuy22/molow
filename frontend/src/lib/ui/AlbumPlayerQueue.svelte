@@ -6,6 +6,7 @@
   import type { QueueRow } from "../../../bindings/github.com/dlcuy22/molow/backend/models";
   import Cover from "./Cover.svelte";
   import CoverBars from "./CoverBars.svelte";
+  import LoadingSpinner from "./LoadingSpinner.svelte";
   import Marquee from "./Marquee.svelte";
   import ScrollBar from "./ScrollBar.svelte";
   import { computeVirtualRange, QUEUE_ROW_STEP, rowScrollTopForCenter, type VirtualRange } from "./album-player-queue";
@@ -13,7 +14,7 @@
   import { isLiked } from "../library";
   import { QueueDragController } from "./queue-drag.svelte";
   import { acquireGrabCursor } from "./grab-cursor";
-  import { reorderFlip } from "./vertical-reorder";
+  import { prefersReducedMotion, queueRowKeys, reorderFlip } from "./vertical-reorder";
 
   let {
     open = false,
@@ -30,6 +31,9 @@
     translucentBg = false,
     onplay = (_index: number) => {},
     onplayUpNext = (_index: number) => {},
+    onpromoteUpNext = (_indices: number[], _to: number) => {},
+    onmoveUpNext = (_from: number, _to: number) => {},
+    onmoveUpNextGroup = (_indices: number[], _to: number) => {},
     onmove = (_from: number, _to: number) => {},
     onmoveGroup = (_indices: number[], _to: number) => {},
     onremoveGroup = (_indices: number[]) => {},
@@ -51,6 +55,9 @@
     translucentBg?: boolean;
     onplay?: (index: number) => void;
     onplayUpNext?: (index: number) => void;
+    onpromoteUpNext?: (indices: number[], to: number) => void;
+    onmoveUpNext?: (from: number, to: number) => void;
+    onmoveUpNextGroup?: (indices: number[], to: number) => void;
     onmove?: (from: number, to: number) => void;
     onmoveGroup?: (indices: number[], to: number) => void;
     onremoveGroup?: (indices: number[]) => void;
@@ -60,22 +67,33 @@
   } = $props();
 
   const EXIT_FALLBACK_MS = 200;
+  const SINGLE_PLAY_OUT_MS = 140;
   const listFade = [
     "-webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 96px), transparent 100%)",
     "mask-image: linear-gradient(to bottom, #000 calc(100% - 96px), transparent 100%)",
   ].join("; ");
 
   const selection = new TrackSelectionHandle();
+  const upNextSelection = new TrackSelectionHandle();
   let rendered = $state(untrack(() => open));
   let animating = $state(false);
   let paneEl: HTMLElement | undefined = $state();
   let listEl: HTMLDivElement | undefined = $state();
   let queueRowsEl: HTMLDivElement | undefined = $state();
+  let upNextSectionEl: HTMLElement | undefined = $state();
+  let upNextRowsEl: HTMLDivElement | undefined = $state();
   let lastOpen = untrack(() => open);
   let wasOpen = false;
   let range = $state<VirtualRange>(computeVirtualRange(untrack(() => rows.length), 0, 0));
 
-  const drag = new QueueDragController({
+  let departingUpNextKey = $state<string | null>(null);
+  let enteringQueueKey = $state<string | null>(null);
+  let pendingEnterQueue: { path: string; baselineLen: number; token: number } | null = null;
+  let playAnimToken = 0;
+  let singlePlayTimer: ReturnType<typeof setTimeout> | undefined;
+  let playCleanupTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const drag: QueueDragController = new QueueDragController({
     initialRows: untrack(() => rows),
     selection,
     getRows: () => rows,
@@ -88,8 +106,41 @@
       }
       range = computeVirtualRange(collapsedLen, listEl?.scrollTop ?? 0, listEl?.clientHeight ?? 0);
     },
+    onBeforeAdoptExternal: (newLen) => {
+      if (range.end < newLen) {
+        range = { ...range, end: newLen, bottomPad: 0 };
+      }
+    },
+    shouldCrossBottom: (cardCenterY) => {
+      const top = upNextSectionEl?.getBoundingClientRect().top;
+      return top !== undefined && cardCenterY >= top + 14;
+    },
+    onCrossBottom: (transfer) => upNextDrag.adoptExternalDrag(transfer, false),
+    onPromoteExternal: (sourceIndices, to) => {
+      upNextSelection.clear();
+      upNextDrag.confirmExternalRemoval();
+      onpromoteUpNext(sourceIndices, to);
+    },
+    onCancelExternal: (preSourceRows, selectedIndices) => {
+      upNextDrag.restoreFromCancelledExternal(preSourceRows, selectedIndices);
+    },
     onMove: (from, to) => onmove(from, to),
     onMoveGroup: (indices, to) => onmoveGroup(indices, to),
+  });
+
+  const upNextDrag: QueueDragController = new QueueDragController({
+    initialRows: untrack(() => upNext),
+    selection: upNextSelection,
+    getRows: () => upNext,
+    getRowsContainer: () => upNextRowsEl,
+    allowSingleRow: true,
+    shouldCrossTop: (cardCenterY) => {
+      const top = upNextSectionEl?.getBoundingClientRect().top;
+      return top !== undefined && cardCenterY < top;
+    },
+    onCrossTop: (transfer) => drag.adoptExternalDrag(transfer, true),
+    onMove: (from, to) => onmoveUpNext(from, to),
+    onMoveGroup: (indices, to) => onmoveUpNextGroup(indices, to),
   });
 
   const visibleRows = $derived(drag.displayRows.slice(range.start, range.end));
@@ -99,17 +150,103 @@
   });
 
   $effect(() => {
-    if (drag.dragging) {
+    upNextDrag.syncRows(upNext);
+  });
+
+  function clearSinglePlayState() {
+    clearTimeout(singlePlayTimer);
+    clearTimeout(playCleanupTimer);
+    singlePlayTimer = undefined;
+    playCleanupTimer = undefined;
+    departingUpNextKey = null;
+    enteringQueueKey = null;
+    pendingEnterQueue = null;
+  }
+
+  function triggerPlayUpNext(listIdx: number) {
+    const row = upNextDrag.displayRows[listIdx];
+    const key = upNextDrag.keyList[listIdx];
+    if (!row || !key) {
+      return;
+    }
+    if (prefersReducedMotion()) {
+      onplayUpNext(row.index);
+      return;
+    }
+    if (departingUpNextKey === key) {
+      return;
+    }
+    clearSinglePlayState();
+    const token = ++playAnimToken;
+    const targetBackendIndex = row.index;
+    const targetPath = row.path;
+    const baselineLen = drag.displayRows.length;
+    departingUpNextKey = key;
+    pendingEnterQueue = { path: targetPath, baselineLen, token };
+
+    singlePlayTimer = setTimeout(() => {
+      singlePlayTimer = undefined;
+      if (token !== playAnimToken) {
+        return;
+      }
+      onplayUpNext(targetBackendIndex);
+      playCleanupTimer = setTimeout(() => {
+        if (token === playAnimToken) {
+          departingUpNextKey = null;
+          pendingEnterQueue = null;
+          enteringQueueKey = null;
+        }
+      }, 800);
+    }, SINGLE_PLAY_OUT_MS);
+  }
+
+  $effect(() => {
+    const keys = upNextDrag.keyList;
+    if (departingUpNextKey && !keys.includes(departingUpNextKey)) {
+      departingUpNextKey = null;
+    }
+  });
+
+  $effect(() => {
+    const currentRows = drag.displayRows;
+    const pending = pendingEnterQueue;
+    if (!pending) {
+      return;
+    }
+    const lastIdx = currentRows.length - 1;
+    if (
+      lastIdx >= 0 &&
+      currentRows.length > pending.baselineLen &&
+      currentRows[lastIdx]?.path === pending.path
+    ) {
+      enteringQueueKey = queueRowKeys(currentRows)[lastIdx] ?? null;
+      pendingEnterQueue = null;
+    }
+  });
+
+  $effect(() => {
+    if (drag.dragging || upNextDrag.dragging) {
       return acquireGrabCursor();
     }
   });
 
   onDestroy(() => {
+    clearSinglePlayState();
     drag.cleanup();
+    upNextDrag.cleanup();
   });
 
   function rowFlip(node: Element, animation: { from: DOMRect; to: DOMRect }) {
     return reorderFlip(node, animation, drag.dragging || drag.merging, drag.merging ? 160 : 250);
+  }
+
+  function upNextFlip(node: Element, animation: { from: DOMRect; to: DOMRect }) {
+    return reorderFlip(
+      node,
+      animation,
+      upNextDrag.dragging || upNextDrag.merging,
+      upNextDrag.merging ? 160 : 250,
+    );
   }
 
   function syncRange(total: number) {
@@ -184,6 +321,8 @@
       rendered = true;
     } else {
       selection.clear();
+      upNextSelection.clear();
+      clearSinglePlayState();
       if (rendered) {
         if (
           reduced ||
@@ -278,10 +417,22 @@
 </script>
 
 <svelte:window
-  onpointermove={(e) => drag.onPointerMove(e)}
-  onpointerup={() => drag.stopDrag(true)}
-  onpointercancel={() => drag.stopDrag(false)}
-  onblur={() => drag.stopDrag(false)}
+  onpointermove={(e) => {
+    drag.onPointerMove(e);
+    upNextDrag.onPointerMove(e);
+  }}
+  onpointerup={() => {
+    drag.stopDrag(true);
+    upNextDrag.stopDrag(true);
+  }}
+  onpointercancel={() => {
+    drag.stopDrag(false);
+    upNextDrag.stopDrag(false);
+  }}
+  onblur={() => {
+    drag.stopDrag(false);
+    upNextDrag.stopDrag(false);
+  }}
 />
 
 {#if rendered}
@@ -331,7 +482,10 @@
         bind:this={listEl}
         class="queue-scroll scroll-none h-full overflow-y-auto overscroll-contain pr-5"
         style={fadeBottom ? listFade : ""}
-        onscroll={() => drag.onListScroll()}
+        onscroll={() => {
+          drag.onListScroll();
+          upNextDrag.onListScroll();
+        }}
       >
         {#if drag.displayRows.length === 0}
           <p class="px-2 pt-2 text-[12px] text-fg/50">Nothing in the queue.</p>
@@ -384,107 +538,123 @@
             </span>
           {/snippet}
 
-          <div
-            bind:this={queueRowsEl}
-            use:trackList={{
-              scope: "queue",
-              rows: drag.displayRows,
-              play: onplay,
-              removeFromQueue: onremoveGroup,
-              shiftDrag: true,
-              shouldIgnoreClick: drag.shouldIgnoreClick,
-              menuVariant: "translucent",
-              handle: selection,
-              scroller: listEl,
-            }}
-            role="list"
-            class="relative flex flex-col gap-0.5 select-none"
-            style="padding-top: {range.topPad}px; padding-bottom: {range.bottomPad}px;"
-            onlostpointercapture={() => drag.onLostPointerCapture()}
-          >
-            {#each visibleRows as row, localIdx (drag.keyList[range.start + localIdx])}
-              {@const key = drag.keyList[range.start + localIdx]}
-              {@const fullIdx = range.start + localIdx}
-              {@const isDragging = drag.draggingKey === key}
-              {@const isPressed = drag.pressedKey === key}
-              {@const isActive = row.active}
-              {@const label = row.title || row.name}
-              <div
-                animate:rowFlip
-                role="listitem"
-                data-drag-key={key}
-                data-dragging={isDragging ? "true" : undefined}
-                data-merging-target={drag.mergingKey === key ? "true" : undefined}
-                class="queue-row group/row relative flex h-[52px] w-full shrink-0 touch-none items-center gap-2.5 rounded-lg px-2 {isDragging
-                  ? 'z-10 cursor-grabbing bg-fg/[0.16]' + (drag.activeGroupCount > 1 ? ' ring-1 ring-fg/15' : '')
-                  : isActive
-                    ? 'bg-fg/[0.08]'
-                    : 'hover:bg-fg/[0.08]'}"
-                style={isDragging
-                  ? `transform: translate3d(0, ${drag.dragTranslateY}px, 0) scale(1.01)`
-                  : undefined}
-                aria-current={isActive ? "true" : undefined}
-                onpointerleave={() => {
-                  if (drag.suppressHoverPath === row.path) {
-                    drag.suppressHoverPath = null;
-                  }
-                }}
-                onpointerdown={(e) => drag.startDrag(e, key, fullIdx)}
-                oncontextmenu={(e) => openRowMenu(e, row, "queueTrack", fullIdx)}
-                data-track-index={fullIdx}
-              >
-                <button
-                  type="button"
-                  data-pick
-                  data-play
-                  class="relative shrink-0 touch-none rounded-[6px] transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {isDragging
-                    ? 'cursor-grabbing'
-                    : 'cursor-pointer'} {isPressed ? 'scale-[0.96]' : ''}"
-                  aria-label="Click to play or drag to reorder {label}, position {fullIdx + 1} of {drag.displayRows.length}."
-                  title="Click to play, hold & drag to reorder"
+          {#if drag.displayRows.length > 0}
+            <div
+              bind:this={queueRowsEl}
+              use:trackList={{
+                scope: "queue",
+                rows: drag.displayRows,
+                play: onplay,
+                removeFromQueue: onremoveGroup,
+                shiftDrag: true,
+                shouldIgnoreClick: drag.shouldIgnoreClick,
+                menuVariant: "translucent",
+                handle: selection,
+                scroller: listEl,
+              }}
+              role="list"
+              class="relative flex flex-col gap-0.5 select-none {drag.dragging ? 'z-20' : ''}"
+              style="padding-top: {range.topPad}px; padding-bottom: {range.bottomPad}px;"
+              onlostpointercapture={() => drag.onLostPointerCapture()}
+            >
+              {#each visibleRows as row, localIdx (drag.keyList[range.start + localIdx])}
+                {@const key = drag.keyList[range.start + localIdx]}
+                {@const fullIdx = range.start + localIdx}
+                {@const isDragging = drag.draggingKey === key}
+                {@const isPressed = drag.pressedKey === key}
+                {@const isActive = row.active}
+                {@const label = row.title || row.name}
+                <div
+                  animate:rowFlip
+                  role="listitem"
+                  data-drag-key={key}
+                  data-dragging={isDragging ? "true" : undefined}
+                  data-merging-target={drag.mergingKey === key ? "true" : undefined}
+                  data-enter-anim={enteringQueueKey === key ? "true" : undefined}
+                  class="queue-row group/row relative flex h-[52px] w-full shrink-0 touch-none items-center gap-2.5 rounded-lg px-2 {isDragging
+                    ? 'z-10 cursor-grabbing bg-fg/[0.16]' + (drag.activeGroupCount > 1 ? ' ring-1 ring-fg/15' : '')
+                    : isActive
+                      ? 'bg-fg/[0.08]'
+                      : 'hover:bg-fg/[0.08]'} {enteringQueueKey === key ? 'queue-row-enter' : ''}"
+                  style={isDragging
+                    ? `transform: translate3d(0, ${drag.dragTranslateY}px, 0) scale(1.01)`
+                    : undefined}
+                  aria-current={isActive ? "true" : undefined}
+                  onanimationend={(e) => {
+                    if (
+                      e.target === e.currentTarget &&
+                      e.animationName === "queue-pop-in" &&
+                      enteringQueueKey === key
+                    ) {
+                      enteringQueueKey = null;
+                    }
+                  }}
+                  onpointerleave={() => {
+                    if (drag.suppressHoverPath === row.path) {
+                      drag.suppressHoverPath = null;
+                    }
+                  }}
+                  onpointerdown={(e) => drag.startDrag(e, key, fullIdx)}
+                  oncontextmenu={(e) => openRowMenu(e, row, "queueTrack", fullIdx)}
+                  data-track-index={fullIdx}
                 >
-                  <Cover id={row.coverId} path={row.path} size={40} radius={6} />
-                  {#if isActive && showCoverBars}
+                  <button
+                    type="button"
+                    data-pick
+                    data-play
+                    class="relative shrink-0 touch-none rounded-[6px] transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {isDragging
+                      ? 'cursor-grabbing'
+                      : 'cursor-pointer'} {isPressed ? 'scale-[0.96]' : ''}"
+                    aria-label="Click to play or drag to reorder {label}, position {fullIdx + 1} of {drag.displayRows.length}."
+                    title="Click to play, hold & drag to reorder"
+                  >
+                    <Cover id={row.coverId} path={row.path} size={40} radius={6} />
+                    {#if isActive && showCoverBars}
+                      <span
+                        class="pointer-events-none absolute inset-0 grid place-items-center rounded-[6px] text-white"
+                        aria-hidden="true"
+                      >
+                        {#if playing}
+                          <CoverBars {playing} useSpectrum={useSpectrumBars} />
+                        {/if}
+                      </span>
+                    {:else if !isActive && !drag.dragging && drag.suppressHoverPath !== row.path}
+                      <span
+                        class="pointer-events-none absolute inset-0 grid place-items-center rounded-[6px] bg-black/45 opacity-0 transition-opacity duration-150 group-hover/row:opacity-100"
+                        aria-hidden="true"
+                      >
+                        <Play size="14" weight="fill" class="text-white" />
+                      </span>
+                    {/if}
+                  </button>
+
+                  <button
+                    type="button"
+                    class="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {isDragging
+                      ? 'cursor-grabbing'
+                      : 'cursor-pointer'}"
+                    data-pick
+                    data-play
+                  >
+                    {@render trackContent(row, isActive)}
+                  </button>
+                  {#if isDragging && drag.activeGroupCount > 1}
                     <span
-                      class="pointer-events-none absolute inset-0 grid place-items-center rounded-[6px] text-white"
-                      aria-hidden="true"
+                      class="shrink-0 rounded-full bg-fg/14 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-fg/90"
                     >
-                      {#if playing}
-                        <CoverBars {playing} useSpectrum={useSpectrumBars} />
-                      {/if}
-                    </span>
-                  {:else if !isActive && !drag.dragging && drag.suppressHoverPath !== row.path}
-                    <span
-                      class="pointer-events-none absolute inset-0 grid place-items-center rounded-[6px] bg-black/45 opacity-0 transition-opacity duration-150 group-hover/row:opacity-100"
-                      aria-hidden="true"
-                    >
-                      <Play size="14" weight="fill" class="text-white" />
+                      {drag.activeGroupCount} tracks
                     </span>
                   {/if}
-                </button>
+                </div>
+              {/each}
+            </div>
+          {/if}
 
-                <button
-                  type="button"
-                  class="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {isDragging
-                    ? 'cursor-grabbing'
-                    : 'cursor-pointer'}"
-                  data-pick
-                  data-play
-                >
-                  {@render trackContent(row, isActive)}
-                </button>
-                {#if isDragging && drag.activeGroupCount > 1}
-                  <span
-                    class="shrink-0 rounded-full bg-fg/14 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-fg/90"
-                  >
-                    {drag.activeGroupCount} tracks
-                  </span>
-                {/if}
-              </div>
-            {/each}
-          </div>
-
-          <section class="mt-4 flex flex-col gap-1.5" aria-label="Up Next">
+          <section
+            bind:this={upNextSectionEl}
+            class="mt-4 flex flex-col gap-1.5"
+            aria-label="Up Next"
+          >
             <h3 class="px-2 font-display text-[17px] font-bold tracking-tight text-fg">
               Up Next
             </h3>
@@ -510,36 +680,102 @@
               </span>
             </label>
             {#if !autoMixDisabled}
-              {#if upNext.length > 0}
+              {#if upNextDrag.displayRows.length > 0 || upNextDrag.isGestureActive}
                 <div
-                  class="flex flex-col gap-0.5 pt-0.5"
+                  bind:this={upNextRowsEl}
+                  role="list"
+                  class="relative flex flex-col gap-0.5 pt-0.5 select-none {upNextDrag.dragging ? 'z-20' : ''}"
+                  onlostpointercapture={() => upNextDrag.onLostPointerCapture()}
                   use:trackList={{
                     scope: "upNext",
-                    rows: upNext,
-                    play: (i) => onplayUpNext(upNext[i].index),
+                    rows: upNextDrag.displayRows,
+                    play: (i) => triggerPlayUpNext(i),
                     shiftDrag: true,
+                    shouldIgnoreClick: upNextDrag.shouldIgnoreClick,
                     menuVariant: "translucent",
+                    handle: upNextSelection,
                     scroller: listEl,
                   }}
                 >
-                  {#each upNext as row, i (row.index + ":" + row.path)}
-                    <button
-                      type="button"
-                      class="flex h-[52px] w-full shrink-0 cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left transition-colors hover:bg-fg/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                  {#each upNextDrag.displayRows as row, i (upNextDrag.keyList[i])}
+                    {@const key = upNextDrag.keyList[i]}
+                    {@const isDragging = upNextDrag.draggingKey === key}
+                    {@const isPressed = upNextDrag.pressedKey === key}
+                    {@const isDeparting = departingUpNextKey === key}
+                    {@const label = row.title || row.name}
+                    <div
+                      animate:upNextFlip
+                      role="listitem"
+                      data-drag-key={key}
+                      data-dragging={isDragging ? "true" : undefined}
+                      data-merging-target={upNextDrag.mergingKey === key ? "true" : undefined}
+                      data-departing={isDeparting ? "true" : undefined}
                       data-track-index={i}
-                      data-pick
-                      data-play
-                      oncontextmenu={(e) => openRowMenu(e, row, "upNextTrack")}
+                      class="queue-row group/row relative flex h-[52px] w-full shrink-0 touch-none items-center gap-2.5 rounded-lg px-2 {isDragging
+                        ? 'z-10 cursor-grabbing bg-fg/[0.16]' + (upNextDrag.activeGroupCount > 1 ? ' ring-1 ring-fg/15' : '')
+                        : 'hover:bg-fg/[0.08]'} {isDeparting
+                        ? 'upnext-row-depart pointer-events-none'
+                        : ''}"
+                      style={isDragging
+                        ? `transform: translate3d(0, ${upNextDrag.dragTranslateY}px, 0) scale(1.01)`
+                        : undefined}
+                      onpointerleave={() => {
+                        if (upNextDrag.suppressHoverPath === row.path) {
+                          upNextDrag.suppressHoverPath = null;
+                        }
+                      }}
+                      onpointerdown={(e) => upNextDrag.startDrag(e, key, i)}
+                      oncontextmenu={(e) => openRowMenu(e, row, "upNextTrack", row.index)}
                     >
-                      <span class="relative shrink-0">
+                      <button
+                        type="button"
+                        data-pick
+                        data-play
+                        class="relative shrink-0 touch-none rounded-[6px] transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {isDragging
+                          ? 'cursor-grabbing'
+                          : 'cursor-pointer'} {isPressed ? 'scale-[0.96]' : ''}"
+                        aria-label="Click to play or drag to reorder {label}, position {i + 1} of {upNextDrag.displayRows.length}."
+                        title="Click to play, hold & drag to reorder or move into queue"
+                      >
                         <Cover id={row.coverId} path={row.path} size={40} radius={6} />
-                      </span>
-                      {@render trackContent(row, false)}
-                    </button>
+                        {#if !upNextDrag.dragging && upNextDrag.suppressHoverPath !== row.path}
+                          <span
+                            class="pointer-events-none absolute inset-0 grid place-items-center rounded-[6px] bg-black/45 opacity-0 transition-opacity duration-150 group-hover/row:opacity-100"
+                            aria-hidden="true"
+                          >
+                            <Play size="14" weight="fill" class="text-white" />
+                          </span>
+                        {/if}
+                      </button>
+
+                      <button
+                        type="button"
+                        class="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {isDragging
+                          ? 'cursor-grabbing'
+                          : 'cursor-pointer'}"
+                        data-pick
+                        data-play
+                      >
+                        {@render trackContent(row, false)}
+                      </button>
+                      {#if isDragging && upNextDrag.activeGroupCount > 1}
+                        <span
+                          class="shrink-0 rounded-full bg-fg/14 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-fg/90"
+                        >
+                          {upNextDrag.activeGroupCount} tracks
+                        </span>
+                      {/if}
+                    </div>
                   {/each}
                 </div>
               {:else if autoMixLoading}
-                <p class="px-2 py-1.5 text-[12px] text-fg/50">Loading suggestions...</p>
+                <div
+                  class="flex items-center justify-center px-2 py-2.5 text-fg/70"
+                  role="status"
+                  aria-live="polite"
+                >
+                  <LoadingSpinner inline size={16} label={"Loading suggestions ../\\.."} />
+                </div>
               {/if}
             {/if}
           </section>
@@ -550,7 +786,7 @@
         target={listEl}
         controlsId="album-player-queue-list"
         label="Queue scroll"
-        contentKey={`${drag.displayRows.length}:${upNext.length}:${autoMixDisabled}`}
+        contentKey={`${drag.displayRows.length}:${upNextDrag.displayRows.length}:${autoMixDisabled}`}
       />
     </div>
   </aside>
@@ -599,6 +835,38 @@
     transition: background-color var(--dur-fast) ease;
   }
 
+  .upnext-row-depart {
+    transform-origin: center;
+    animation: upnext-pop-out 140ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+
+  .queue-row-enter {
+    transform-origin: center;
+    animation: queue-pop-in 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  @keyframes upnext-pop-out {
+    from {
+      transform: scale(1);
+      opacity: 1;
+    }
+    to {
+      transform: scale(0.84);
+      opacity: 0;
+    }
+  }
+
+  @keyframes queue-pop-in {
+    from {
+      transform: scale(0.84);
+      opacity: 0;
+    }
+    to {
+      transform: scale(1);
+      opacity: 1;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .queue-pane {
       transition: none;
@@ -608,6 +876,10 @@
     }
     .queue-row:not([data-dragging="true"]) {
       transition: none;
+    }
+    .upnext-row-depart,
+    .queue-row-enter {
+      animation: none;
     }
   }
 </style>

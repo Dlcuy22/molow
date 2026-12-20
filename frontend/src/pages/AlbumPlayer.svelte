@@ -1757,6 +1757,9 @@ import { showShuffleToast } from "../lib/shuffle";
     translucentBg={videoFullscreen}
     onplay={(i) => commands.playIndex(i)}
     onplayUpNext={(i) => commands.playUpNext(i)}
+    onpromoteUpNext={(indices, to) => commands.promoteUpNextIndices(indices, to)}
+    onmoveUpNext={(from, to) => commands.moveUpNext(from, to)}
+    onmoveUpNextGroup={(indices, to) => commands.moveUpNextIndices(indices, to)}
     onmove={(from, to) => commands.moveQueue(from, to)}
     onmoveGroup={(indices, to) => commands.moveQueueIndices(indices, to)}
     onremoveGroup={(indices) => commands.removeQueueIndices(indices)}

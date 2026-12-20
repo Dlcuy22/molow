@@ -393,6 +393,7 @@ export function stepSlotDrag(
   session: VerticalDragSession,
   currentSlotIdx: number,
   clientY: number,
+  bounds?: { unclampedTop?: boolean; unclampedBottom?: boolean },
 ): { targetIdx: number; translateY: number } {
   const { slots, grabOffsetY, height } = session;
   session.movedPx = Math.max(session.movedPx, Math.abs(clientY - session.startY));
@@ -401,7 +402,13 @@ export function stepSlotDrag(
   }
   const minTop = slots[0].top - 6;
   const maxTop = slots[slots.length - 1].top + 6;
-  const desiredTop = Math.max(minTop, Math.min(maxTop, clientY - grabOffsetY));
+  let desiredTop = clientY - grabOffsetY;
+  if (!bounds?.unclampedTop) {
+    desiredTop = Math.max(minTop, desiredTop);
+  }
+  if (!bounds?.unclampedBottom) {
+    desiredTop = Math.min(maxTop, desiredTop);
+  }
   const desiredCenter = desiredTop + height / 2;
 
   let bestIdx = 0;
@@ -459,4 +466,112 @@ export function reorderFlip(
     // Omit Svelte flip()'s computed transform prefix so rapid back-to-back swaps never compound mid-flight offsets.
     css: (_t, u) => `transform: translate3d(0, ${u * dy}px, 0);`,
   };
+}
+
+export interface CapturedMergeGhost {
+  clone: HTMLElement;
+  rect: DOMRect;
+}
+
+/** Clones non-grabbed selected rows so they can animate collapsing into the dragged slot. */
+export function captureMergeGhosts(
+  container: HTMLElement,
+  grabbedKey: string,
+  heldKeys: readonly string[],
+): CapturedMergeGhost[] {
+  if (
+    prefersReducedMotion() ||
+    typeof HTMLElement === "undefined" ||
+    typeof container.appendChild !== "function" ||
+    typeof container.getBoundingClientRect !== "function"
+  ) {
+    return [];
+  }
+  const heldSet = new Set(heldKeys);
+  const out: CapturedMergeGhost[] = [];
+  for (const el of container.querySelectorAll<HTMLElement>(":scope > div[data-drag-key]")) {
+    const rowKey = el.dataset.dragKey ?? "";
+    if (!rowKey || rowKey === grabbedKey || !heldSet.has(rowKey)) {
+      continue;
+    }
+    if (typeof el.cloneNode !== "function" || typeof el.getBoundingClientRect !== "function") {
+      continue;
+    }
+    const clone = el.cloneNode(true) as HTMLElement;
+    clone.removeAttribute("data-drag-key");
+    clone.removeAttribute("data-track-index");
+    clone.removeAttribute("data-dragging");
+    clone.removeAttribute("data-merging-target");
+    clone.removeAttribute("data-picked");
+    clone.setAttribute("aria-hidden", "true");
+    clone
+      .querySelectorAll?.("[data-pick],[data-play],[data-drag-key],[data-track-index]")
+      .forEach((node) => {
+        node.removeAttribute("data-pick");
+        node.removeAttribute("data-play");
+        node.removeAttribute("data-drag-key");
+        node.removeAttribute("data-track-index");
+      });
+    clone.querySelectorAll?.("button,[tabindex]").forEach((node) => {
+      (node as HTMLElement).tabIndex = -1;
+    });
+    out.push({ clone, rect: el.getBoundingClientRect() });
+  }
+  return out;
+}
+
+/** Slides cloned sibling rows into targetViewportTop and removes them after the collapse animation. */
+export function playMergeGhosts(
+  container: HTMLElement,
+  ghosts: readonly CapturedMergeGhost[],
+  targetViewportTop: number,
+  activeGhosts: HTMLElement[],
+): void {
+  clearMergeGhosts(activeGhosts);
+  if (ghosts.length === 0) {
+    return;
+  }
+  const containerRect = container.getBoundingClientRect();
+  for (const { clone, rect } of ghosts) {
+    clone.style.position = "absolute";
+    clone.style.left = `${rect.left - containerRect.left}px`;
+    clone.style.top = `${rect.top - containerRect.top}px`;
+    clone.style.width = `${rect.width}px`;
+    clone.style.height = `${rect.height}px`;
+    clone.style.zIndex = "9";
+    clone.style.pointerEvents = "none";
+    clone.style.margin = "0";
+    container.appendChild(clone);
+    if (typeof clone.animate !== "function") {
+      clone.remove();
+      continue;
+    }
+    activeGhosts.push(clone);
+    const dy = targetViewportTop - rect.top;
+    const anim = clone.animate(
+      [
+        { transform: "translate3d(0, 0, 0) scale(1)", opacity: 0.92 },
+        { transform: `translate3d(0, ${dy}px, 0) scale(0.96)`, opacity: 0 },
+      ],
+      { duration: 160, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "forwards" },
+    );
+    anim.onfinish = () => {
+      clone.remove();
+      const idx = activeGhosts.indexOf(clone);
+      if (idx >= 0) {
+        activeGhosts.splice(idx, 1);
+      }
+    };
+  }
+}
+
+/** Cancels and removes any in-flight merge ghost elements. */
+export function clearMergeGhosts(activeGhosts: HTMLElement[]): void {
+  for (const ghost of activeGhosts) {
+    for (const anim of ghost.getAnimations?.() ?? []) {
+      anim.cancel();
+    }
+    ghost.remove();
+  }
+  activeGhosts.length = 0;
 }

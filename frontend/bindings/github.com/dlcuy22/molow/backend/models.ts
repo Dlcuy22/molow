@@ -633,6 +633,7 @@ export interface UpdateAvailableInfo {
  */
 export interface UpdateStatus {
     "enabled": boolean;
+    "installMethod"?: string;
     "state": string;
     "currentVersion": string;
     "availableVersion": string;

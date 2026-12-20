@@ -43,6 +43,43 @@ func TestUpdateAssetMatcherPicksAppBinary(t *testing.T) {
 	}
 }
 
+func TestUpdateAssetMatcherForMethodLinuxPackages(t *testing.T) {
+	assets := []github.ReleaseAsset{
+		{Name: "molow-linux-amd64-0.10.0-dev.70"},
+		{Name: "molow-0.10.0-dev.70-amd64.deb"},
+		{Name: "molow-0.10.0-dev.70-arm64.deb"},
+		{Name: "molow-0.10.0-dev.70-x86_64.rpm"},
+		{Name: "molow-0.10.0-dev.70-aarch64.rpm"},
+		{Name: "molow-0.10.0-dev.70-x86_64.pkg.tar.zst"},
+		{Name: "molow-0.10.0-dev.70-x86_64.AppImage"},
+		{Name: "SHA256SUMS"},
+	}
+
+	cases := []struct {
+		method string
+		arch   string
+		want   string
+	}{
+		{method: "deb", arch: "amd64", want: "molow-0.10.0-dev.70-amd64.deb"},
+		{method: "deb", arch: "arm64", want: "molow-0.10.0-dev.70-arm64.deb"},
+		{method: "rpm", arch: "amd64", want: "molow-0.10.0-dev.70-x86_64.rpm"},
+		{method: "rpm", arch: "arm64", want: "molow-0.10.0-dev.70-aarch64.rpm"},
+		{method: "arch", arch: "amd64", want: "molow-0.10.0-dev.70-x86_64.pkg.tar.zst"},
+		{method: "", arch: "amd64", want: "molow-linux-amd64-0.10.0-dev.70"},
+	}
+
+	for _, tc := range cases {
+		idx := updateAssetMatcherForMethod(tc.method, updater.CheckRequest{Platform: "linux", Arch: tc.arch}, assets)
+		if idx < 0 || assets[idx].Name != tc.want {
+			t.Fatalf("method=%q arch=%q picked idx=%d (%v), want %q", tc.method, tc.arch, idx, assets, tc.want)
+		}
+	}
+
+	if got := updateAssetMatcherForMethod("arch", updater.CheckRequest{Platform: "linux", Arch: "arm64"}, assets); got != -1 {
+		t.Fatalf("missing arm64 pkg.tar.zst picked %d, want -1", got)
+	}
+}
+
 func TestApplyPendingSimpleUpdateReplacesSibling(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "molow-simple.exe")

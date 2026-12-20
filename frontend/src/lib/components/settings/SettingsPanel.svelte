@@ -638,10 +638,14 @@
       case "verifying":
       case "installing":
         return "Downloading update…";
-      case "available":
-        return `Nightly ${updateStatus.availableVersion} is available.`;
+      case "available": {
+        const pkg = updateStatus.installMethod ? ` (${updateStatus.installMethod})` : "";
+        return `Nightly ${updateStatus.availableVersion} is available${pkg}.`;
+      }
       case "ready":
-        return "Update ready — restart to apply.";
+        return updateStatus.installMethod
+          ? "Update downloaded. Press Install & restart to apply."
+          : "Update ready. Restart to apply.";
       case "error":
         return "The last update attempt failed.";
       default: {
@@ -1641,10 +1645,14 @@
                     {:else if !updateStatus.enabled}
                       <span class="text-sm text-muted">Unavailable</span>
                     {:else if updateStatus.state === "ready"}
-                      <Button label="Restart & apply" busyLabel="Restarting" onclick={restartNow} />
+                      {#if updateStatus.installMethod}
+                        <Button label="Install & restart" busyLabel="Installing" onclick={restartNow} />
+                      {:else}
+                        <Button label="Restart & apply" busyLabel="Restarting" onclick={restartNow} />
+                      {/if}
                     {:else if updateStatus.state === "available"}
                       <div class="flex gap-2">
-                        <Button label="Install update" busyLabel="Downloading" onclick={installNow} />
+                        <Button label="Download update" busyLabel="Downloading" onclick={installNow} />
                         <Button label="Skip this version" onclick={skipNow} />
                       </div>
                     {:else if updateStatus.state === "downloading" || updateStatus.state === "verifying" || updateStatus.state === "installing"}
@@ -1657,7 +1665,7 @@
 
                 <SettingRow
                   label="Check for updates on startup"
-                  description="Look for a new nightly build when MoLow starts. Nothing downloads until you press Install update."
+                  description="Look for a new nightly build when MoLow starts. Nothing downloads until you press Download update."
                 >
                   {#snippet control()}
                     <Switch

@@ -55,6 +55,7 @@ type VersionInfo struct {
 // UpdateStatus is the About tab's snapshot of the updater.
 type UpdateStatus struct {
 	Enabled          bool      `json:"enabled"`
+	InstallMethod    string    `json:"installMethod,omitempty"`
 	State            string    `json:"state"`
 	CurrentVersion   string    `json:"currentVersion"`
 	AvailableVersion string    `json:"availableVersion"`
@@ -65,15 +66,21 @@ type UpdateStatus struct {
 
 // appUpdater caches the check result between checking and installing.
 type appUpdater struct {
-	mu      sync.Mutex
-	release *updater.Release
-	lastErr string
+	mu            sync.Mutex
+	installMethod string
+	installing    bool
+	release       *updater.Release
+	lastErr       string
 }
 
 // updateAssetMatcher picks the plain app binary out of a nightly release:
 // never the installer (humans only), never the standalone Simple UI asset
 // (staged separately as a pending update), never the sums file.
 func updateAssetMatcher(req updater.CheckRequest, assets []github.ReleaseAsset) int {
+	return updateAssetMatcherForMethod("", req, assets)
+}
+
+func updateAssetMatcherForMethod(method string, req updater.CheckRequest, assets []github.ReleaseAsset) int {
 	for i, a := range assets {
 		switch req.Platform {
 		case "windows":
@@ -81,6 +88,12 @@ func updateAssetMatcher(req updater.CheckRequest, assets []github.ReleaseAsset) 
 				return i
 			}
 		case "linux":
+			if method != "" {
+				if matchLinuxPackageAsset(a.Name, req.Arch, method) {
+					return i
+				}
+				continue
+			}
 			if strings.HasPrefix(a.Name, "molow-linux-") && !isLinuxPackageAsset(a.Name) {
 				return i
 			}
@@ -107,10 +120,13 @@ func (s *PlayerService) initUpdater(app *application.App) {
 	if isServerBuild || BuildVersion == "" {
 		return
 	}
+	method := detectLinuxInstallMethod()
 	gh, err := github.New(github.Config{
 		Repository:    updateRepo,
 		ChecksumAsset: "SHA256SUMS",
-		AssetMatcher:  updateAssetMatcher,
+		AssetMatcher: func(req updater.CheckRequest, assets []github.ReleaseAsset) int {
+			return updateAssetMatcherForMethod(method, req, assets)
+		},
 	})
 	if err != nil {
 		s.logger().Warn("update: provider", "error", err)
@@ -126,7 +142,7 @@ func (s *PlayerService) initUpdater(app *application.App) {
 
 		return
 	}
-	s.updater = &appUpdater{}
+	s.updater = &appUpdater{installMethod: method}
 
 	app.Event.On(updater.EventDownloadProgress, func(e *application.CustomEvent) {
 		p, ok := e.Data.(updater.Progress)
@@ -208,6 +224,7 @@ func (s *PlayerService) updateStatus() UpdateStatus {
 		return st
 	}
 	s.updater.mu.Lock()
+	st.InstallMethod = s.updater.installMethod
 	st.Error = s.updater.lastErr
 	if s.updater.release != nil {
 		st.AvailableVersion = s.updater.release.Version
@@ -348,6 +365,39 @@ func (s *PlayerService) RestartForUpdate() error {
 	if s.updater == nil {
 		return fmt.Errorf("updates are not available in this build")
 	}
+	app := application.Get()
+	if app == nil {
+		return fmt.Errorf("application is not running")
+	}
+
+	s.updater.mu.Lock()
+	method := s.updater.installMethod
+	if method != "" {
+		if s.updater.installing {
+			s.updater.mu.Unlock()
+			return fmt.Errorf("package installation is already in progress")
+		}
+		s.updater.installing = true
+	}
+	s.updater.mu.Unlock()
+
+	if method != "" {
+		if app.Updater.State() != updater.StateReady {
+			s.updater.mu.Lock()
+			s.updater.installing = false
+			s.updater.mu.Unlock()
+			return fmt.Errorf("update package has not been downloaded yet")
+		}
+		err := installLinuxPackageAndRestart(app, method, app.Updater.DownloadedPath())
+		if err != nil {
+			s.updater.mu.Lock()
+			s.updater.installing = false
+			s.updater.mu.Unlock()
+			return err
+		}
+		return nil
+	}
+
 	if runtime.GOOS == "windows" {
 		pending, err := pendingSimplePath()
 		if err != nil {
@@ -358,7 +408,7 @@ func (s *PlayerService) RestartForUpdate() error {
 		}
 	}
 
-	return application.Get().Updater.Restart(context.Background())
+	return app.Updater.Restart(context.Background())
 }
 
 // SkipAvailableUpdate records the checked version as skipped, in memory and

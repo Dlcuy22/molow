@@ -65,13 +65,30 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
           LINUX_ASSET="molow-linux-amd64-${FULL_VERSION}"
+          LINUX_SIMPLE_ASSET="molow-simple-linux-amd64-${FULL_VERSION}"
+          LINUX_DEB_ASSET="molow-${FULL_VERSION}-amd64.deb"
+          LINUX_RPM_ASSET="molow-${FULL_VERSION}-x86_64.rpm"
+          LINUX_ARCH_ASSET="molow-${FULL_VERSION}-x86_64.pkg.tar.zst"
+          LINUX_APPIMAGE_ASSET="molow-${FULL_VERSION}-x86_64.AppImage"
           WIN_ASSET="molow-windows-amd64-${FULL_VERSION}.exe"
           WIN_SIMPLE_ASSET="molow-simple-windows-amd64-${FULL_VERSION}.exe"
           WIN_INSTALLER_ASSET="molow-windows-amd64-${FULL_VERSION}-installer.exe"
 
           mkdir -p release
+          test -f artifacts/linux/molow
+          test -f artifacts/linux/molow-simple
+          test -f artifacts/linux/molow.deb
+          test -f artifacts/linux/molow.rpm
+          test -f artifacts/linux/molow.pkg.tar.zst
+          test -f artifacts/linux/molow-x86_64.AppImage
           mv artifacts/linux/molow "release/${LINUX_ASSET}"
-          chmod +x "release/${LINUX_ASSET}"
+          mv artifacts/linux/molow-simple "release/${LINUX_SIMPLE_ASSET}"
+          chmod +x "release/${LINUX_ASSET}" "release/${LINUX_SIMPLE_ASSET}"
+          mv artifacts/linux/molow.deb "release/${LINUX_DEB_ASSET}"
+          mv artifacts/linux/molow.rpm "release/${LINUX_RPM_ASSET}"
+          mv artifacts/linux/molow.pkg.tar.zst "release/${LINUX_ARCH_ASSET}"
+          mv artifacts/linux/molow-x86_64.AppImage "release/${LINUX_APPIMAGE_ASSET}"
+          chmod +x "release/${LINUX_APPIMAGE_ASSET}"
 
           test -f artifacts/windows/molow.exe
           test -f artifacts/windows/molow-simple.exe
@@ -80,7 +97,16 @@ jobs:
           cp artifacts/windows/molow-simple.exe "release/${WIN_SIMPLE_ASSET}"
           cp artifacts/windows/molow-amd64-installer.exe "release/${WIN_INSTALLER_ASSET}"
 
-          (cd release && sha256sum "${LINUX_ASSET}" "${WIN_ASSET}" "${WIN_SIMPLE_ASSET}" "${WIN_INSTALLER_ASSET}" > SHA256SUMS)
+          (cd release && sha256sum \
+            "${LINUX_ASSET}" \
+            "${LINUX_SIMPLE_ASSET}" \
+            "${LINUX_DEB_ASSET}" \
+            "${LINUX_RPM_ASSET}" \
+            "${LINUX_ARCH_ASSET}" \
+            "${LINUX_APPIMAGE_ASSET}" \
+            "${WIN_ASSET}" \
+            "${WIN_SIMPLE_ASSET}" \
+            "${WIN_INSTALLER_ASSET}" > SHA256SUMS)
 
           cat release/SHA256SUMS
           ls -lh release/

@@ -477,6 +477,7 @@ func (s *PlayerService) ServiceShutdown() error {
 	s.stopVideoHTTPProxy()
 	s.stopSimpleUI()
 	s.stopOverlay()
+	s.discardStagedPackage()
 
 	if s.player != nil {
 		return s.player.Close()

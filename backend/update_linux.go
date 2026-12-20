@@ -5,7 +5,6 @@ package backend
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -116,63 +115,16 @@ func linuxPackageInstallCmd(method, pkgPath string, lookPath func(string) (strin
 	return nil, fmt.Errorf("no supported package manager found for %s update", method)
 }
 
-// stageLinuxPackageForInstall copies pkgPath into /tmp with mode 0644 because
-// pkg/updater downloads into a 0700 directory that unprivileged helpers like
-// apt's _apt user cannot traverse.
-func stageLinuxPackageForInstall(src, method string) (string, func(), error) {
-	info, err := os.Stat(src)
-	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-		return "", nil, fmt.Errorf("downloaded package %q is missing or invalid", src)
-	}
-
-	ext := "." + method
-	if method == "arch" {
-		ext = ".pkg.tar.zst"
-	}
-	tmp, err := os.CreateTemp("", "molow-update-*"+ext)
-	if err != nil {
-		return "", nil, fmt.Errorf("stage package: %w", err)
-	}
-	dst := tmp.Name()
-	cleanup := func() { _ = os.Remove(dst) }
-
-	in, err := os.Open(src)
-	if err != nil {
-		_ = tmp.Close()
-		cleanup()
-		return "", nil, err
-	}
-	defer in.Close()
-
-	if _, err := io.Copy(tmp, in); err != nil {
-		_ = tmp.Close()
-		cleanup()
-		return "", nil, err
-	}
-	if err := tmp.Chmod(0o644); err != nil {
-		_ = tmp.Close()
-		cleanup()
-		return "", nil, err
-	}
-	if err := tmp.Close(); err != nil {
-		cleanup()
-		return "", nil, err
-	}
-	return dst, cleanup, nil
-}
-
-func installLinuxPackageAndRestart(app *application.App, method, downloadedPath string) error {
+func installLinuxPackageAndRestart(app *application.App, method, pkgPath string) error {
 	if _, err := exec.LookPath("pkexec"); err != nil {
 		return fmt.Errorf("pkexec is required to install %s updates", method)
 	}
-
-	staged, cleanup, err := stageLinuxPackageForInstall(downloadedPath, method)
-	if err != nil {
-		return err
+	info, err := os.Stat(pkgPath)
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return fmt.Errorf("downloaded package %q is missing or invalid", pkgPath)
 	}
-	defer cleanup()
 
-	args, err := linuxPackageInstallCmd(method, staged, exec.LookPath)
+	args, err := linuxPackageInstallCmd(method, pkgPath, exec.LookPath)
 	if err != nil {
 		return err
 	}
@@ -194,6 +146,7 @@ func installLinuxPackageAndRestart(app *application.App, method, downloadedPath 
 		}
 		return fmt.Errorf("package install failed: %w", err)
 	}
+	_ = os.Remove(pkgPath)
 
 	exe, err := os.Executable()
 	if err != nil || exe == "" {

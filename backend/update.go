@@ -28,6 +28,8 @@ const eventUpdateAvailable = "molo:update-available"
 // updateRepo is the GitHub repository the nightly channel publishes to.
 const updateRepo = "dlcuy22/molow"
 
+const githubAPIBaseURL = "https://api.github.com"
+
 // updateActivityID groups the download progress under one activity card.
 const updateActivityID = "app-update"
 
@@ -69,7 +71,10 @@ type appUpdater struct {
 	mu            sync.Mutex
 	installMethod string
 	installing    bool
+	downloading   bool
 	release       *updater.Release
+	stagedPkgPath string
+	stagedVersion string
 	lastErr       string
 }
 
@@ -218,22 +223,52 @@ func (s *PlayerService) recordUpdateError(msg string) {
 	s.updater.mu.Unlock()
 }
 
+func (s *PlayerService) discardStagedPackage() {
+	if s.updater == nil {
+		return
+	}
+	s.updater.mu.Lock()
+	path := s.updater.stagedPkgPath
+	s.updater.stagedPkgPath = ""
+	s.updater.stagedVersion = ""
+	s.updater.mu.Unlock()
+	if path != "" {
+		_ = os.Remove(path)
+	}
+}
+
 func (s *PlayerService) updateStatus() UpdateStatus {
 	st := UpdateStatus{Enabled: s.updater != nil, CurrentVersion: EffectiveVersion()}
 	if s.updater == nil {
 		return st
 	}
 	s.updater.mu.Lock()
-	st.InstallMethod = s.updater.installMethod
+	method := s.updater.installMethod
+	downloading := s.updater.downloading
+	stagedPath := s.updater.stagedPkgPath
+	stagedVersion := s.updater.stagedVersion
+	rel := s.updater.release
+	st.InstallMethod = method
 	st.Error = s.updater.lastErr
-	if s.updater.release != nil {
-		st.AvailableVersion = s.updater.release.Version
-		st.AvailableName = s.updater.release.Name
+	if rel != nil {
+		st.AvailableVersion = rel.Version
+		st.AvailableName = rel.Name
 	}
 	s.updater.mu.Unlock()
 
 	if app := application.Get(); app != nil {
 		st.State = string(app.Updater.State())
+	}
+	if method != "" {
+		if downloading {
+			st.State = string(updater.StateDownloading)
+		} else if stagedPath != "" && (rel == nil || stagedVersion == rel.Version) {
+			if info, err := os.Stat(stagedPath); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+				st.State = string(updater.StateReady)
+			} else {
+				s.discardStagedPackage()
+			}
+		}
 	}
 	s.stateMu.Lock()
 	st.LastCheckedAt = s.state.UpdateLastCheckedAt
@@ -262,10 +297,19 @@ func (s *PlayerService) checkForUpdate(ctx context.Context) UpdateStatus {
 
 		return s.updateStatus()
 	}
+	var stalePkg string
 	s.updater.mu.Lock()
 	s.updater.lastErr = ""
 	s.updater.release = release
+	if s.updater.stagedPkgPath != "" && (release == nil || release.Version != s.updater.stagedVersion) {
+		stalePkg = s.updater.stagedPkgPath
+		s.updater.stagedPkgPath = ""
+		s.updater.stagedVersion = ""
+	}
 	s.updater.mu.Unlock()
+	if stalePkg != "" {
+		_ = os.Remove(stalePkg)
+	}
 
 	if release != nil {
 		s.emit(eventUpdateAvailable, UpdateAvailableInfo{Version: release.Version, Name: release.Name})
@@ -313,7 +357,25 @@ func (s *PlayerService) InstallAvailableUpdate() UpdateStatus {
 	}
 	s.recordUpdateError("")
 
-	if app.Updater.State() != updater.StateReady {
+	s.updater.mu.Lock()
+	method := s.updater.installMethod
+	downloading := s.updater.downloading
+	s.updater.mu.Unlock()
+
+	if method != "" {
+		if downloading {
+			return s.updateStatus()
+		}
+		if err := s.ensureLinuxPackageDownloaded(); err != nil {
+			s.recordUpdateError(err.Error())
+			s.emitActivity(ActivityEvent{
+				ID: updateActivityID, Kind: "update", Title: "MoLow update failed",
+				Detail: err.Error(), State: "error",
+			})
+
+			return s.updateStatus()
+		}
+	} else if app.Updater.State() != updater.StateReady {
 		if s.cachedRelease() == nil {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			s.checkForUpdate(ctx)
@@ -372,29 +434,39 @@ func (s *PlayerService) RestartForUpdate() error {
 
 	s.updater.mu.Lock()
 	method := s.updater.installMethod
+	pkgPath := s.updater.stagedPkgPath
 	if method != "" {
 		if s.updater.installing {
 			s.updater.mu.Unlock()
 			return fmt.Errorf("package installation is already in progress")
+		}
+		if pkgPath == "" {
+			s.updater.mu.Unlock()
+			return fmt.Errorf("update package has not been downloaded yet")
+		}
+		info, err := os.Stat(pkgPath)
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			s.updater.stagedPkgPath = ""
+			s.updater.stagedVersion = ""
+			s.updater.mu.Unlock()
+			return fmt.Errorf("update package has not been downloaded yet")
 		}
 		s.updater.installing = true
 	}
 	s.updater.mu.Unlock()
 
 	if method != "" {
-		if app.Updater.State() != updater.StateReady {
-			s.updater.mu.Lock()
-			s.updater.installing = false
-			s.updater.mu.Unlock()
-			return fmt.Errorf("update package has not been downloaded yet")
-		}
-		err := installLinuxPackageAndRestart(app, method, app.Updater.DownloadedPath())
+		err := installLinuxPackageAndRestart(app, method, pkgPath)
 		if err != nil {
 			s.updater.mu.Lock()
 			s.updater.installing = false
 			s.updater.mu.Unlock()
 			return err
 		}
+		s.updater.mu.Lock()
+		s.updater.stagedPkgPath = ""
+		s.updater.stagedVersion = ""
+		s.updater.mu.Unlock()
 		return nil
 	}
 
@@ -417,6 +489,7 @@ func (s *PlayerService) SkipAvailableUpdate() {
 	if s.updater == nil {
 		return
 	}
+	s.discardStagedPackage()
 	s.updater.mu.Lock()
 	release := s.updater.release
 	s.updater.release = nil
@@ -517,10 +590,146 @@ func (s *PlayerService) stagePendingSimpleUpdate() error {
 	return nil
 }
 
+// ensureLinuxPackageDownloaded downloads and verifies the nightly distro
+// package into os.TempDir() so package installs do not write beside /usr/bin.
+func (s *PlayerService) ensureLinuxPackageDownloaded() error {
+	rel := s.cachedRelease()
+	if rel == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		s.checkForUpdate(ctx)
+		cancel()
+		rel = s.cachedRelease()
+		if rel == nil {
+			return fmt.Errorf("no update release found")
+		}
+	}
+
+	s.updater.mu.Lock()
+	method := s.updater.installMethod
+	stagedPath := s.updater.stagedPkgPath
+	stagedVersion := s.updater.stagedVersion
+	if stagedPath != "" && stagedVersion == rel.Version {
+		if info, err := os.Stat(stagedPath); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+			s.updater.mu.Unlock()
+			return nil
+		}
+	}
+	s.updater.downloading = true
+	s.updater.mu.Unlock()
+
+	defer func() {
+		s.updater.mu.Lock()
+		s.updater.downloading = false
+		s.updater.mu.Unlock()
+	}()
+
+	s.emitActivity(ActivityEvent{
+		ID: updateActivityID, Kind: "update", Title: "Downloading MoLow update",
+		Detail: "Downloading", State: "running",
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+
+	var lastEmit time.Time
+	pkgPath, err := downloadLinuxPackageToTemp(ctx, githubAPIBaseURL, rel.Version, runtime.GOARCH, method, func(written, total int64) {
+		if time.Since(lastEmit) < 100*time.Millisecond {
+			return
+		}
+		lastEmit = time.Now()
+		s.emitActivity(ActivityEvent{
+			ID: updateActivityID, Kind: "update", Title: "Downloading MoLow update",
+			Detail: "Downloading", Done: int(written), Total: int(total), State: "running",
+		})
+	})
+	if err != nil {
+		return err
+	}
+
+	var oldPath string
+	s.updater.mu.Lock()
+	if s.updater.stagedPkgPath != "" && s.updater.stagedPkgPath != pkgPath {
+		oldPath = s.updater.stagedPkgPath
+	}
+	s.updater.stagedPkgPath = pkgPath
+	s.updater.stagedVersion = rel.Version
+	s.updater.mu.Unlock()
+	if oldPath != "" {
+		_ = os.Remove(oldPath)
+	}
+
+	s.logger().Info("update: Linux package staged", "method", method, "version", rel.Version, "path", pkgPath)
+	return nil
+}
+
+func selectLinuxPackageAsset(urls map[string]string, arch, method string) (name, url string, ok bool) {
+	for assetName, assetURL := range urls {
+		if matchLinuxPackageAsset(assetName, arch, method) {
+			return assetName, assetURL, true
+		}
+	}
+	return "", "", false
+}
+
+func linuxPkgExtension(method string) string {
+	if method == "arch" {
+		return ".pkg.tar.zst"
+	}
+	return "." + method
+}
+
+func downloadLinuxPackageToTemp(ctx context.Context, apiBaseURL, version, arch, method string, onProgress func(written, total int64)) (string, error) {
+	urls, sums, err := fetchNightlyAssetsAt(ctx, apiBaseURL, version)
+	if err != nil {
+		return "", err
+	}
+	name, url, ok := selectLinuxPackageAsset(urls, arch, method)
+	if !ok {
+		return "", fmt.Errorf("release %s has no %s package for %s", version, method, arch)
+	}
+	want, ok := sums[name]
+	if !ok || want == "" {
+		return "", fmt.Errorf("SHA256SUMS has no digest for %s", name)
+	}
+
+	tmp, err := os.CreateTemp("", "molow-update-*"+linuxPkgExtension(method))
+	if err != nil {
+		return "", fmt.Errorf("create temp package: %w", err)
+	}
+	dst := tmp.Name()
+	_ = tmp.Close()
+
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(dst)
+		}
+	}()
+
+	got, err := downloadUpdateFileWithProgress(ctx, url, dst, onProgress)
+	if err != nil {
+		return "", err
+	}
+	if !strings.EqualFold(got, want) {
+		return "", fmt.Errorf("digest mismatch for %s", name)
+	}
+	if err := os.Chmod(dst, 0o644); err != nil {
+		return "", err
+	}
+
+	cleanup = false
+	return dst, nil
+}
+
 // fetchNightlyAssets returns a GitHub release's asset download URLs and the
 // digests from its SHA256SUMS asset, keyed by asset name.
 func fetchNightlyAssets(ctx context.Context, version string) (map[string]string, map[string]string, error) {
-	raw, err := httpGetBytes(ctx, "https://api.github.com/repos/"+updateRepo+"/releases/tags/v"+version, 1<<20)
+	return fetchNightlyAssetsAt(ctx, githubAPIBaseURL, version)
+}
+
+func fetchNightlyAssetsAt(ctx context.Context, apiBaseURL, version string) (map[string]string, map[string]string, error) {
+	base := strings.TrimRight(apiBaseURL, "/")
+	raw, err := httpGetBytes(ctx, base+"/repos/"+updateRepo+"/releases/tags/v"+version, 1<<20)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -580,6 +789,28 @@ func httpGetBytes(ctx context.Context, url string, limit int64) ([]byte, error) 
 
 // downloadUpdateFile streams url to dst and returns its SHA-256 hex digest.
 func downloadUpdateFile(ctx context.Context, url, dst string) (string, error) {
+	return downloadUpdateFileWithProgress(ctx, url, dst, nil)
+}
+
+type progressReader struct {
+	r          io.Reader
+	total      int64
+	written    int64
+	onProgress func(written, total int64)
+}
+
+func (p *progressReader) Read(buf []byte) (int, error) {
+	n, err := p.r.Read(buf)
+	if n > 0 {
+		p.written += int64(n)
+		if p.onProgress != nil {
+			p.onProgress(p.written, p.total)
+		}
+	}
+	return n, err
+}
+
+func downloadUpdateFileWithProgress(ctx context.Context, url, dst string, onProgress func(written, total int64)) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return "", err
@@ -601,7 +832,11 @@ func downloadUpdateFile(ctx context.Context, url, dst string) (string, error) {
 		return "", err
 	}
 	h := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(f, h), resp.Body); err != nil {
+	var body io.Reader = resp.Body
+	if onProgress != nil {
+		body = &progressReader{r: resp.Body, total: resp.ContentLength, onProgress: onProgress}
+	}
+	if _, err := io.Copy(io.MultiWriter(f, h), body); err != nil {
 		f.Close()
 
 		return "", err

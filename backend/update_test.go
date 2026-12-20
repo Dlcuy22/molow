@@ -146,3 +146,29 @@ func TestCheckForUpdatesDefaultsOnForOldSettings(t *testing.T) {
 		t.Fatal("explicit false should stay off")
 	}
 }
+
+func TestLinuxStagedPackageStatusAndDiscard(t *testing.T) {
+	pkg := filepath.Join(t.TempDir(), "molow-update.rpm")
+	writePendingFile(t, pkg, "rpm-bytes")
+
+	s := &PlayerService{
+		updater: &appUpdater{
+			installMethod: "rpm",
+			release:       &updater.Release{Version: "0.10.0-dev.72"},
+			stagedPkgPath: pkg,
+			stagedVersion: "0.10.0-dev.72",
+		},
+	}
+
+	if got := s.updateStatus().State; got != string(updater.StateReady) {
+		t.Fatalf("state = %q, want %q", got, updater.StateReady)
+	}
+
+	s.discardStagedPackage()
+	if _, err := os.Stat(pkg); !os.IsNotExist(err) {
+		t.Fatalf("expected discardStagedPackage to remove %s", pkg)
+	}
+	if got := s.updateStatus().State; got != "" {
+		t.Fatalf("state after discard = %q, want empty", got)
+	}
+}

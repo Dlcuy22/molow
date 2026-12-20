@@ -3,7 +3,13 @@
 package backend
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -109,39 +115,68 @@ func TestLinuxPackageInstallCmd(t *testing.T) {
 	}
 }
 
-func TestStageLinuxPackageForInstall(t *testing.T) {
-	dir := t.TempDir()
-	src := filepath.Join(dir, "molow.pkg.tar.zst")
-	if err := os.WriteFile(src, []byte("package-bytes"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+func TestDownloadLinuxPackageToTemp(t *testing.T) {
+	payload := []byte("rpm-package-payload")
+	sum := sha256.Sum256(payload)
+	wantDigest := hex.EncodeToString(sum[:])
 
-	staged, cleanup, err := stageLinuxPackageForInstall(src, "arch")
+	var srv *httptest.Server
+	sumsBody := wantDigest + "  molow-0.10.0-dev.72-x86_64.rpm\n0000  molow-0.10.0-dev.72-amd64.deb\n"
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/dlcuy22/molow/releases/tags/v0.10.0-dev.72":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"assets": []map[string]string{
+					{"name": "molow-0.10.0-dev.72-x86_64.rpm", "browser_download_url": srv.URL + "/assets/pkg.rpm"},
+					{"name": "molow-0.10.0-dev.72-amd64.deb", "browser_download_url": srv.URL + "/assets/pkg.deb"},
+					{"name": "SHA256SUMS", "browser_download_url": srv.URL + "/assets/SHA256SUMS"},
+				},
+			})
+		case "/assets/SHA256SUMS":
+			_, _ = w.Write([]byte(sumsBody))
+		case "/assets/pkg.rpm", "/assets/pkg.deb":
+			_, _ = w.Write(payload)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	var progressCalls int
+	pkgPath, err := downloadLinuxPackageToTemp(context.Background(), srv.URL, "0.10.0-dev.72", "amd64", "rpm", func(written, total int64) {
+		if written > 0 {
+			progressCalls++
+		}
+	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("downloadLinuxPackageToTemp(rpm) failed: %v", err)
 	}
-	if !strings.HasSuffix(staged, ".pkg.tar.zst") {
-		cleanup()
-		t.Fatalf("staged path %q missing .pkg.tar.zst suffix", staged)
+	defer os.Remove(pkgPath)
+
+	if filepath.Dir(pkgPath) != filepath.Clean(os.TempDir()) {
+		t.Fatalf("pkg dir = %q, want %q", filepath.Dir(pkgPath), filepath.Clean(os.TempDir()))
 	}
-	info, err := os.Stat(staged)
+	if !strings.HasSuffix(pkgPath, ".rpm") {
+		t.Fatalf("pkg path %q missing .rpm suffix", pkgPath)
+	}
+	if progressCalls == 0 {
+		t.Fatal("expected download progress callback to fire")
+	}
+	info, err := os.Stat(pkgPath)
 	if err != nil {
-		cleanup()
 		t.Fatal(err)
 	}
 	if perm := info.Mode().Perm(); perm != 0o644 {
-		cleanup()
-		t.Fatalf("staged perm = %o, want 0644", perm)
+		t.Fatalf("pkg perm = %o, want 0644", perm)
 	}
-	got, err := os.ReadFile(staged)
-	if err != nil || string(got) != "package-bytes" {
-		cleanup()
-		t.Fatalf("staged read = %q, %v", got, err)
+	got, err := os.ReadFile(pkgPath)
+	if err != nil || string(got) != string(payload) {
+		t.Fatalf("pkg read = %q, %v", got, err)
 	}
 
-	cleanup()
-	if _, err := os.Stat(staged); !os.IsNotExist(err) {
-		t.Fatalf("expected cleanup to remove %s", staged)
+	_, err = downloadLinuxPackageToTemp(context.Background(), srv.URL, "0.10.0-dev.72", "amd64", "deb", nil)
+	if err == nil || !strings.Contains(err.Error(), "digest mismatch") {
+		t.Fatalf("expected digest mismatch error, got %v", err)
 	}
 }
 

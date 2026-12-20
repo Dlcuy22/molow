@@ -4,6 +4,7 @@ import type { Album, Playlist, Shelf, SpeedItem, Track } from "../types";
 import HomePage from "../../pages/HomePage.svelte";
 import SpeedTile from "./SpeedTile.svelte";
 import TrackTile from "./TrackTile.svelte";
+import { computeMostPlayedGrid } from "./most-played-grid";
 
 function makeTrack(index: number): Track {
   return {
@@ -154,5 +155,68 @@ describe("HomePage personalized shelves", () => {
     expect(body).toContain("tabular-nums");
     expect(body).toContain(">1<");
     expect(body).toContain(">2<");
+  });
+
+  it("expands Most played to 3 rows and up to 4 rows on overflow without partial columns", () => {
+    const items = Array.from({ length: 24 }, (_, idx) => makeTrack(idx + 1));
+    const eighteenItems = items.slice(0, 18);
+    const baseShelf = {
+      id: "most_played",
+      title: "Most played",
+      subtitle: "",
+      layout: "grid2" as const,
+      kind: "tracks" as const,
+      ranked: true,
+      albums: [],
+      artists: [],
+      playlists: [],
+      videos: [],
+      speedItems: [],
+    };
+
+    const threeRows = render(HomePage, {
+      props: {
+        hasLibraries: true,
+        libraryId: "lib-1",
+        greeting: "Home",
+        shelves: [{ ...baseShelf, items: eighteenItems }],
+      },
+    });
+    expect(threeRows.body).toContain("grid-rows-[repeat(3,auto)]");
+    expect(threeRows.body).toContain(">18<");
+
+    const fourRows = render(HomePage, {
+      props: {
+        hasLibraries: true,
+        libraryId: "lib-1",
+        greeting: "Home",
+        shelves: [{ ...baseShelf, items }],
+      },
+    });
+    expect(fourRows.body).toContain("grid-rows-[repeat(4,auto)]");
+    expect(fourRows.body).not.toContain("@max-[900px]:grid-rows-[repeat(2,auto)]");
+    expect(fourRows.body).toContain(">24<");
+  });
+});
+
+describe("computeMostPlayedGrid", () => {
+  it("stays at 2 rows when all tracks fit container width", () => {
+    expect(computeMostPlayedGrid(8, 1300)).toEqual({ rows: 2, count: 8, cols: 4 });
+    expect(computeMostPlayedGrid(12, 1300)).toEqual({ rows: 2, count: 12, cols: 6 });
+  });
+
+  it("expands to 3 rows and aligns to complete columns on overflow", () => {
+    expect(computeMostPlayedGrid(13, 1300)).toEqual({ rows: 3, count: 12, cols: 4 });
+    expect(computeMostPlayedGrid(15, 1300)).toEqual({ rows: 3, count: 15, cols: 5 });
+    expect(computeMostPlayedGrid(18, 1300)).toEqual({ rows: 3, count: 18, cols: 6 });
+    expect(computeMostPlayedGrid(19, 1300)).toEqual({ rows: 3, count: 18, cols: 6 });
+  });
+
+  it("caps expansion at 4 rows and fits available columns without horizontal cutoff", () => {
+    expect(computeMostPlayedGrid(20, 1300)).toEqual({ rows: 4, count: 20, cols: 5 });
+    expect(computeMostPlayedGrid(24, 1300)).toEqual({ rows: 4, count: 24, cols: 6 });
+    expect(computeMostPlayedGrid(32, 1300)).toEqual({ rows: 4, count: 24, cols: 6 });
+    expect(computeMostPlayedGrid(24, 900)).toEqual({ rows: 4, count: 16, cols: 4 });
+    expect(computeMostPlayedGrid(24, 300)).toEqual({ rows: 4, count: 4, cols: 1 });
   });
 });

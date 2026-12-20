@@ -20,6 +20,7 @@
   import PlayButton from "../lib/ui/PlayButton.svelte";
   import SpeedTile from "../lib/ui/SpeedTile.svelte";
   import TrackTile from "../lib/ui/TrackTile.svelte";
+  import { computeMostPlayedGrid } from "../lib/ui/most-played-grid";
   import VideoCard from "../lib/ui/VideoCard.svelte";
   import { openContextMenu } from "../lib/ui/context-menu.svelte";
   import { defaultShelfAction, playTracksAction, type ShelfQueueAction } from "../lib/library";
@@ -72,6 +73,7 @@
   let prevFailed = $state(false);
   let prevLibraryId = $state("");
   let loadEverStarted = $state(false);
+  let mostPlayedWidth = $state(0);
 
   const heroShelf = $derived(shelves.find((s) => s.layout === "hero"));
   const heroTrack = $derived(heroShelf?.items[0]);
@@ -369,10 +371,19 @@ function refsOf(tracks: Track[]): string[] {
             </HorizontalShelf>
           </div>
         {:else if shelf.kind === "tracks" && shelf.items.length > 0}
+          {@const isMostPlayed = Boolean(shelf.ranked || shelf.id === "most_played" || shelf.id === "most-played")}
+          {@const mostPlayedLayout = isMostPlayed ? computeMostPlayedGrid(shelf.items.length, mostPlayedWidth) : null}
+          {@const visibleTracks = mostPlayedLayout ? shelf.items.slice(0, mostPlayedLayout.count) : shelf.items}
           {#snippet act()}{@render shelfPlayAll(refsOf(shelf.items))}{/snippet}
           <div class="home-shelf home-shelf-tracks mt-9">
-            <HorizontalShelf title={shelf.title} rows={2} headerAction={shelf.playAll ? act : undefined}>
-              {#each shelf.items as track, idx (track.ref)}
+            <HorizontalShelf
+              title={shelf.title}
+              rows={mostPlayedLayout ? mostPlayedLayout.rows : 2}
+              exactRows={Boolean(mostPlayedLayout)}
+              onviewportwidth={isMostPlayed ? (w) => (mostPlayedWidth = w) : undefined}
+              headerAction={shelf.playAll ? act : undefined}
+            >
+              {#each visibleTracks as track, idx (track.ref)}
                 <TrackTile
                   {track}
                   fluid

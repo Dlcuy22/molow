@@ -19,6 +19,7 @@ const (
 	tasteDecayDays           = 14.0
 	tasteLikeBoost           = 1.5
 	tasteSkipArtistThreshold = 3
+	tasteMostPlayedMax       = 32
 )
 
 // SkipEvent records an early-skipped track so home recommendations avoid it.
@@ -376,7 +377,7 @@ func (s *Store) HomeTaste(libraryID string, now time.Time) (HomeTaste, error) {
 		}
 		return monthList[i].lastAt > monthList[j].lastAt
 	})
-	for i := 0; i < len(monthList) && i < 20; i++ {
+	for i := 0; i < len(monthList) && i < tasteMostPlayedMax; i++ {
 		out.MonthMostPlayed = append(out.MonthMostPlayed, monthList[i].track)
 	}
 

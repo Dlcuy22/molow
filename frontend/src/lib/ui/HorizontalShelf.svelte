@@ -11,9 +11,11 @@
     headerAction,
     leading,
     rows = 1,
+    exactRows = false,
     squareTiles = false,
     hideHeader = false,
     oncontrols,
+    onviewportwidth,
     children,
   }: {
     title?: string;
@@ -21,9 +23,11 @@
     headerAction?: Snippet;
     leading?: Snippet;
     rows?: number;
+    exactRows?: boolean;
     squareTiles?: boolean;
     hideHeader?: boolean;
     oncontrols?: (controls: { prev: () => void; next: () => void; canPrev: boolean; canNext: boolean }) => void;
+    onviewportwidth?: (width: number) => void;
     children: Snippet;
   } = $props();
 
@@ -204,12 +208,42 @@
     glideRaf = requestAnimationFrame(step);
   }
 
+  let lastViewportWidth = -1;
+  let lastObservedScroller: HTMLDivElement | null = null;
+
+  function gridRowsClass(rowCount: number, keepExact: boolean): string {
+    if (rowCount >= 6) {
+      return keepExact
+        ? "grid-rows-[repeat(6,auto)]"
+        : "grid-rows-[repeat(6,auto)] @max-[900px]:grid-rows-[repeat(3,auto)]";
+    }
+    if (rowCount === 5) {
+      return keepExact
+        ? "grid-rows-[repeat(5,auto)]"
+        : "grid-rows-[repeat(5,auto)] @max-[900px]:grid-rows-[repeat(3,auto)]";
+    }
+    if (rowCount === 4) {
+      return keepExact
+        ? "grid-rows-[repeat(4,auto)]"
+        : "grid-rows-[repeat(4,auto)] @max-[900px]:grid-rows-[repeat(2,auto)]";
+    }
+    if (rowCount === 3) {
+      return "grid-rows-[repeat(3,auto)]";
+    }
+    return "grid-rows-[repeat(2,auto)]";
+  }
+
   function syncBounds() {
     if (!scroller) {
       canPrev = false;
       canNext = false;
 
       return;
+    }
+    const vw = scroller.clientWidth;
+    if (vw !== lastViewportWidth) {
+      lastViewportWidth = vw;
+      onviewportwidth?.(vw);
     }
     const max = maxScrollLeft();
     canPrev = scroller.scrollLeft > 2;
@@ -240,8 +274,13 @@
 
   $effect(() => {
     const el = scroller;
+    const content = contentEl;
     if (!el) {
       return;
+    }
+    if (el !== lastObservedScroller) {
+      lastObservedScroller = el;
+      lastViewportWidth = -1;
     }
     untrack(() => syncBounds());
     el.addEventListener("wheel", handleWheel, { passive: false });
@@ -253,6 +292,9 @@
     }
     const observer = new ResizeObserver(syncBounds);
     observer.observe(el);
+    if (content) {
+      observer.observe(content);
+    }
 
     return () => {
       el.removeEventListener("wheel", handleWheel);
@@ -422,13 +464,7 @@
       <div bind:this={contentEl}
         class="grid w-max content-start grid-flow-col {squareTiles
           ? 'gap-2 [grid-auto-columns:168px]'
-          : 'gap-x-2 [grid-auto-columns:200px] [&>button]:h-[44px]'} {rows >= 6
-          ? 'grid-rows-[repeat(6,auto)] @max-[900px]:grid-rows-[repeat(3,auto)]'
-          : rows >= 5
-            ? 'grid-rows-[repeat(5,auto)] @max-[900px]:grid-rows-[repeat(3,auto)]'
-            : rows >= 4
-              ? 'grid-rows-[repeat(4,auto)] @max-[900px]:grid-rows-[repeat(2,auto)]'
-              : 'grid-rows-[repeat(2,auto)]'}"
+          : 'gap-x-2 [grid-auto-columns:200px] [&>button]:h-[44px]'} {gridRowsClass(rows, exactRows)}"
         style:transform={overscrollX !== 0 || subPixelX !== 0
           ? `translate3d(${(overscrollX + subPixelX).toFixed(3)}px, 0, 0)`
           : undefined}

@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -185,5 +186,52 @@ func TestOpenMigratesFromUserVersion14WithoutSkipEvent(t *testing.T) {
 	}
 	if len(v14Taste.RecentTracks) != 1 || v14Taste.RecentTracks[0].CoverID != "abc123" || v14Taste.RecentTracks[0].ImageURL != "" {
 		t.Fatalf("RecentTracks artwork fields = %+v, want CoverID=abc123 and empty ImageURL", v14Taste.RecentTracks)
+	}
+}
+
+func TestHomeTasteMonthMostPlayedCap(t *testing.T) {
+	s, err := OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	lib, err := s.AddLibrary(library.Library{ID: "local:cap", Kind: library.KindLocal, Name: "Music"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+	for i := 0; i < 35; i++ {
+		path := fmt.Sprintf("/music/m%02d.flac", i)
+		tid, err := s.UpsertTrack(lib.ID, File{Path: path, Size: 100, Mtime: 10}, TrackRow{
+			NativeID:   fmt.Sprintf("m%02d", i),
+			Title:      fmt.Sprintf("Song %02d", i),
+			Artist:     "Artist",
+			DurationMs: 180_000,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.RecordPlay(PlayEvent{
+			TrackID:   tid,
+			LibraryID: lib.ID,
+			Ref:       path,
+			Title:     fmt.Sprintf("Song %02d", i),
+			Artist:    "Artist",
+			StartedAt: now.Add(-time.Duration(i+1) * time.Minute).Unix(),
+			PlayedMs:  150_000,
+			Completed: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	taste, err := s.HomeTaste(lib.ID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(taste.MonthMostPlayed) != tasteMostPlayedMax {
+		t.Fatalf("len(MonthMostPlayed) = %d, want %d", len(taste.MonthMostPlayed), tasteMostPlayedMax)
 	}
 }

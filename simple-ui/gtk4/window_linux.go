@@ -137,6 +137,7 @@ func (r *Runner) Run() error {
 	activeRunner = r
 	defer func() { activeRunner = nil }()
 
+	libs.gSetPrgname(appID)
 	app := libs.gtkApplicationNew(appID, gApplicationNonUnique)
 	r.app = app
 	defer func() {

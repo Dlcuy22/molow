@@ -65,6 +65,7 @@ type gtkLibs struct {
 	gtk        uintptr
 
 	gMainContextInvoke func(ctx, fn, data uintptr)
+	gSetPrgname        func(prgname string)
 
 	gSignalConnectData func(instance uintptr, signal string, handler, data, destroy uintptr, flags uint32) uint64
 	gObjectUnref       func(obj uintptr)
@@ -191,6 +192,7 @@ func openLibs() (*gtkLibs, error) {
 	}
 
 	purego.RegisterLibFunc(&l.gMainContextInvoke, l.glib, "g_main_context_invoke")
+	purego.RegisterLibFunc(&l.gSetPrgname, l.glib, "g_set_prgname")
 
 	purego.RegisterLibFunc(&l.gSignalConnectData, l.gobject, "g_signal_connect_data")
 	purego.RegisterLibFunc(&l.gObjectUnref, l.gobject, "g_object_unref")

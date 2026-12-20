@@ -349,6 +349,8 @@ export interface PlaybackSettings {
     "crossfade": CrossfadeSettings;
     "repeat": string;
     "playPauseStyle": string;
+    "dockStyle": string;
+    "dockProgressAnimation": string;
     "noLyricsBehaviour": string;
     "playerToolsVisibility": string;
     "queueCoverBars": boolean;

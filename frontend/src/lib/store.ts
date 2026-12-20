@@ -144,6 +144,8 @@ export const appSettings = writable<AppSettings>({
     crossfade: { enabled: false, durationMs: 5000, skipSameAlbum: true },
     repeat: "off",
     playPauseStyle: "default",
+    dockStyle: "large",
+    dockProgressAnimation: "step",
     noLyricsBehaviour: "stay",
     playerToolsVisibility: "stay",
     queueCoverBars: true,

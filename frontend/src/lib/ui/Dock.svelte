@@ -30,6 +30,8 @@ import { showShuffleToast } from "../shuffle";
     queueOpen = false,
     liked = false,
     playStyle = "default",
+    dockStyle = "large",
+    progressAnimation = "step",
     simpleUISupported,
     onexpand = () => {},
     onqueue = () => {},
@@ -42,6 +44,8 @@ import { showShuffleToast } from "../shuffle";
     queueOpen?: boolean;
     liked?: boolean;
     playStyle?: "default" | "simple";
+    dockStyle?: "large" | "slim";
+    progressAnimation?: "step" | "smooth";
     simpleUISupported?: boolean;
     onexpand?: () => void;
     onqueue?: () => void;
@@ -52,6 +56,7 @@ import { showShuffleToast } from "../shuffle";
 
   const floating = $derived(mode === "floating");
   const simplePlay = $derived(playStyle === "simple");
+  const slim = $derived(dockStyle === "slim" && !floating);
   const showSimpleUI = $derived(simpleUISupported ?? $simpleUISupportedStore);
   const queue = $derived(snap.queue ?? []);
   const live = $derived(isActive(snap.state));
@@ -91,7 +96,7 @@ import { showShuffleToast } from "../shuffle";
 </script>
 
 {#snippet transport()}
-  <div class="flex w-[223px] items-center justify-between">
+  <div class="flex items-center justify-between {slim ? 'w-[196px]' : 'w-[223px]'}">
     <button
       class="dock-btn dock-chip -m-[4.5px] grid size-7 place-items-center rounded-md text-fg transition-[color,opacity,background-color] hover:opacity-100 disabled:text-disabled disabled:opacity-100"
       class:opacity-50={!snap.shuffled}
@@ -105,20 +110,22 @@ import { showShuffleToast } from "../shuffle";
         showShuffleToast(next);
       }}
     >
-      <ShuffleIcon active={snap.shuffled} size="19" />
+      <ShuffleIcon active={snap.shuffled} size={slim ? "16" : "19"} />
     </button>
     <button
-      class="dock-btn -m-[5px] grid size-8 place-items-center text-fg transition-colors hover:text-muted disabled:text-disabled"
+      class="dock-btn -m-[5px] grid place-items-center text-fg transition-colors hover:text-muted disabled:text-disabled {slim ? 'size-7' : 'size-8'}"
       disabled={queue.length === 0}
       aria-label="Previous track"
       onclick={() => commands.prev()}
     >
-      <SkipBack size="22" weight="fill" />
+      <SkipBack size={slim ? 18 : 22} weight="fill" />
     </button>
     <div
-      class={simplePlay
-        ? "relative -m-[4px] grid size-10 place-items-center"
-        : "relative grid size-[38px] place-items-center"}
+      class={slim
+        ? "relative grid size-8 place-items-center"
+        : simplePlay
+          ? "relative -m-[4px] grid size-10 place-items-center"
+          : "relative grid size-[38px] place-items-center"}
     >
       {#if seekLoading}
         <div
@@ -127,11 +134,11 @@ import { showShuffleToast } from "../shuffle";
           aria-live="polite"
           aria-label="Buffering seek target"
         >
-          <LoadingSpinner inline size={simplePlay ? 22 : 20} />
+          <LoadingSpinner inline size={slim ? 18 : simplePlay ? 22 : 20} />
         </div>
         {#if !floating && downloadProgress}
           <span
-            class="pointer-events-none absolute left-1/2 top-full mt-1 -translate-x-1/2 whitespace-nowrap text-[10px] leading-none tabular-nums text-muted"
+            class="pointer-events-none absolute left-1/2 top-full -translate-x-1/2 whitespace-nowrap text-[10px] leading-none tabular-nums text-muted {slim ? 'mt-px' : 'mt-1'}"
           >
             {downloadProgress}
           </span>
@@ -143,36 +150,40 @@ import { showShuffleToast } from "../shuffle";
           aria-live="polite"
           aria-label="Retrying connection"
         >
-          <LoadingSpinner inline size={simplePlay ? 22 : 20} />
+          <LoadingSpinner inline size={slim ? 18 : simplePlay ? 22 : 20} />
         </div>
       {:else}
         <button
           class={simplePlay
-            ? "dock-btn dock-chip grid size-10 place-items-center rounded-md text-fg transition-colors disabled:text-disabled"
-            : "dock-play grid size-[38px] place-items-center rounded-full bg-fg text-bg-dark disabled:bg-disabled"}
+            ? `dock-btn dock-chip grid place-items-center rounded-md text-fg transition-colors disabled:text-disabled ${slim ? "size-8" : "size-10"}`
+            : `dock-play grid place-items-center rounded-full bg-fg text-bg-dark disabled:bg-disabled ${slim ? "size-8" : "size-[38px]"}`}
           disabled={queue.length === 0}
           aria-label={snap.state === "playing" ? "Pause" : "Play"}
           onclick={() => commands.togglePause()}
         >
           {#if snap.state === "playing"}
-            <Pause size={simplePlay ? 32 : 17} weight="fill" />
+            <Pause size={slim ? (simplePlay ? 24 : 15) : (simplePlay ? 32 : 17)} weight="fill" />
           {:else}
             <Play
-              size={simplePlay ? 32 : 17}
+              size={slim ? (simplePlay ? 24 : 15) : (simplePlay ? 32 : 17)}
               weight="fill"
-              class={simplePlay ? "-translate-x-[1.5px]" : "-translate-x-[0.5px]"}
+              class={simplePlay
+                ? slim
+                  ? "-translate-x-[1px]"
+                  : "-translate-x-[1.5px]"
+                : "-translate-x-[0.5px]"}
             />
           {/if}
         </button>
       {/if}
     </div>
     <button
-      class="dock-btn -m-[5px] grid size-8 place-items-center text-fg transition-colors hover:text-muted disabled:text-disabled"
+      class="dock-btn -m-[5px] grid place-items-center text-fg transition-colors hover:text-muted disabled:text-disabled {slim ? 'size-7' : 'size-8'}"
       disabled={queue.length === 0}
       aria-label="Next track"
       onclick={() => commands.next()}
     >
-      <SkipForward size="22" weight="fill" />
+      <SkipForward size={slim ? 18 : 22} weight="fill" />
     </button>
     <button
       class="dock-btn dock-chip -m-[4.5px] grid size-7 place-items-center rounded-md text-fg transition-[color,opacity,background-color] hover:opacity-100"
@@ -186,7 +197,7 @@ import { showShuffleToast } from "../shuffle";
         showRepeatToast(next);
       }}
     >
-      <RepeatIcon mode={snap.repeat} size="19" />
+      <RepeatIcon mode={snap.repeat} size={slim ? "16" : "19"} />
     </button>
   </div>
 {/snippet}
@@ -194,12 +205,14 @@ import { showShuffleToast } from "../shuffle";
 <!--
   Dock: the persistent bar. Docked, the progress is the top edge (or the bottom
   edge when the dock sits above the content); floating, there is room for the
-  bar under the transport with both times. Every control is a foreground glyph
+  bar under the transport with both times. The slim style shrinks the bar from
+  95 px to 56 px for non-floating docks. Every control is a foreground glyph
   except the default play-pause, which is the inverted disc; the Simple style
-  swaps it for the album player's bare 32 px glyph.
+  swaps it for the album player's bare glyph.
 -->
 <div
-  class="group relative h-[95px] w-full bg-bg text-fg"
+  class="group relative w-full bg-bg text-fg {slim ? 'h-[56px]' : 'h-[95px]'}"
+  class:dock-seek-smooth={progressAnimation === "smooth"}
   class:rounded-[16px]={floating}
   class:shadow-float={floating}
   class:border={floating}
@@ -220,29 +233,31 @@ import { showShuffleToast } from "../shuffle";
   <!-- Left: art, identity, like. It is bounded on the right by the transport's
        own edge, so a long title marquees instead of running under the controls. -->
   <div
-    class="absolute left-0 top-1/2 flex min-w-0 -translate-y-1/2 items-center gap-3 pl-2"
-    style="right: calc(50% + 120px)"
+    class="absolute left-0 top-1/2 flex min-w-0 -translate-y-1/2 items-center pl-2 {slim ? 'gap-2.5' : 'gap-3'}"
+    style="right: calc(50% + {slim ? 106 : 120}px)"
   >
     <button
       type="button"
-      class="group/cover relative size-[68px] shrink-0 overflow-hidden rounded-[8px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+      class="group/cover relative shrink-0 overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {slim ? 'size-[40px] rounded-[6px]' : 'size-[68px] rounded-[8px]'}"
       aria-label="Open the full player"
       title="Open the full player"
       onclick={onexpand}
     >
-      <Cover id={heldCoverId} alt="" size={68} radius={8} class="shrink-0" />
+      <Cover id={heldCoverId} alt="" size={slim ? 40 : 68} radius={slim ? 6 : 8} class="shrink-0" />
       <span
         class="pointer-events-none absolute inset-0 grid place-items-center bg-black/55 opacity-0 transition-opacity duration-200 ease-out group-hover/cover:opacity-100 group-focus-visible/cover:opacity-100 motion-reduce:transition-none"
         aria-hidden="true"
       >
-        <ArrowsOutSimpleIcon size="22" class="text-white" />
+        <ArrowsOutSimpleIcon size={slim ? 16 : 22} class="text-white" />
       </span>
     </button>
-    <div class="flex min-w-0 flex-1 flex-col gap-[2px]">
+    <div class="flex min-w-0 flex-1 flex-col {slim ? 'gap-0' : 'gap-[2px]'}">
       <Marquee
         text={snap.title || "Nothing playing"}
         selectable={snap.title !== ""}
-        class="font-display text-[15px] font-bold leading-none"
+        class={slim
+          ? "font-display text-[13px] font-bold leading-tight"
+          : "font-display text-[15px] font-bold leading-none"}
       />
       {#if onopenArtist && snap.path.startsWith("ytm:") && snap.artist}
         <button
@@ -258,19 +273,19 @@ import { showShuffleToast } from "../shuffle";
     </div>
     <button
       type="button"
-      class="dock-btn grid size-8 shrink-0 place-items-center rounded-md text-fg transition-colors hover:bg-hover disabled:text-disabled"
+      class="dock-btn grid shrink-0 place-items-center rounded-md text-fg transition-colors hover:bg-hover disabled:text-disabled {slim ? 'size-7' : 'size-8'}"
       disabled={snap.path === ""}
       aria-label={liked ? "Unlike" : "Like"}
       title={liked ? "Unlike" : "Like"}
       aria-pressed={liked}
       onclick={onlike}
     >
-      <Heart size="19" weight={liked ? "fill" : "regular"} />
+      <Heart size={slim ? 16 : 19} weight={liked ? "fill" : "regular"} />
     </button>
   </div>
 
   <!-- Centre: the transport itself sits on the window's centre line. The
-       duration is a separate element 24 px past its right edge, so including
+       duration is a separate element past its right edge, so including
        it does not pull the controls off centre. -->
   <div class="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
     {#if floating}
@@ -303,7 +318,7 @@ import { showShuffleToast } from "../shuffle";
   {#if !floating}
     <span
       class="dock-duration absolute top-1/2 -translate-y-1/2 text-[11px] tabular-nums text-muted"
-      style="left: calc(50% + 136px)"
+      style="left: calc(50% + {slim ? 120 : 136}px)"
     >
       {formatTime(activePosition)} / {formatTime(duration)}
     </span>
@@ -312,7 +327,9 @@ import { showShuffleToast } from "../shuffle";
   <!-- Right: lyrics, queue, simple UI, volume. The queue toggle keeps its pill while the
        panel is open, so the dock always says which panel is up. -->
   <div
-    class="absolute right-0 top-1/2 flex -translate-y-1/2 items-center justify-end gap-[clamp(10px,1.5vw,21px)] pr-[55px] {floating
+    class="absolute right-0 top-1/2 flex -translate-y-1/2 items-center justify-end {slim
+      ? 'gap-[clamp(8px,1.2vw,16px)] pr-[48px]'
+      : 'gap-[clamp(10px,1.5vw,21px)] pr-[55px]'} {floating
       ? 'opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100'
       : ''}"
   >
@@ -322,7 +339,7 @@ import { showShuffleToast } from "../shuffle";
       title="Lyrics"
       onclick={onlyrics}
     >
-      <TextAlignLeft size="18" />
+      <TextAlignLeft size={slim ? 16 : 18} />
     </button>
 
     <div class="relative grid size-7 place-items-center" data-queue>
@@ -338,7 +355,7 @@ import { showShuffleToast } from "../shuffle";
         title="Queue"
         onclick={onqueue}
       >
-        <Queue size="18" />
+        <Queue size={slim ? 16 : 18} />
       </button>
     </div>
 
@@ -349,7 +366,7 @@ import { showShuffleToast } from "../shuffle";
         title="Open Simple UI"
         onclick={() => void commands.openSimpleUI()}
       >
-        <PictureInPicture size="18" />
+        <PictureInPicture size={slim ? 16 : 18} />
       </button>
     {/if}
 
@@ -360,9 +377,9 @@ import { showShuffleToast } from "../shuffle";
         onclick={toggleMute}
       >
         {#if volume === 0 || $muted}
-          <SpeakerSlash size="18" />
+          <SpeakerSlash size={slim ? 16 : 18} />
         {:else}
-          <SpeakerHigh size="18" />
+          <SpeakerHigh size={slim ? 16 : 18} />
         {/if}
       </button>
       <div class="volume relative flex h-[18px] w-[60px] items-center">
@@ -392,11 +409,11 @@ import { showShuffleToast } from "../shuffle";
   </div>
 
   <button
-    class="dock-btn dock-chip absolute right-[13px] top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-md text-muted transition-colors hover:text-fg"
+    class="dock-btn dock-chip absolute top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-md text-muted transition-colors hover:text-fg {slim ? 'right-[12px]' : 'right-[13px]'}"
     aria-label="Open the full player"
     title="Open the full player"
     onclick={onexpand}
   >
-    <CaretUp size="18" />
+    <CaretUp size={slim ? 16 : 18} />
   </button>
 </div>

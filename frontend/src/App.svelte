@@ -1607,6 +1607,8 @@
     {queueOpen}
     {liked}
     playStyle={$appSettings.playback.playPauseStyle === "simple" ? "simple" : "default"}
+    dockStyle={$appSettings.playback.dockStyle === "slim" ? "slim" : "large"}
+    progressAnimation={$appSettings.playback.dockProgressAnimation === "smooth" ? "smooth" : "step"}
     onexpand={openPlayer}
     onqueue={toggleQueue}
     onlyrics={openPlayer}

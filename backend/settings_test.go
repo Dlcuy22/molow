@@ -29,6 +29,8 @@ func TestAppSettingsRoundTrips(t *testing.T) {
 			Crossfade:              CrossfadeSettings{Enabled: true, DurationMs: 8000, SkipSameAlbum: false},
 			Repeat:                 "one",
 			PlayPauseStyle:         "default",
+			DockStyle:              "slim",
+			DockProgressAnimation:  "smooth",
 			NoLyricsBehaviour:      "stay",
 			QueueCoverBars:         false,
 			QueueCoverBarsAccuracy: "accurate",
@@ -56,6 +58,12 @@ func TestAppSettingsRoundTrips(t *testing.T) {
 	}
 	if got.Playback.PlayPauseStyle != want.Playback.PlayPauseStyle {
 		t.Fatalf("loaded playPauseStyle = %q, want %q", got.Playback.PlayPauseStyle, want.Playback.PlayPauseStyle)
+	}
+	if got.Playback.DockStyle != want.Playback.DockStyle {
+		t.Fatalf("loaded dockStyle = %q, want %q", got.Playback.DockStyle, want.Playback.DockStyle)
+	}
+	if got.Playback.DockProgressAnimation != want.Playback.DockProgressAnimation {
+		t.Fatalf("loaded dockProgressAnimation = %q, want %q", got.Playback.DockProgressAnimation, want.Playback.DockProgressAnimation)
 	}
 	if got.Playback.NoLyricsBehaviour != want.Playback.NoLyricsBehaviour {
 		t.Fatalf("loaded noLyricsBehaviour = %q, want %q", got.Playback.NoLyricsBehaviour, want.Playback.NoLyricsBehaviour)
@@ -113,6 +121,12 @@ func TestLoadAppSettingsNormalizesAnOldSchemaFile(t *testing.T) {
 	}
 	if got.Playback.PlayPauseStyle != "simple" {
 		t.Fatalf("playPauseStyle = %q, want simple for an old-schema file", got.Playback.PlayPauseStyle)
+	}
+	if got.Playback.DockStyle != "large" {
+		t.Fatalf("dockStyle = %q, want large for an old-schema file", got.Playback.DockStyle)
+	}
+	if got.Playback.DockProgressAnimation != "step" {
+		t.Fatalf("dockProgressAnimation = %q, want step for an old-schema file", got.Playback.DockProgressAnimation)
 	}
 	if got.Playback.NoLyricsBehaviour != "center" {
 		t.Fatalf("noLyricsBehaviour = %q, want center for an old-schema file", got.Playback.NoLyricsBehaviour)
@@ -290,6 +304,50 @@ func TestLoadAppSettingsNormalizesAnUnknownPlayPauseStyle(t *testing.T) {
 
 	if got := loadAppSettings(quietLog, "loaded").Playback.PlayPauseStyle; got != "simple" {
 		t.Fatalf("playPauseStyle = %q, want simple for an unknown value", got)
+	}
+}
+
+// TestLoadAppSettingsNormalizesAnUnknownDockStyle proves an unknown dock style
+// falls back to large, so the panel always has a valid option selected.
+func TestLoadAppSettingsNormalizesAnUnknownDockStyle(t *testing.T) {
+	isolateConfig(t)
+
+	p, err := settingsPath()
+	if err != nil {
+		t.Fatalf("settingsPath: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"version":1,"playback":{"crossfade":{"durationMs":6000},"dockStyle":"compact"}}`
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := loadAppSettings(quietLog, "loaded").Playback.DockStyle; got != "large" {
+		t.Fatalf("dockStyle = %q, want large for an unknown value", got)
+	}
+}
+
+// TestLoadAppSettingsNormalizesAnUnknownDockProgressAnimation proves an unknown
+// progress animation mode falls back to step.
+func TestLoadAppSettingsNormalizesAnUnknownDockProgressAnimation(t *testing.T) {
+	isolateConfig(t)
+
+	p, err := settingsPath()
+	if err != nil {
+		t.Fatalf("settingsPath: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"version":1,"playback":{"crossfade":{"durationMs":6000},"dockProgressAnimation":"elastic"}}`
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := loadAppSettings(quietLog, "loaded").Playback.DockProgressAnimation; got != "step" {
+		t.Fatalf("dockProgressAnimation = %q, want step for an unknown value", got)
 	}
 }
 
@@ -532,7 +590,7 @@ func TestSetAppSettingsReachesTheEngine(t *testing.T) {
 // samePlayback compares the settings document field by field, since the
 // lyric-provider map is not comparable with ==.
 func samePlayback(a, b PlaybackSettings) bool {
-	if a.Crossfade != b.Crossfade || a.Repeat != b.Repeat || a.PlayPauseStyle != b.PlayPauseStyle || a.NoLyricsBehaviour != b.NoLyricsBehaviour || a.QueueCoverBars != b.QueueCoverBars || a.QueueCoverBarsAccuracy != b.QueueCoverBarsAccuracy || a.VolumeStepAcceleration != b.VolumeStepAcceleration || a.VolumeStep != b.VolumeStep || a.VolumeAccelRampMs != b.VolumeAccelRampMs {
+	if a.Crossfade != b.Crossfade || a.Repeat != b.Repeat || a.PlayPauseStyle != b.PlayPauseStyle || a.DockStyle != b.DockStyle || a.DockProgressAnimation != b.DockProgressAnimation || a.NoLyricsBehaviour != b.NoLyricsBehaviour || a.QueueCoverBars != b.QueueCoverBars || a.QueueCoverBarsAccuracy != b.QueueCoverBarsAccuracy || a.VolumeStepAcceleration != b.VolumeStepAcceleration || a.VolumeStep != b.VolumeStep || a.VolumeAccelRampMs != b.VolumeAccelRampMs {
 		return false
 	}
 	if a.Lyrics.SaveLocation != b.Lyrics.SaveLocation || a.Lyrics.Folder != b.Lyrics.Folder {

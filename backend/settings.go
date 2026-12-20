@@ -34,6 +34,8 @@ type PlaybackSettings struct {
 	Crossfade                CrossfadeSettings `json:"crossfade"`
 	Repeat                   string            `json:"repeat"`
 	PlayPauseStyle           string            `json:"playPauseStyle"`
+	DockStyle                string            `json:"dockStyle"`
+	DockProgressAnimation    string            `json:"dockProgressAnimation"`
 	NoLyricsBehaviour        string            `json:"noLyricsBehaviour"`
 	PlayerToolsVisibility    string            `json:"playerToolsVisibility"`
 	QueueCoverBars           bool              `json:"queueCoverBars"`
@@ -127,6 +129,8 @@ func defaultAppSettings() AppSettings {
 			},
 			Repeat:                   "off",
 			PlayPauseStyle:           "simple",
+			DockStyle:                "large",
+			DockProgressAnimation:    "step",
 			NoLyricsBehaviour:        "center",
 			PlayerToolsVisibility:    "stay",
 			QueueCoverBars:           true,
@@ -274,6 +278,8 @@ func normalizeAppSettings(s AppSettings, present *settingsFieldPresence) AppSett
 	}
 
 	s.Playback.PlayPauseStyle = oneOf(s.Playback.PlayPauseStyle, def.Playback.PlayPauseStyle, "default", "simple")
+	s.Playback.DockStyle = oneOf(s.Playback.DockStyle, def.Playback.DockStyle, "large", "slim")
+	s.Playback.DockProgressAnimation = oneOf(s.Playback.DockProgressAnimation, def.Playback.DockProgressAnimation, "step", "smooth")
 
 	s.Playback.NoLyricsBehaviour = oneOf(s.Playback.NoLyricsBehaviour, def.Playback.NoLyricsBehaviour, "stay", "center")
 

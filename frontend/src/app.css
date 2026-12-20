@@ -492,6 +492,12 @@ body {
   width: 100%;
   transform-origin: 0 50%;
 }
+.dock-seek-smooth .seek-fill {
+  transition: transform 250ms linear;
+}
+.dock-seek-smooth .seek-instant .seek-fill {
+  transition: none;
+}
 .seek-thumb {
   opacity: 0;
   scale: 0.5;
@@ -528,6 +534,7 @@ body {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .dock-seek-smooth .seek-fill,
   .seek-thumb {
     transition: none;
   }

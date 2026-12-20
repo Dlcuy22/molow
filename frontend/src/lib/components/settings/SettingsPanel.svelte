@@ -291,6 +291,23 @@
     });
   }
 
+  function setDockStyle(style: string) {
+    commands.setAppSettings({
+      ...$appSettings,
+      playback: { ...$appSettings.playback, dockStyle: style === "slim" ? "slim" : "large" },
+    });
+  }
+
+  function setDockProgressAnimation(mode: string) {
+    commands.setAppSettings({
+      ...$appSettings,
+      playback: {
+        ...$appSettings.playback,
+        dockProgressAnimation: mode === "smooth" ? "smooth" : "step",
+      },
+    });
+  }
+
   function setVolumeStepAcceleration(enabled: boolean) {
     commands.setAppSettings({
       ...$appSettings,
@@ -903,6 +920,42 @@
                         { value: "simple", label: "Simple" },
                       ]}
                       onchange={(v) => setPlayPauseStyle(v)}
+                    />
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow
+                  label="Dock Style"
+                  description={null}
+                >
+                  {#snippet control()}
+                    <Picker
+                      label={null}
+                      ariaLabel="Dock Style"
+                      value={$appSettings.playback.dockStyle ?? "large"}
+                      options={[
+                        { value: "large", label: "Large" },
+                        { value: "slim", label: "Slim" },
+                      ]}
+                      onchange={(v) => setDockStyle(v)}
+                    />
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow
+                  label="Dock's progressbar animation"
+                  description="Smooth eases progress continuously and uses more GPU while playing."
+                >
+                  {#snippet control()}
+                    <Picker
+                      label={null}
+                      ariaLabel="Dock's progressbar animation"
+                      value={$appSettings.playback.dockProgressAnimation ?? "step"}
+                      options={[
+                        { value: "step", label: "Step" },
+                        { value: "smooth", label: "Smooth" },
+                      ]}
+                      onchange={(v) => setDockProgressAnimation(v)}
                     />
                   {/snippet}
                 </SettingRow>

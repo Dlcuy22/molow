@@ -99,4 +99,69 @@ describe("Dock", () => {
     expect(body).not.toContain('aria-label="Pause"');
     expect(body).not.toContain('aria-label="Play"');
   });
+
+  it("renders the large layout by default", () => {
+    const { body } = render(Dock, {
+      props: { snap: emptySnap, simpleUISupported: false },
+    });
+
+    expect(body).toContain("h-[95px]");
+    expect(body).toContain("size-[68px]");
+    expect(body).toContain("w-[223px]");
+  });
+
+  it("renders a shorter bar and compact cover in slim style", () => {
+    const { body } = render(Dock, {
+      props: {
+        snap: {
+          ...emptySnap,
+          state: "playing",
+          path: "navidrome:lib1:song1",
+          duration: 240_000,
+          position: 10_000,
+          seekLoading: true,
+          seekTargetMs: 180_000,
+          streamDownloadedBytes: 12 * 1024 * 1024,
+          streamTotalBytes: 44 * 1024 * 1024,
+        },
+        dockStyle: "slim",
+        simpleUISupported: false,
+      },
+    });
+
+    expect(body).toContain("h-[56px]");
+    expect(body).toContain("size-[40px]");
+    expect(body).toContain("w-[196px]");
+    expect(body).toContain("mt-px");
+    expect(body).toContain('aria-label="Buffering seek target"');
+    expect(body).toContain('aria-label="Queue"');
+    expect(body).toContain('aria-label="Lyrics"');
+    expect(body).toContain('aria-label="Volume"');
+  });
+
+  it("keeps the full height in floating mode when slim style is selected", () => {
+    const { body } = render(Dock, {
+      props: {
+        snap: emptySnap,
+        mode: "floating",
+        dockStyle: "slim",
+        simpleUISupported: false,
+      },
+    });
+
+    expect(body).toContain("h-[95px]");
+    expect(body).not.toContain("h-[56px]");
+  });
+
+  it("defaults to stepped progress and enables smooth class only when selected", () => {
+    const stepped = render(Dock, {
+      props: { snap: emptySnap, simpleUISupported: false },
+    }).body;
+    expect(stepped).not.toContain("dock-seek-smooth");
+
+    const smooth = render(Dock, {
+      props: { snap: emptySnap, progressAnimation: "smooth", simpleUISupported: false },
+    }).body;
+    expect(smooth).toContain("dock-seek-smooth");
+  });
 });

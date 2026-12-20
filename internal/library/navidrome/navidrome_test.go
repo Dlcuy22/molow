@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dlcuy22/molow/internal/artwork"
 	"github.com/dlcuy22/molow/internal/library"
@@ -710,5 +711,123 @@ func TestNavidromeCoverCacheSkipsResyncAndReportsProgress(t *testing.T) {
 	}
 	if got := coverCalls.Load(); got != 1 {
 		t.Fatalf("updated-cover re-sync getCoverArt calls = %d, want 1", got)
+	}
+}
+
+func TestNavidromeHomeEnrichmentAndRefresh(t *testing.T) {
+	now := time.Now()
+	var similarCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		method := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/rest/"), ".view")
+		w.Header().Set("Content-Type", "application/json")
+		switch method {
+		case "getAlbumList2":
+			switch r.URL.Query().Get("type") {
+			case "frequent":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"subsonic-response": map[string]any{
+						"status": "ok",
+						"albumList2": map[string]any{
+							"album": []map[string]any{
+								{"id": "al-2", "name": "Server Frequent", "artist": "PeerBand", "year": now.Year(), "songCount": 1},
+							},
+						},
+					},
+				})
+			default:
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"subsonic-response": map[string]any{"status": "ok", "albumList2": map[string]any{"album": []any{}}},
+				})
+			}
+		case "getSimilarSongs2":
+			similarCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"subsonic-response": map[string]any{
+					"status": "ok",
+					"similarSongs2": map[string]any{
+						"song": []map[string]any{
+							{"id": "sim1", "title": "Peer One", "artist": "PeerA", "album": "Server Frequent", "duration": 180},
+							{"id": "sim2", "title": "Peer Two", "artist": "PeerB", "album": "Server Frequent", "duration": 190},
+							{"id": "sim3", "title": "Peer Three", "artist": "PeerC", "album": "Server Frequent", "duration": 200},
+							{"id": "sim4", "title": "Peer Four", "artist": "PeerD", "album": "Server Frequent", "duration": 210},
+						},
+					},
+				},
+			})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"subsonic-response": map[string]any{"status": "ok"}})
+		}
+	}))
+	defer srv.Close()
+
+	store, err := sqlite.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	lib, err := store.AddLibrary(library.Library{ID: "nd_home", Kind: library.KindNavidrome, Name: "ND", Root: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := nd.NewClient(nd.Config{ServerURL: srv.URL, Username: "u", Password: "p"}, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := New(store, lib, nil, client, nil)
+
+	if err := store.SyncRemoteTracks(lib.ID, library.KindNavidrome, []sqlite.RemoteTrackSync{
+		{Row: sqlite.TrackRow{NativeID: "s1", Title: "Fav Song", Artist: "FavBand", ArtistID: "ar-fav", Album: "Fav LP", Genre: "Synthwave", Year: now.Year(), DurationMs: 180_000}},
+		{Row: sqlite.TrackRow{NativeID: "s2", Title: "Freq Track", Artist: "PeerBand", ArtistID: "ar-peer", Album: "Server Frequent", Genre: "Synthwave", Year: now.Year(), DurationMs: 180_000}},
+	}, true, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	favRef := library.ScopedRemoteRef(library.KindNavidrome, lib.ID, "s1")
+	favID, ok, err := store.TrackIDForRef(favRef)
+	if err != nil || !ok {
+		t.Fatalf("TrackIDForRef = (%d, %v, %v)", favID, ok, err)
+	}
+	if _, err := store.RecordPlay(sqlite.PlayEvent{
+		TrackID: favID, LibraryID: lib.ID, Ref: favRef,
+		Title: "Fav Song", Artist: "FavBand", Album: "Fav LP",
+		StartedAt: now.Add(-15 * time.Minute).Unix(), PlayedMs: 120_000, Completed: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	page, err := src.Feed(context.Background(), "home", "", 9)
+	if err != nil {
+		t.Fatalf("Feed home: %v", err)
+	}
+	byID := make(map[string]library.Shelf)
+	for _, s := range page.Shelves {
+		byID[s.ID] = s
+	}
+	if hero := byID["mix"]; len(hero.Items) == 0 || hero.Items[0].Ref != favRef {
+		t.Fatalf("hero = %+v, want %q leading", hero, favRef)
+	}
+	if _, ok := byID["more_like_nd_0"]; !ok {
+		t.Fatalf("expected server getSimilarSongs2 shelf more_like_nd_0, got %+v", page.Shelves)
+	}
+	if _, ok := byID["most_played"]; !ok {
+		t.Fatalf("expected most_played shelf")
+	}
+
+	// Second call hits session cache without calling getSimilarSongs2 again.
+	beforeCalls := similarCalls.Load()
+	if _, err := src.Feed(context.Background(), "home", "", 9); err != nil {
+		t.Fatal(err)
+	}
+	if similarCalls.Load() != beforeCalls {
+		t.Fatalf("expected cached home page, got %d -> %d similarCalls", beforeCalls, similarCalls.Load())
+	}
+
+	// RefreshHome clears the cache and queries again.
+	if _, err := src.RefreshHome(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if similarCalls.Load() <= beforeCalls {
+		t.Fatalf("RefreshHome should invalidate cache and re-query getSimilarSongs2")
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/dlcuy22/molo/meta"
 	"github.com/dlcuy22/molow/internal/artwork"
 	"github.com/dlcuy22/molow/internal/library"
+	libhome "github.com/dlcuy22/molow/internal/library/home"
 	"github.com/dlcuy22/molow/internal/library/sqlite"
 	"io/fs"
 	"os"
@@ -180,33 +181,9 @@ func (l *Local) Feed(_ context.Context, tab, cursor string, limit int) (library.
 	return library.Page{}, fmt.Errorf("library: unknown tab %q", tab)
 }
 
-func (l *Local) home(limit int) (library.Page, error) {
-	if limit > 9 {
-		limit = 9
-	}
-	tracks, err := l.store.RecentTracks(l.lib.ID, limit)
-	if err != nil {
-		return library.Page{}, err
-	}
-	// An empty library draws no shelves: the page's empty state is the
-	// onboarding, and it keys on the shelves being absent.
-	if len(tracks) == 0 {
-		return library.Page{}, nil
-	}
-	albums, _, err := l.store.Albums(l.lib.ID, 5, 0)
-	if err != nil {
-		return library.Page{}, err
-	}
-	artists, _, err := l.store.Artists(l.lib.ID, 5, 0)
-	if err != nil {
-		return library.Page{}, err
-	}
-
-	return library.Page{Shelves: []library.Shelf{
-		{ID: "recent", Title: "Recently added", Layout: "grid2", Kind: "tracks", Items: tracks},
-		{ID: "albums", Title: "Albums", Layout: "row", Kind: "albums", Albums: albums},
-		{ID: "artists", Title: "Artists", Layout: "row", Kind: "artists", Artists: artists},
-	}}, nil
+func (l *Local) home(_ int) (library.Page, error) {
+	page, _, err := libhome.BuildCatalogueHome(l.store, l.lib.ID, time.Now(), libhome.NewClockRNG(5))
+	return page, err
 }
 
 // Tracks resolves refs to catalogue rows.

@@ -233,6 +233,7 @@ function toSpeedItem(s: GenSpeedItem): SpeedItem {
     imageUrl: s.imageUrl || undefined,
     track: s.track ? toTrack(s.track) : undefined,
     playlist: s.playlist ? toPlaylist(s.playlist) : undefined,
+    album: s.album ? toAlbum(s.album) : undefined,
   };
 }
 
@@ -246,6 +247,7 @@ function toShelf(s: GenShelf): Shelf {
     layout: shelfLayouts.includes(s.layout as Shelf["layout"]) ? (s.layout as Shelf["layout"]) : "grid",
     kind: (s.kind || "tracks") as Shelf["kind"],
     playAll: s.playAll ?? false,
+    ranked: s.ranked ?? false,
     items: (s.items ?? []).map(toTrack),
     albums: (s.albums ?? []).map(toAlbum),
     artists: (s.artists ?? []).map(toArtist),
@@ -577,11 +579,7 @@ export async function refreshHome(): Promise<void> {
   const seq = ++homeSeq;
   homeLoading.set(true);
   try {
-    const lib = get(libraries).find((l) => l.id === id);
-    const raw =
-      lib?.kind === "ytm"
-        ? await PlayerService.RefreshLibraryHome(id)
-        : await PlayerService.LibraryFeed(id, "home", "", 9);
+    const raw = await PlayerService.RefreshLibraryHome(id);
     if (seq !== homeSeq) {
       return;
     }

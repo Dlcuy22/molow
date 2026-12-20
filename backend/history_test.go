@@ -374,3 +374,33 @@ func TestRecordHistoryPlayDoesNotPolluteMismatchedRemoteLibrary(t *testing.T) {
 		t.Fatalf("expected unscoped YTM play to resolve to sole YTM library: found=%v err=%v", found, err)
 	}
 }
+
+func TestRecordHistorySkipAndPauseGuard(t *testing.T) {
+	svc, store := historyTestService(t)
+	now := time.Now()
+
+	// Paused listen history must not record skips.
+	svc.appSettings.Playback.PauseListenHistory = true
+	svc.recordHistoryPlay(historyTrackMeta{
+		Ref: "ytm:pausedSkip", Title: "Paused", Artist: "A", DurationMs: 200_000,
+	}, 5_000, now)
+	taste, err := store.HomeTaste("local:ytm", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(taste.AvoidRefs) != 0 {
+		t.Fatalf("AvoidRefs = %v, want empty when listen history is paused", taste.AvoidRefs)
+	}
+
+	svc.appSettings.Playback.PauseListenHistory = false
+	svc.recordHistoryPlay(historyTrackMeta{
+		Ref: "ytm:earlySkip", Title: "Skip", Artist: "A", DurationMs: 200_000,
+	}, 5_000, now)
+	taste, err = store.HomeTaste("local:ytm", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !taste.AvoidRefs["ytm:earlySkip"] {
+		t.Fatalf("AvoidRefs = %v, want ytm:earlySkip recorded", taste.AvoidRefs)
+	}
+}

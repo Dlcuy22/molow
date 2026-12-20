@@ -2,9 +2,11 @@ package local
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/dlcuy22/molo"
 	"github.com/dlcuy22/molow/internal/artwork"
@@ -376,5 +378,57 @@ func TestCanRefreshAndUnwatchedFolderSnapshot(t *testing.T) {
 	}
 	if !src.CanRefresh() {
 		t.Fatal("CanRefresh should be true when a remote playlist is watched")
+	}
+}
+
+func TestLocalHomeColdStartAndPersonalizedShelves(t *testing.T) {
+	src, store := newTestLocal(t)
+
+	// Empty library still returns 0 shelves.
+	emptyPage, err := src.Feed(context.Background(), "home", "", 9)
+	if err != nil || len(emptyPage.Shelves) != 0 {
+		t.Fatalf("empty home = (%+v, %v), want empty", emptyPage, err)
+	}
+
+	now := time.Now()
+	var firstID int64
+	for i := 0; i < 6; i++ {
+		path := filepath.Join("/music", fmt.Sprintf("track_%d.flac", i))
+		id, err := store.UpsertTrack("local:test", sqlite.File{Path: path, Size: 100, Mtime: int64(i + 1)}, sqlite.TrackRow{
+			NativeID:   fmt.Sprintf("n%d", i),
+			Title:      fmt.Sprintf("Song %d", i),
+			Artist:     fmt.Sprintf("Artist %d", i%3),
+			Album:      fmt.Sprintf("Album %d", i%2),
+			Genre:      "Electronic",
+			Year:       now.Year(),
+			DurationMs: 180_000,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			firstID = id
+		}
+	}
+	if _, err := store.RecordPlay(sqlite.PlayEvent{
+		TrackID: firstID, LibraryID: "local:test", Ref: filepath.Join("/music", "track_0.flac"),
+		Title: "Song 0", Artist: "Artist 0", Album: "Album 0",
+		StartedAt: now.Add(-5 * time.Minute).Unix(), PlayedMs: 120_000, Completed: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	page, err := src.Feed(context.Background(), "home", "", 9)
+	if err != nil {
+		t.Fatalf("home Feed: %v", err)
+	}
+	has := make(map[string]bool)
+	for _, s := range page.Shelves {
+		has[s.ID] = true
+	}
+	for _, want := range []string{"mix", "speed_dial", "recently_played", "most_played", "albums", "genre_electronic"} {
+		if !has[want] {
+			t.Fatalf("local home missing %q in shelves %+v", want, page.Shelves)
+		}
 	}
 }

@@ -220,13 +220,14 @@ type Video struct {
 	Track        *Track `json:"track,omitempty"`
 }
 
-// SpeedItem is one tile on a speed dial shelf: either a playable track or
-// a playlist/mix/album tile, in server order.
+// SpeedItem is one tile on a speed dial shelf: a playable track, playlist/mix,
+// or album tile, in order.
 type SpeedItem struct {
 	Title    string    `json:"title"`
 	ImageURL string    `json:"imageUrl,omitempty"`
 	Track    *Track    `json:"track,omitempty"`
 	Playlist *Playlist `json:"playlist,omitempty"`
+	Album    *Album    `json:"album,omitempty"`
 }
 
 // Shelf is one horizontal row of a page. Layout says how to draw it; kind says
@@ -240,6 +241,7 @@ type Shelf struct {
 	Layout     string      `json:"layout"` // "list" | "grid" | "hero" | "grid2" | "row" | "speeddial"
 	Kind       string      `json:"kind"`   // "tracks" | "albums" | "artists" | "playlists" | "videos" | "speeddial"
 	PlayAll    bool        `json:"playAll,omitempty"`
+	Ranked     bool        `json:"ranked,omitempty"`
 	Items      []Track     `json:"items,omitempty"`
 	Albums     []Album     `json:"albums,omitempty"`
 	Artists    []Artist    `json:"artists,omitempty"`

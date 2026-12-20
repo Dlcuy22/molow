@@ -1,8 +1,16 @@
 package backend
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
+	"github.com/dlcuy22/molow/internal/library"
+	"github.com/dlcuy22/molow/internal/library/sqlite"
 	ytm "github.com/dlcuy22/ytm-go"
 )
 
@@ -150,5 +158,215 @@ func TestHomeTrackSeedsIndexForQueueRows(t *testing.T) {
 	got, ok := svc.ytm.lookup(tr.Ref)
 	if !ok || got.Title != "Song Nine" || got.ArtistID != "UC1" || got.ThumbnailURL == "" || got.coverID() == "" {
 		t.Fatalf("seeded index entry = %+v (ok=%v), want title/artist/thumbnail for queue rows", got, ok)
+	}
+}
+
+func TestYTMGenresLookupAndTileMatching(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/itunes":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"results": []map[string]any{
+					{"artistName": "Other", "primaryGenreName": "Pop"},
+					{"artistName": "NMIXX", "primaryGenreName": "K-Pop"},
+				},
+			})
+		case "/browse":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"contents": map[string]any{
+					"singleColumnBrowseResultsRenderer": map[string]any{
+						"tabs": []map[string]any{{
+							"tabRenderer": map[string]any{
+								"content": map[string]any{
+									"sectionListRenderer": map[string]any{
+										"contents": []map[string]any{
+											{
+												"gridRenderer": map[string]any{
+													"items": []map[string]any{
+														{"musicNavigationButtonRenderer": map[string]any{
+															"buttonText":   map[string]any{"runs": []map[string]any{{"text": "Workout"}}},
+															"clickCommand": map[string]any{"browseEndpoint": map[string]any{"browseId": "FEmusic_mood", "params": "m1"}},
+														}},
+													},
+												},
+											},
+											{
+												"gridRenderer": map[string]any{
+													"items": []map[string]any{
+														{"musicNavigationButtonRenderer": map[string]any{
+															"buttonText":   map[string]any{"runs": []map[string]any{{"text": "Pop"}}},
+															"clickCommand": map[string]any{"browseEndpoint": map[string]any{"browseId": "FEmusic_genre", "params": "g_pop"}},
+														}},
+														{"musicNavigationButtonRenderer": map[string]any{
+															"buttonText":   map[string]any{"runs": []map[string]any{{"text": "K-Pop"}}},
+															"clickCommand": map[string]any{"browseEndpoint": map[string]any{"browseId": "FEmusic_genre", "params": "g_kpop"}},
+														}},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						}},
+					},
+				},
+			})
+		}
+	}))
+	defer srv.Close()
+
+	cache := newYTMGenreCache()
+	genre := cache.lookupArtistGenre(context.Background(), srv.Client(), srv.URL+"/itunes", "NMIXX")
+	if genre != "K-Pop" {
+		t.Fatalf("lookupArtistGenre = %q, want K-Pop", genre)
+	}
+	tiles := cache.getTiles(context.Background(), srv.Client(), srv.URL)
+	if len(tiles) != 2 {
+		t.Fatalf("getTiles = %+v, want 2 genre tiles (not mood grid)", tiles)
+	}
+	idx, ok := matchYTMGenreTile(genre, tiles)
+	if !ok || tiles[idx].Title != "K-Pop" {
+		t.Fatalf("matchYTMGenreTile = (%d, %v), want K-Pop", idx, ok)
+	}
+}
+
+func TestYTMHomeHistoryFirstMergeAndTasteRows(t *testing.T) {
+	store, err := sqlite.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	lib, err := store.AddLibrary(library.Library{ID: "ytm_acc", Kind: library.KindYTM, Name: "YTM"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	tid, err := store.UpsertRemoteTrack(lib.ID, library.KindYTM, sqlite.TrackRow{
+		NativeID: "hist1", Title: "Played Track", Artist: "FavArtist", ArtistID: "UCfav1",
+		Album: "Fav LP", DurationMs: 200_000, ThumbnailURL: "https://covers/hist1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.RecordPlay(sqlite.PlayEvent{
+		TrackID: tid, LibraryID: lib.ID, Ref: "ytm:ytm_acc:hist1",
+		Title: "Played Track", Artist: "FavArtist", Album: "Fav LP",
+		StartedAt: now.Add(-10 * time.Minute).Unix(), PlayedMs: 120_000, Completed: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	makeSongs := func(prefix string, count int, artist string) []ytm.MediaItem {
+		items := make([]ytm.MediaItem, 0, count)
+		for i := 0; i < count; i++ {
+			items = append(items, &ytm.Song{
+				ID:      fmt.Sprintf("%s%d", prefix, i),
+				Name:    fmt.Sprintf("%s %d", prefix, i),
+				Artists: []ytm.Artist{{Name: fmt.Sprintf("%s%d", artist, i), ID: fmt.Sprintf("UC%s%d", artist, i)}},
+			})
+		}
+		return items
+	}
+
+	svc := &PlayerService{ctx: context.Background(), ytm: newYTMIndex(), libStore: store}
+	src := newYTMSource(svc, store, lib.ID)
+	src.homeDeps = &ytmHomeDeps{
+		getBrowsePage: func(_ context.Context, browseID string, _ *string, _ *string, _ bool) (*ytm.FeedLoadResult, error) {
+			if browseID == "FEmusic_home" {
+				return &ytm.FeedLoadResult{
+					Layouts: []ytm.MediaItemLayout{
+						{Type: ytm.LayoutTypeGridCarousel, HasHeader: true, Title: "Speed dial", Items: makeSongs("sp", 6, "FeedArtist")},
+						{Type: ytm.LayoutTypeGridAlt, HasHeader: true, NumItemsPerColumn: 4, Items: makeSongs("mx", 20, "MixArtist")},
+						{Type: ytm.LayoutTypeRow, Items: []ytm.MediaItem{
+							&ytm.Playlist{ID: "MPREfeed1", Name: "Feed LP 1", Type: ytm.PlaylistTypeAlbum},
+							&ytm.Playlist{ID: "MPREfeed2", Name: "Feed LP 2", Type: ytm.PlaylistTypeAlbum},
+							&ytm.Playlist{ID: "MPREfeed3", Name: "Feed LP 3", Type: ytm.PlaylistTypeAlbum},
+							&ytm.Playlist{ID: "MPREfeed4", Name: "Feed LP 4", Type: ytm.PlaylistTypeAlbum},
+						}},
+					},
+				}, nil
+			}
+			// Genre browse row.
+			return &ytm.FeedLoadResult{
+				Layouts: []ytm.MediaItemLayout{{Items: makeSongs("gn", 6, "GenreBand")}},
+			}, nil
+		},
+		getSongRelated: func(_ context.Context, _ string) ([]ytm.RelatedGroup, error) {
+			return []ytm.RelatedGroup{{Title: "You might also like", Items: makeSongs("rel", 6, "RelArtist")}}, nil
+		},
+		loadArtist: func(_ context.Context, id string) (*ytm.Artist, error) {
+			return &ytm.Artist{
+				ID:   id,
+				Name: "FavArtist",
+				Layouts: []ytm.ArtistLayout{{
+					Title: "Albums",
+					Items: []ytm.MediaItem{
+						&ytm.Playlist{ID: "MPREnew1", Name: "Fresh Release 1", Year: now.Year(), Type: ytm.PlaylistTypeAlbum},
+						&ytm.Playlist{ID: "MPREnew2", Name: "Fresh Release 2", Year: now.Year() - 1, Type: ytm.PlaylistTypeAlbum},
+					},
+				}},
+			}, nil
+		},
+		getArtistRadio: func(_ context.Context, _ string) (*ytm.Playlist, error) {
+			var songs []ytm.Song
+			for i := 0; i < 6; i++ {
+				songs = append(songs, ytm.Song{
+					ID:      fmt.Sprintf("rad%d", i),
+					Name:    fmt.Sprintf("Radio %d", i),
+					Artists: []ytm.Artist{{Name: fmt.Sprintf("Peer%d", i), ID: fmt.Sprintf("UCpeer%d", i)}},
+				})
+			}
+			return &ytm.Playlist{ID: "RARTUCfav1", Items: songs}, nil
+		},
+		getGenreTiles: func(context.Context) []ytmGenreTile {
+			return []ytmGenreTile{{Title: "Electronic", BrowseID: "FEmusic_genre", Params: "elec"}}
+		},
+		lookupGenre: func(_ context.Context, artist string) string {
+			if artist == "FavArtist" {
+				return "Electronic"
+			}
+			return ""
+		},
+	}
+
+	page, err := src.homePage(context.Background(), 9)
+	if err != nil {
+		t.Fatalf("homePage: %v", err)
+	}
+	byID := make(map[string]library.Shelf)
+	for _, s := range page.Shelves {
+		byID[s.ID] = s
+	}
+
+	hero, ok := byID["mix"]
+	if !ok || len(hero.Items) != 21 || hero.Items[0].Ref != "ytm:ytm_acc:hist1" {
+		t.Fatalf("hero = %+v, want 21 items led by played track ytm:ytm_acc:hist1", hero)
+	}
+	if _, ok := byID["speed_dial"]; !ok {
+		t.Fatalf("missing speed_dial shelf")
+	}
+	if _, ok := byID["recently_played"]; !ok {
+		t.Fatalf("missing recently_played shelf")
+	}
+	if mp, ok := byID["most_played"]; !ok || !mp.Ranked || len(mp.Items) != 1 {
+		t.Fatalf("most_played = %+v, want ranked shelf", mp)
+	}
+	if albs, ok := byID["albums"]; !ok || len(albs.Albums) == 0 || albs.Albums[0].Name != "Fav LP" {
+		t.Fatalf("albums = %+v, want personal Fav LP leading Albums for you", albs)
+	}
+	if _, ok := byID["because_0"]; !ok {
+		t.Fatalf("missing Because you like shelf")
+	}
+	if _, ok := byID["more_like_0"]; !ok {
+		t.Fatalf("missing More like shelf")
+	}
+	if _, ok := byID["genre_0"]; !ok {
+		t.Fatalf("missing Because you listen to genre shelf")
+	}
+	if nr, ok := byID["new_from_artists"]; !ok || len(nr.Albums) != 2 {
+		t.Fatalf("new_from_artists = %+v, want 2 fresh albums", nr)
 	}
 }

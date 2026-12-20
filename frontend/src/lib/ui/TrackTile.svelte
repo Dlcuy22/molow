@@ -6,11 +6,13 @@
   let {
     track,
     fluid = false,
+    rank,
     onplay = (_t: Track) => {},
     onopenArtist,
   }: {
     track: Track;
     fluid?: boolean;
+    rank?: number;
     onplay?: (t: Track) => void;
     onopenArtist?: (t: Track) => void;
   } = $props();
@@ -31,6 +33,13 @@
   onclick={() => onplay(track)}
   oncontextmenu={menu}
 >
+  {#if rank !== undefined}
+    <span
+      class="w-4 shrink-0 text-right text-[11px] font-semibold tabular-nums {rank <= 3 ? 'text-fg' : 'text-muted'}"
+    >
+      {rank}
+    </span>
+  {/if}
   <Cover id={track.coverId} src={track.imageUrl ?? ""} size={40} radius={4} class="shrink-0" />
   <span class="flex min-w-0 flex-col gap-[3px]">
     <span class="truncate font-display text-[12px] font-bold leading-none">{track.title}</span>

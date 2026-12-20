@@ -326,6 +326,12 @@ type subsonicEnvelope struct {
 			Album  []Album  `json:"album"`
 			Song   []Song   `json:"song"`
 		} `json:"searchResult3"`
+		SimilarSongs2 *struct {
+			Song []Song `json:"song"`
+		} `json:"similarSongs2"`
+		TopSongs *struct {
+			Song []Song `json:"song"`
+		} `json:"topSongs"`
 		Starred2 *struct {
 			Song []Song `json:"song"`
 		} `json:"starred2"`
@@ -395,13 +401,22 @@ func (c *Client) Ping(ctx context.Context) (PingInfo, error) {
 
 // AlbumList fetches a page of albums sorted alphabetically by name.
 func (c *Client) AlbumList(ctx context.Context, size, offset int) ([]Album, error) {
+	return c.AlbumListByType(ctx, "alphabeticalByName", size, offset, "")
+}
+
+// AlbumListByType queries getAlbumList2 with listType (such as "recent",
+// "frequent", "newest", or "byGenre").
+func (c *Client) AlbumListByType(ctx context.Context, listType string, size, offset int, genre string) ([]Album, error) {
 	if size <= 0 {
 		size = 500
 	}
 	q := url.Values{
-		"type":   {"alphabeticalByName"},
+		"type":   {listType},
 		"size":   {strconv.Itoa(size)},
 		"offset": {strconv.Itoa(offset)},
+	}
+	if listType == "byGenre" && genre != "" {
+		q.Set("genre", genre)
 	}
 	env, err := c.getJSON(ctx, "getAlbumList2", q)
 	if err != nil {
@@ -412,6 +427,52 @@ func (c *Client) AlbumList(ctx context.Context, size, offset int) ([]Album, erro
 	}
 
 	return env.Root.AlbumList2.Album, nil
+}
+
+// GetSimilarSongs2 fetches songs similar to artistID from the server.
+func (c *Client) GetSimilarSongs2(ctx context.Context, artistID string, count int) ([]Song, error) {
+	if artistID == "" {
+		return nil, nil
+	}
+	if count <= 0 {
+		count = 20
+	}
+	q := url.Values{
+		"id":    {artistID},
+		"count": {strconv.Itoa(count)},
+	}
+	env, err := c.getJSON(ctx, "getSimilarSongs2", q)
+	if err != nil {
+		return nil, err
+	}
+	if env.Root.SimilarSongs2 == nil {
+		return nil, nil
+	}
+
+	return env.Root.SimilarSongs2.Song, nil
+}
+
+// GetTopSongs fetches popular tracks for artist from the server.
+func (c *Client) GetTopSongs(ctx context.Context, artist string, count int) ([]Song, error) {
+	if artist == "" {
+		return nil, nil
+	}
+	if count <= 0 {
+		count = 20
+	}
+	q := url.Values{
+		"artist": {artist},
+		"count":  {strconv.Itoa(count)},
+	}
+	env, err := c.getJSON(ctx, "getTopSongs", q)
+	if err != nil {
+		return nil, err
+	}
+	if env.Root.TopSongs == nil {
+		return nil, nil
+	}
+
+	return env.Root.TopSongs.Song, nil
 }
 
 // GetAlbum fetches one album and its ordered tracks.

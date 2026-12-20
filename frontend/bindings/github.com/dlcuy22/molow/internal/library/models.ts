@@ -172,6 +172,7 @@ export interface Shelf {
      */
     "kind": string;
     "playAll"?: boolean;
+    "ranked"?: boolean;
     "items"?: Track[] | null;
     "albums"?: Album[] | null;
     "artists"?: Artist[] | null;
@@ -183,14 +184,15 @@ export interface Shelf {
 }
 
 /**
- * SpeedItem is one tile on a speed dial shelf: either a playable track or
- * a playlist/mix/album tile, in server order.
+ * SpeedItem is one tile on a speed dial shelf: a playable track, playlist/mix,
+ * or album tile, in order.
  */
 export interface SpeedItem {
     "title": string;
     "imageUrl"?: string;
     "track"?: Track | null;
     "playlist"?: Playlist | null;
+    "album"?: Album | null;
 }
 
 /**

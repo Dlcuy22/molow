@@ -2,6 +2,7 @@ import { get } from "svelte/store";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const libraryFeedCall = vi.fn();
+const refreshHomeCall = vi.fn();
 const librarySearchCall = vi.fn();
 const playlistsCall = vi.fn();
 const setLikedCall = vi.fn();
@@ -11,6 +12,7 @@ vi.mock("../../bindings/github.com/dlcuy22/molow/backend", () => ({
   PlayerService: {
     LibraryFeed: (id: string, tab: string, cursor: string, limit: number) =>
       libraryFeedCall(id, tab, cursor, limit),
+    RefreshLibraryHome: (id: string) => refreshHomeCall(id),
     LibrarySearch: (id: string, query: string, limit: number) =>
       librarySearchCall(id, query, limit),
     Playlists: (id: string) => playlistsCall(id),
@@ -20,6 +22,7 @@ vi.mock("../../bindings/github.com/dlcuy22/molow/backend", () => ({
 }));
 
 import {
+  homePage,
   invalidateLibraryCache,
   libraryId,
   libraryLoading,
@@ -27,6 +30,7 @@ import {
   loadHome,
   loadLibrary,
   loadMoreLibraryTracks,
+  refreshHome,
   searchLibraryTracks,
   searchPage,
   setLiked,
@@ -97,11 +101,13 @@ function makePage(shelfId: string) {
 describe("loadLibrary tab cache", () => {
   beforeEach(() => {
     libraryFeedCall.mockReset();
+    refreshHomeCall.mockReset();
     playlistsCall.mockReset();
     setLikedCall.mockReset();
     invalidateLibraryCache();
     libraryId.set("lib-1");
     libraryPage.set({ shelves: [], cursor: "" });
+    homePage.set({ shelves: [], cursor: "" });
     libraryLoading.set(false);
   });
 
@@ -197,6 +203,75 @@ describe("loadLibrary tab cache", () => {
     expect(get(libraryLoading)).toBe(true);
   });
 
+  it("maps ranked shelves and album speedItems in loadHome and refreshes any library via RefreshLibraryHome", async () => {
+    const albumSpeed = {
+      title: "Midnight Echo",
+      imageUrl: "https://example.com/alb.jpg",
+      album: {
+        id: "alb-1",
+        libraryId: "navidrome-1",
+        name: "Midnight Echo",
+        artist: "MIMI",
+        coverId: "c1",
+        imageUrl: "https://example.com/alb.jpg",
+        songCount: 9,
+        durationMs: 1800000,
+        year: 2024,
+      },
+    };
+    const makeHomePayload = (title: string) => ({
+      shelves: [
+        {
+          id: "speed-dial",
+          title: "Speed dial",
+          subtitle: "",
+          layout: "speeddial",
+          kind: "speeddial",
+          ranked: false,
+          items: [],
+          albums: [],
+          artists: [],
+          playlists: [],
+          videos: [],
+          speedItems: [albumSpeed],
+          cursor: "",
+          total: 1,
+        },
+        {
+          id: "most-played",
+          title,
+          subtitle: "This month",
+          layout: "grid2",
+          kind: "tracks",
+          ranked: true,
+          items: [],
+          albums: [],
+          artists: [],
+          playlists: [],
+          videos: [],
+          speedItems: [],
+          cursor: "",
+          total: 0,
+        },
+      ],
+      cursor: "",
+      directFailed: false,
+    });
+
+    libraryId.set("navidrome-1");
+    libraryFeedCall.mockResolvedValueOnce(makeHomePayload("Most played"));
+    await loadHome();
+
+    expect(get(homePage).shelves[0]?.speedItems[0]?.album?.id).toBe("alb-1");
+    expect(get(homePage).shelves[1]?.ranked).toBe(true);
+
+    refreshHomeCall.mockResolvedValueOnce(makeHomePayload("Most played refreshed"));
+    await refreshHome();
+
+    expect(refreshHomeCall).toHaveBeenCalledWith("navidrome-1");
+    expect(get(homePage).shelves[1]?.title).toBe("Most played refreshed");
+  });
+
   it("evicts least-recently-used tab entries beyond the cap", async () => {
     libraryFeedCall.mockImplementation((_id: string, tab: string) =>
       Promise.resolve(makePage(`shelf-${tab}`)),
@@ -227,11 +302,13 @@ describe("loadLibrary tab cache", () => {
 describe("loadMoreLibraryTracks", () => {
   beforeEach(() => {
     libraryFeedCall.mockReset();
+    refreshHomeCall.mockReset();
     playlistsCall.mockReset();
     setLikedCall.mockReset();
     invalidateLibraryCache();
     libraryId.set("lib-1");
     libraryPage.set({ shelves: [], cursor: "" });
+    homePage.set({ shelves: [], cursor: "" });
     libraryLoading.set(false);
   });
 

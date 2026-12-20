@@ -360,3 +360,47 @@ func TestCreatePlaylistEnforcesPrivateAndOwner(t *testing.T) {
 		})
 	}
 }
+
+func TestClientRecommendationEndpoints(t *testing.T) {
+	_, c := newTestServer(t, func(method string, q map[string][]string, _ *http.Request) (int, any) {
+		switch method {
+		case "getAlbumList2":
+			return 200, map[string]any{
+				"status": "ok",
+				"albumList2": map[string]any{
+					"album": []map[string]any{{"id": "al-freq", "name": "Frequent LP", "artist": q["genre"][0]}},
+				},
+			}
+		case "getSimilarSongs2":
+			return 200, map[string]any{
+				"status": "ok",
+				"similarSongs2": map[string]any{
+					"song": []map[string]any{{"id": "sim-1", "title": "Similar Track", "artist": "Peer"}},
+				},
+			}
+		case "getTopSongs":
+			return 200, map[string]any{
+				"status": "ok",
+				"topSongs": map[string]any{
+					"song": []map[string]any{{"id": "top-1", "title": "Top Hit", "artist": q["artist"][0]}},
+				},
+			}
+		default:
+			return 200, map[string]any{"status": "ok"}
+		}
+	})
+
+	ctx := context.Background()
+	albums, err := c.AlbumListByType(ctx, "byGenre", 10, 0, "Synthwave")
+	if err != nil || len(albums) != 1 || albums[0].ID != "al-freq" || albums[0].Artist != "Synthwave" {
+		t.Fatalf("AlbumListByType = (%+v, %v)", albums, err)
+	}
+	sim, err := c.GetSimilarSongs2(ctx, "ar-1", 10)
+	if err != nil || len(sim) != 1 || sim[0].ID != "sim-1" {
+		t.Fatalf("GetSimilarSongs2 = (%+v, %v)", sim, err)
+	}
+	top, err := c.GetTopSongs(ctx, "Kavinsky", 10)
+	if err != nil || len(top) != 1 || top[0].ID != "top-1" || top[0].Artist != "Kavinsky" {
+		t.Fatalf("GetTopSongs = (%+v, %v)", top, err)
+	}
+}

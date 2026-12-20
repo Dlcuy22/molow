@@ -1484,7 +1484,12 @@
               void commands.chooseYTM(video.id);
             }
           }}
-          onopenSpeedPlaylist={(p) =>
+          onopenSpeedPlaylist={(p) => {
+            const lib = $libraries.find((l) => l.id === p.libraryId);
+            if (p.id.startsWith("playlist:") || p.id === "__cached__" || (lib && lib.kind !== "ytm")) {
+              void openPlaylist(p);
+              return;
+            }
             void openYtmAlbumView({
               id: p.remoteId || p.id,
               libraryId: "ytm",
@@ -1494,7 +1499,8 @@
               songCount: 0,
               durationMs: 0,
               year: 0,
-            })}
+            });
+          }}
           onopenTrackArtist={(t) => openYtmArtistFromTrack(t.ref, t.artist)}
           onplayAlbum={(a) => {
             playlistPlayback = null;

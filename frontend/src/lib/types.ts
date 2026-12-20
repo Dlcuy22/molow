@@ -124,6 +124,7 @@ export interface SpeedItem {
   imageUrl?: string;
   track?: Track;
   playlist?: Playlist;
+  album?: Album;
 }
 
 export interface Shelf {
@@ -133,6 +134,7 @@ export interface Shelf {
   layout: ShelfLayout;
   kind: ShelfKind;
   playAll?: boolean;
+  ranked?: boolean;
   items: Track[];
   albums: Album[];
   artists: Artist[];

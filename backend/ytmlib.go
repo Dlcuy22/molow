@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dlcuy22/molow/internal/library"
+	libhome "github.com/dlcuy22/molow/internal/library/home"
 	"github.com/dlcuy22/molow/internal/library/sqlite"
 	ytm "github.com/dlcuy22/ytm-go"
 )
@@ -139,6 +140,8 @@ type ytmSource struct {
 	homeMu      sync.Mutex
 	homeFetchMu sync.Mutex
 	homeCache   *ytmHomeCacheEntry
+	homeGenres  *ytmGenreCache
+	homeDeps    *ytmHomeDeps
 }
 
 func newYTMSource(svc *PlayerService, store *sqlite.Store, id string) *ytmSource {
@@ -148,6 +151,7 @@ func newYTMSource(svc *PlayerService, store *sqlite.Store, id string) *ytmSource
 		id:         id,
 		inFlight:   make(map[string]chan struct{}),
 		refreshing: make(map[string]bool),
+		homeGenres: newYTMGenreCache(),
 	}
 	if svc != nil {
 		src.syncer = newYTMSyncer(src.syncCtx(nil), ytmSyncerConfig{
@@ -488,29 +492,11 @@ func (y *ytmSource) maybeRefreshIfStale() {
 }
 
 func (y *ytmSource) homeDBFallback(limit int) (library.Page, error) {
-	if limit > 9 {
-		limit = 9
-	}
-	tracks, err := y.store.RecentTracks(y.id, limit)
-	if err != nil {
-		return library.Page{}, err
-	}
-	if len(tracks) == 0 {
+	if y.store == nil {
 		return library.Page{}, nil
 	}
-	albums, _, err := y.store.Albums(y.id, 5, 0)
-	if err != nil {
-		return library.Page{}, err
-	}
-	artists, _, err := y.store.Artists(y.id, 5, 0)
-	if err != nil {
-		return library.Page{}, err
-	}
-	return library.Page{Shelves: []library.Shelf{
-		{ID: "recent", Title: "Recently added", Layout: "grid2", Kind: "tracks", Items: tracks},
-		{ID: "albums", Title: "Albums", Layout: "row", Kind: "albums", Albums: albums},
-		{ID: "artists", Title: "Artists", Layout: "row", Kind: "artists", Artists: artists},
-	}}, nil
+	page, _, err := libhome.BuildCatalogueHome(y.store, y.id, time.Now(), libhome.NewClockRNG(11))
+	return page, err
 }
 
 func (y *ytmSource) Tracks(_ context.Context, refs []string) ([]library.Track, error) {

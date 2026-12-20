@@ -7,6 +7,7 @@ package navidrome
 import (
 	"context"
 	"fmt"
+	"math/rand"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/dlcuy22/molow/internal/artwork"
 	"github.com/dlcuy22/molow/internal/library"
+	libhome "github.com/dlcuy22/molow/internal/library/home"
 	"github.com/dlcuy22/molow/internal/library/sqlite"
 	nd "github.com/dlcuy22/molow/internal/navidrome"
 )
@@ -46,6 +48,10 @@ type Source struct {
 	status   library.Status
 	message  string
 	onChange func(SyncProgress)
+
+	homeMu      sync.Mutex
+	homeFetchMu sync.Mutex
+	homeCache   *library.Page
 }
 
 // New builds a Navidrome library source over an existing SQLite row and client.
@@ -85,6 +91,13 @@ func (s *Source) SetClient(client *nd.Client) {
 	s.mu.Lock()
 	s.client = client
 	s.mu.Unlock()
+	s.invalidateHomeCache()
+}
+
+func (s *Source) invalidateHomeCache() {
+	s.homeMu.Lock()
+	s.homeCache = nil
+	s.homeMu.Unlock()
 }
 
 func (s *Source) getClient() *nd.Client {
@@ -121,7 +134,7 @@ func (s *Source) Describe(context.Context) (library.Library, error) {
 }
 
 // Feed answers one browsing tab from the synced SQLite catalogue.
-func (s *Source) Feed(_ context.Context, tab, cursor string, limit int) (library.Page, error) {
+func (s *Source) Feed(ctx context.Context, tab, cursor string, limit int) (library.Page, error) {
 	offset, _ := strconv.Atoi(cursor)
 	if limit <= 0 {
 		limit = 60
@@ -151,7 +164,7 @@ func (s *Source) Feed(_ context.Context, tab, cursor string, limit int) (library
 
 		return library.Page{Shelves: shelves}, nil
 	case tab == "" || tab == "home":
-		return s.home(limit)
+		return s.home(ctx, limit)
 	case tab == "tracks":
 		items, total, err := s.store.Tracks(s.lib.ID, limit, offset)
 		if err != nil {
@@ -212,31 +225,234 @@ func (s *Source) Feed(_ context.Context, tab, cursor string, limit int) (library
 	return library.Page{}, fmt.Errorf("library: unknown tab %q", tab)
 }
 
-func (s *Source) home(limit int) (library.Page, error) {
-	if limit > 9 {
-		limit = 9
-	}
-	tracks, err := s.store.RecentTracks(s.lib.ID, limit)
-	if err != nil {
-		return library.Page{}, err
-	}
-	if len(tracks) == 0 {
-		return library.Page{}, nil
-	}
-	albums, _, err := s.store.Albums(s.lib.ID, 5, 0)
-	if err != nil {
-		return library.Page{}, err
-	}
-	artists, _, err := s.store.Artists(s.lib.ID, 5, 0)
-	if err != nil {
-		return library.Page{}, err
+// RefreshHome invalidates any cached home shelves and rebuilds HomePage now.
+func (s *Source) RefreshHome(ctx context.Context) (library.Page, error) {
+	s.invalidateHomeCache()
+	return s.home(ctx, 9)
+}
+
+func (s *Source) home(ctx context.Context, _ int) (library.Page, error) {
+	s.homeMu.Lock()
+	cached := s.homeCache
+	s.homeMu.Unlock()
+	if cached != nil {
+		return *cached, nil
 	}
 
-	return library.Page{Shelves: []library.Shelf{
-		{ID: "recent", Title: "Recently added", Layout: "grid2", Kind: "tracks", Items: tracks},
-		{ID: "albums", Title: "Albums", Layout: "row", Kind: "albums", Albums: albums},
-		{ID: "artists", Title: "Artists", Layout: "row", Kind: "artists", Artists: artists},
-	}}, nil
+	s.homeFetchMu.Lock()
+	defer s.homeFetchMu.Unlock()
+
+	s.homeMu.Lock()
+	cached = s.homeCache
+	s.homeMu.Unlock()
+	if cached != nil {
+		return *cached, nil
+	}
+
+	rng := libhome.NewClockRNG(13)
+	page, taste, err := libhome.BuildCatalogueHome(s.store, s.lib.ID, time.Now(), rng)
+	if err != nil || len(page.Shelves) == 0 {
+		return page, err
+	}
+
+	if client := s.getClient(); client != nil {
+		page = s.enrichHomeRemote(ctx, client, page, taste, rng)
+	}
+
+	s.homeMu.Lock()
+	copyPage := page
+	s.homeCache = &copyPage
+	s.homeMu.Unlock()
+	return page, nil
+}
+
+func (s *Source) enrichHomeRemote(ctx context.Context, client *nd.Client, page library.Page, taste sqlite.HomeTaste, rng *rand.Rand) library.Page {
+	fetchCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+
+	var (
+		wg            sync.WaitGroup
+		mu            sync.Mutex
+		serverAlbums  []nd.Album
+		similarByArt  = make(map[int][]nd.Song)
+		similarArtist []sqlite.TasteArtist
+	)
+
+	allAlbums, _, _ := s.store.Albums(s.lib.ID, 300, 0)
+	albumByName := make(map[string]library.Album, len(allAlbums))
+	for _, a := range allAlbums {
+		albumByName[strings.ToLower(a.Name)+"\x00"+strings.ToLower(a.Artist)] = a
+	}
+
+	// Fetch frequent + recent albums from OpenSubsonic when connected.
+	for _, listType := range []string{"frequent", "recent", "newest"} {
+		wg.Add(1)
+		go func(lt string) {
+			defer wg.Done()
+			rows, err := client.AlbumListByType(fetchCtx, lt, 12, 0, "")
+			if err != nil || len(rows) == 0 {
+				return
+			}
+			mu.Lock()
+			serverAlbums = append(serverAlbums, rows...)
+			mu.Unlock()
+		}(listType)
+	}
+
+	// Fetch getSimilarSongs2 for up to 2 top artists that have an artist ID.
+	for _, ta := range taste.TopArtists {
+		id := ta.ArtistID
+		if id == "" {
+			id = taste.ArtistIDs[strings.ToLower(ta.Name)]
+		}
+		if id == "" {
+			continue
+		}
+		ta.ArtistID = id
+		idx := len(similarArtist)
+		similarArtist = append(similarArtist, ta)
+		wg.Add(1)
+		go func(i int, artistID string) {
+			defer wg.Done()
+			songs, err := client.GetSimilarSongs2(fetchCtx, artistID, 20)
+			if err != nil || len(songs) == 0 {
+				return
+			}
+			mu.Lock()
+			similarByArt[i] = songs
+			mu.Unlock()
+		}(idx, id)
+		if len(similarArtist) >= 2 {
+			break
+		}
+	}
+	wg.Wait()
+
+	// Merge frequent/recent server albums after personal SQLite albums.
+	var extraAlbums []library.Album
+	var newestArtistAlbums []library.Album
+	topArtistSet := make(map[string]bool, len(taste.TopArtists))
+	for _, ta := range taste.TopArtists {
+		topArtistSet[strings.ToLower(ta.Name)] = true
+	}
+	minYear := time.Now().Year() - 1
+	for _, na := range serverAlbums {
+		key := strings.ToLower(na.Name) + "\x00" + strings.ToLower(na.Artist)
+		if matched, ok := albumByName[key]; ok {
+			extraAlbums = append(extraAlbums, matched)
+			if matched.Year >= minYear && topArtistSet[strings.ToLower(matched.Artist)] {
+				newestArtistAlbums = append(newestArtistAlbums, matched)
+			}
+		}
+	}
+	if len(extraAlbums) > 0 {
+		for i := range page.Shelves {
+			if page.Shelves[i].ID == "albums" {
+				page.Shelves[i].Albums = libhome.MergeAlbums(page.Shelves[i].Albums, extraAlbums, 12)
+				break
+			}
+		}
+	}
+	if len(newestArtistAlbums) > 0 {
+		updated := false
+		for i := range page.Shelves {
+			if page.Shelves[i].ID == "new_from_artists" {
+				page.Shelves[i].Albums = libhome.MergeAlbums(page.Shelves[i].Albums, newestArtistAlbums, 12)
+				updated = true
+				break
+			}
+		}
+		if !updated {
+			deduped := libhome.MergeAlbums(newestArtistAlbums, nil, 12)
+			if len(deduped) >= 2 {
+				page.Shelves = append(page.Shelves, library.Shelf{
+					ID: "new_from_artists", Title: "New from your artists", Layout: "row", Kind: "albums", Albums: deduped,
+				})
+			}
+		}
+	}
+
+	// Build remote More like {Artist} rows from getSimilarSongs2, replacing or supplementing local ones.
+	var remoteMoreLike []library.Shelf
+	if rng == nil {
+		rng = libhome.NewClockRNG(19)
+	}
+	for i, ta := range similarArtist {
+		songs := similarByArt[i]
+		if len(songs) == 0 {
+			continue
+		}
+		var cands []library.Track
+		for _, sg := range songs {
+			if sg.ID == "" || strings.EqualFold(strings.TrimSpace(sg.Artist), strings.TrimSpace(ta.Name)) {
+				continue
+			}
+			ref := library.ScopedRemoteRef(library.KindNavidrome, s.lib.ID, sg.ID)
+			if tr, found, err := s.store.TrackByRef(ref); err == nil && found {
+				cands = append(cands, tr)
+				continue
+			}
+			cands = append(cands, library.Track{
+				Ref:        ref,
+				LibraryID:  s.lib.ID,
+				Kind:       library.KindNavidrome,
+				NativeID:   sg.ID,
+				Title:      sg.Title,
+				Artist:     sg.Artist,
+				Album:      sg.Album,
+				Genre:      sg.Genre,
+				Year:       sg.Year,
+				DurationMs: int64(sg.Duration) * 1000,
+				Flags:      library.FlagPlayable | library.FlagLikeable,
+			})
+		}
+		picked := libhome.PickTracks(cands, taste, 12, 1, rng)
+		if len(picked) < 4 {
+			continue
+		}
+		remoteMoreLike = append(remoteMoreLike, library.Shelf{
+			ID:      fmt.Sprintf("more_like_nd_%d", i),
+			Title:   "More like " + ta.Name,
+			Layout:  "grid2",
+			Kind:    "tracks",
+			PlayAll: true,
+			Items:   picked,
+		})
+	}
+	if len(remoteMoreLike) > 0 {
+		seen := make(map[string]bool)
+		remoteMoreLike = libhome.DedupTrackShelves(remoteMoreLike, seen, 4)
+		// Replace local genre-guessed More like shelves with server-computed ones.
+		filtered := make([]library.Shelf, 0, len(page.Shelves)+len(remoteMoreLike))
+		inserted := false
+		for _, sh := range page.Shelves {
+			if strings.HasPrefix(sh.ID, "more_like_") {
+				if !inserted {
+					filtered = append(filtered, remoteMoreLike...)
+					inserted = true
+				}
+				continue
+			}
+			filtered = append(filtered, sh)
+		}
+		if !inserted {
+			// Insert after Albums shelf when no local More like row existed.
+			var out []library.Shelf
+			for _, sh := range filtered {
+				out = append(out, sh)
+				if sh.ID == "albums" {
+					out = append(out, remoteMoreLike...)
+					inserted = true
+				}
+			}
+			if !inserted {
+				out = append(out, remoteMoreLike...)
+			}
+			filtered = out
+		}
+		page.Shelves = filtered
+	}
+	return page
 }
 
 // Tracks resolves refs to catalogue rows.
@@ -814,6 +1030,7 @@ func (s *Source) Sync(ctx context.Context) (int, error) {
 		return len(songs), err
 	}
 	s.setStatus(library.StatusReady, "")
+	s.invalidateHomeCache()
 
 	return len(songs), nil
 }

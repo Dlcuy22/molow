@@ -357,8 +357,14 @@ function refsOf(tracks: Track[]): string[] {
           {#snippet act()}{@render shelfPlayAll(refsOf(shelf.items))}{/snippet}
           <div class="home-shelf home-shelf-speed mt-9">
             <HorizontalShelf title={shelf.title} rows={2} squareTiles headerAction={shelf.playAll ? act : undefined}>
-              {#each shelf.speedItems as item (item.track?.ref ?? item.playlist?.id ?? item.title)}
-                <SpeedTile {item} onplayTrack={onplay} onopenPlaylist={onopenSpeedPlaylist} />
+              {#each shelf.speedItems as item, idx (item.track?.ref ?? item.album?.id ?? item.playlist?.id ?? `${idx}:${item.title}`)}
+                <SpeedTile
+                  {item}
+                  onplayTrack={onplay}
+                  onopenPlaylist={onopenSpeedPlaylist}
+                  {onopenAlbum}
+                  {onplayAlbum}
+                />
               {/each}
             </HorizontalShelf>
           </div>
@@ -366,8 +372,14 @@ function refsOf(tracks: Track[]): string[] {
           {#snippet act()}{@render shelfPlayAll(refsOf(shelf.items))}{/snippet}
           <div class="home-shelf home-shelf-tracks mt-9">
             <HorizontalShelf title={shelf.title} rows={2} headerAction={shelf.playAll ? act : undefined}>
-              {#each shelf.items as track (track.ref)}
-                <TrackTile {track} fluid onplay={onplay} onopenArtist={onopenTrackArtist} />
+              {#each shelf.items as track, idx (track.ref)}
+                <TrackTile
+                  {track}
+                  fluid
+                  rank={shelf.ranked ? idx + 1 : undefined}
+                  onplay={onplay}
+                  onopenArtist={onopenTrackArtist}
+                />
               {/each}
             </HorizontalShelf>
           </div>

@@ -72,11 +72,17 @@ func (s *PlayerService) historyMetaFromSnapshot(snap Snapshot) historyTrackMeta 
 }
 
 // recordHistoryPlay writes one finished play session to the store. Plays
-// below the listened threshold return without writing. A remote track with
-// no catalogue row is upserted first so the event can link to it; the
-// snapshot fields carry the display either way.
+// below the listened threshold record an early skip when appropriate instead.
+// A remote track with no catalogue row is upserted first so the event can link
+// to it; the snapshot fields carry the display either way.
 func (s *PlayerService) recordHistoryPlay(meta historyTrackMeta, listenedMs int64, startedAt time.Time) {
-	if s.libStore == nil || meta.Ref == "" || listenedMs < historyMinPlayedMs {
+	if s.libStore == nil || meta.Ref == "" || listenedMs <= 0 || s.pauseListenHistory() {
+		return
+	}
+	if listenedMs < historyMinPlayedMs {
+		if meta.DurationMs <= 0 || listenedMs < meta.DurationMs/2 {
+			s.recordHistorySkip(meta, startedAt)
+		}
 		return
 	}
 	ev := sqlite.PlayEvent{
@@ -155,6 +161,36 @@ func (s *PlayerService) recordHistoryPlay(meta historyTrackMeta, listenedMs int6
 
 	if _, err := s.libStore.RecordPlay(ev); err != nil {
 		s.logger().Warn("history: record play failed", "ref", meta.Ref, "error", err)
+	}
+}
+
+func (s *PlayerService) recordHistorySkip(meta historyTrackMeta, at time.Time) {
+	var libID string
+	artist := meta.Artist
+	if tr, found, err := s.libStore.TrackByRef(meta.Ref); err == nil && found {
+		libID = tr.LibraryID
+		if artist == "" {
+			artist = tr.Artist
+		}
+	} else if kind, parsedLibID, _, ok := library.ParseRemoteRef(meta.Ref); ok {
+		if parsedLibID == "" {
+			libID = s.resolveHistoryRemoteLibrary(kind)
+		} else if s.libraryAcceptsTrackKind(parsedLibID, kind) {
+			libID = parsedLibID
+		}
+	} else {
+		libID = s.activeLibraryIDValue()
+	}
+	if libID == "" {
+		return
+	}
+	if err := s.libStore.RecordSkip(sqlite.SkipEvent{
+		LibraryID: libID,
+		Ref:       meta.Ref,
+		Artist:    artist,
+		SkippedAt: at.Unix(),
+	}); err != nil {
+		s.logger().Warn("history: record skip failed", "ref", meta.Ref, "error", err)
 	}
 }
 

@@ -22,6 +22,7 @@ vars:
 tasks:
   build:
     summary: Builds the application for Linux
+    run: once
     cmds:
       # Linux requires CGO - use Docker when:
       # 1. Cross-compiling from non-Linux, OR
@@ -47,6 +48,7 @@ tasks:
   build:native:
     summary: Builds the application natively on Linux
     internal: true
+    run: once
     deps:
       - task: common:go:mod:tidy
       - task: common:build:frontend
@@ -134,13 +136,14 @@ tasks:
       - task: build
       - task: generate:dotdesktop
     cmds:
-      - cp "{{.APP_BINARY}}" "{{.APP_NAME}}"
-      - cp ../../appicon.png "{{.DESKTOP_ID}}.png"
-      - wails3 generate appimage -binary "{{.APP_NAME}}" -icon {{.ICON}} -desktopfile {{.DESKTOP_FILE}} -outputdir {{.OUTPUT_DIR}} -builddir {{.ROOT_DIR}}/build/linux/appimage/build
+      - mkdir -p "{{.ROOT_DIR}}/build/linux/appimage/build"
+      - cp ../../appicon.png "{{.ROOT_DIR}}/build/linux/appimage/build/{{.DESKTOP_ID}}.png"
+      - wails3 generate appimage -binary "{{.APP_BINARY}}" -icon "build/{{.DESKTOP_ID}}.png" -desktopfile "{{.DESKTOP_FILE}}" -outputdir "{{.OUTPUT_DIR}}" -builddir "{{.ROOT_DIR}}/build/linux/appimage/build"
+      - bash finalize-appimage.sh "{{.ROOT_DIR}}" "{{.APP_NAME}}" "{{.DESKTOP_ID}}" "{{.TARGET_ARCH}}"
     vars:
       APP_NAME: '{{.APP_NAME}}'
       APP_BINARY: '../../../bin/{{.APP_NAME}}'
-      ICON: '{{.DESKTOP_ID}}.png'
+      TARGET_ARCH: '{{.ARCH | default ARCH}}'
       DESKTOP_FILE: '../{{.DESKTOP_ID}}.desktop'
       OUTPUT_DIR: '../../../bin'
 
@@ -170,25 +173,55 @@ tasks:
 
   generate:deb:
     summary: Creates a deb package
+    env:
+      GOARCH: '{{.ARCH | default ARCH}}'
+      MOLOW_PKG_VERSION:
+        sh: |
+          if [ -n "${MOLOW_FULL_VERSION:-}" ]; then
+            printf '%s' "${MOLOW_FULL_VERSION}"
+          else
+            sed -nE 's/.*Version = "([^"]+)".*/\1/p' backend/version.go | head -n 1
+          fi
     cmds:
       - wails3 tool package -name "{{.APP_NAME}}" -format deb -config ./build/linux/nfpm/nfpm.yaml -out {{.ROOT_DIR}}/bin
 
   generate:rpm:
     summary: Creates a rpm package
+    env:
+      GOARCH: '{{.ARCH | default ARCH}}'
+      MOLOW_PKG_VERSION:
+        sh: |
+          if [ -n "${MOLOW_FULL_VERSION:-}" ]; then
+            printf '%s' "${MOLOW_FULL_VERSION}"
+          else
+            sed -nE 's/.*Version = "([^"]+)".*/\1/p' backend/version.go | head -n 1
+          fi
     cmds:
       - wails3 tool package -name "{{.APP_NAME}}" -format rpm -config ./build/linux/nfpm/nfpm.yaml -out {{.ROOT_DIR}}/bin
 
   generate:aur:
     summary: Creates a arch linux packager package
+    env:
+      GOARCH: '{{.ARCH | default ARCH}}'
+      MOLOW_PKG_VERSION:
+        sh: |
+          if [ -n "${MOLOW_FULL_VERSION:-}" ]; then
+            printf '%s' "${MOLOW_FULL_VERSION}"
+          else
+            sed -nE 's/.*Version = "([^"]+)".*/\1/p' backend/version.go | head -n 1
+          fi
     cmds:
       - wails3 tool package -name "{{.APP_NAME}}" -format archlinux -config ./build/linux/nfpm/nfpm.yaml -out {{.ROOT_DIR}}/bin
 
   generate:dotdesktop:
     summary: Generates a `.desktop` file
+    run: once
     dir: build
     cmds:
       - mkdir -p {{.ROOT_DIR}}/build/linux/appimage
-      - wails3 generate .desktop -name "Molo" -exec "{{.EXEC}}" -icon "{{.ICON}}" -outputfile "{{.ROOT_DIR}}/build/linux/{{.DESKTOP_ID}}.desktop" -categories "AudioVideo;Audio;Player;" -comment "A desktop audio player" -keywords "audio;music;player;" -startupnotify
+      - wails3 generate .desktop -name "MoLow" -exec "{{.EXEC}}" -icon "{{.ICON}}" -outputfile "{{.OUTPUTFILE}}" -categories "AudioVideo;Audio;Player;" -comment "Music player and library manager" -keywords "audio;music;player;" -startupnotify
+      - grep -qxF 'StartupWMClass={{.DESKTOP_ID}}' "{{.OUTPUTFILE}}" || printf 'StartupWMClass=%s\n' "{{.DESKTOP_ID}}" >> "{{.OUTPUTFILE}}"
+      - chmod 644 "{{.OUTPUTFILE}}"
     vars:
       EXEC: '{{.APP_NAME}}'
       ICON: '{{.DESKTOP_ID}}'
@@ -200,22 +233,24 @@ tasks:
       Wayland has no per-window icon: the compositor resolves the icon from the
       desktop entry that matches the window's app_id. A packaged build installs
       these files itself; this task does the same for a locally built binary so
-      `bin/molo` and the menu entry show the Molo icon.
+      `bin/molow` and the menu entry show the MoLow icon.
     dir: "{{.ROOT_DIR}}"
     deps:
       - task: build
     cmds:
       - install -Dm755 "{{.ROOT_DIR}}/bin/{{.APP_NAME}}" "$HOME/.local/bin/{{.APP_NAME}}"
+      - install -Dm755 "{{.ROOT_DIR}}/bin/{{.APP_NAME}}-simple" "$HOME/.local/bin/{{.APP_NAME}}-simple"
       - >-
         wails3 generate .desktop
-        -name "Molo"
+        -name "MoLow"
         -exec "$HOME/.local/bin/{{.APP_NAME}}"
         -icon "{{.DESKTOP_ID}}"
         -outputfile "$HOME/.local/share/applications/{{.DESKTOP_ID}}.desktop"
         -categories "AudioVideo;Audio;Player;"
-        -comment "A desktop audio player"
+        -comment "Music player and library manager"
         -keywords "audio;music;player;"
         -startupnotify
+      - grep -qxF 'StartupWMClass={{.DESKTOP_ID}}' "$HOME/.local/share/applications/{{.DESKTOP_ID}}.desktop" || printf 'StartupWMClass=%s\n' "{{.DESKTOP_ID}}" >> "$HOME/.local/share/applications/{{.DESKTOP_ID}}.desktop"
       - chmod 644 "$HOME/.local/share/applications/{{.DESKTOP_ID}}.desktop"
       - install -Dm644 "build/appicon.png" "$HOME/.local/share/icons/hicolor/256x256/apps/{{.DESKTOP_ID}}.png"
       - install -Dm644 "build/appicon.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/{{.DESKTOP_ID}}.svg"

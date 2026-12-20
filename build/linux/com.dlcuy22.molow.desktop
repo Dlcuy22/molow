@@ -1,11 +1,12 @@
 [Desktop Entry]
 Type=Application
-Name=Molo
+Name=MoLow
 Exec=molow
 Icon=com.dlcuy22.molow
 Categories=AudioVideo;Audio;Player;
-Comment=A desktop audio player
+Comment=Music player and library manager
 Terminal=false
 Keywords=audio;music;player;
 Version=1.0
 StartupNotify=true
+StartupWMClass=com.dlcuy22.molow

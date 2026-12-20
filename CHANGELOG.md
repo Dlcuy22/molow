@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 While the major version stays at 0, a minor release may break the settings file
 without a deprecation cycle.
 
+## [UNRELEASED]
+
+### Added
+
+- Personalized Home shelves across YouTube Music, Navidrome, and local
+  libraries based on listening history, likes, and skips.
+- Navidrome Up Next (Radio) suggestions blending similar server tracks with
+  personal taste and offline cache support.
+- Up Next reordering (single and multi-select drag), drag-into-queue, and
+  play transition animations.
+
+### Changed
+
+- Home `Most played` grid expands vertically up to 4 rows on overflow.
+- Up Next loading indicator uses a centered inline spinner.
+- Moved detailed Acknowledgements out of [README.md](README.md) into
+  [NOTICE](NOTICE), adding credit for Mochy Desktop.
+
+### Fixed
+
+- Navidrome playlist creation now sets the signed-in owner and private
+  visibility.
+- Window resize cursors no longer stick across drags on Windows.
+
 ## [0.10.0] - 2026-12-20
 
 ### Added

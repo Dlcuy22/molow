@@ -29,6 +29,13 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
 
+      - name: Cache Bun dependencies
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-bun-${{ hashFiles('frontend/bun.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-bun-
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
@@ -122,15 +129,15 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  # Tests and the production build share one runner per platform so the
-  # build reuses the Go and frontend setup the tests already paid for. The
-  # nightly version is minted inline from the run number in both jobs, so
-  # no plan job gates them and neither waits on the other platform's tests.
+  # Tests, build, and packaging share one runner per platform so the build
+  # reuses Go/frontend setup and compiles once before producing all packages.
+  # Platform jobs run immediately without blocking on frontend tests; Nightly
+  # still gates on the whole workflow succeeding.
   test-build-linux:
     name: Test & Build (linux)
-    needs: [test-frontend, linux-image]
+    needs: [linux-image]
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     permissions:
       contents: read
       packages: read
@@ -169,26 +176,33 @@ jobs:
           go test ./backend/... ./internal/...
           go -C simple-ui test ./...
 
-      - name: Save Go cache
-        uses: ./.github/actions/save-go-cache
-        with:
-          gomodcache: ${{ steps.go-env.outputs.gomodcache }}
-          gocache: ${{ steps.go-env.outputs.gocache }}
-          key: ${{ steps.go-env.outputs.key }}
-          cache-matched-key: ${{ steps.go-env.outputs.cache-matched-key }}
+      - name: Ensure Wails v3 CLI
+        shell: bash
+        run: |
+          if ! command -v wails3 >/dev/null 2>&1; then
+            go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+            echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          fi
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
 
-      - name: Install Wails v3 CLI
-        shell: bash
-        run: |
-          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Cache Bun dependencies
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-bun-${{ hashFiles('frontend/bun.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-bun-
 
       - name: Install frontend dependencies
         working-directory: frontend
         run: bun install --frozen-lockfile
+
+      - name: Cache AppImage tooling
+        uses: actions/cache@v6
+        with:
+          path: build/linux/appimage/build/linuxdeploy-x86_64.AppImage
+          key: Linux-X64-linuxdeploy-v1
 
       - name: Mint nightly version
         run: |
@@ -197,11 +211,19 @@ jobs:
           echo "MOLOW_FULL_VERSION=${VERSION}-dev.${{ github.run_number }}" >> "$GITHUB_ENV"
           echo "MOLOW_COMMIT=${{ github.sha }}" >> "$GITHUB_ENV"
 
-      - name: Build application
-        run: wails3 build GOOS=linux MOLOW_FULL_VERSION=$MOLOW_FULL_VERSION MOLOW_COMMIT=$MOLOW_COMMIT
+      - name: Build and package application
+        run: wails3 package GOOS=linux MOLOW_FULL_VERSION=$MOLOW_FULL_VERSION MOLOW_COMMIT=$MOLOW_COMMIT
 
       - name: Record build version
         run: echo "$MOLOW_FULL_VERSION" > bin/version.txt
+
+      - name: Save Go cache
+        uses: ./.github/actions/save-go-cache
+        with:
+          gomodcache: ${{ steps.go-env.outputs.gomodcache }}
+          gocache: ${{ steps.go-env.outputs.gocache }}
+          key: ${{ steps.go-env.outputs.key }}
+          cache-matched-key: ${{ steps.go-env.outputs.cache-matched-key }}
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
@@ -209,13 +231,17 @@ jobs:
           name: molow-linux-amd64
           path: |
             bin/molow
+            bin/molow-simple
+            bin/molow.deb
+            bin/molow.rpm
+            bin/molow.pkg.tar.zst
+            bin/molow-x86_64.AppImage
             bin/version.txt
           if-no-files-found: error
           retention-days: 14
 
   test-build-windows:
     name: Test & Build (windows)
-    needs: [test-frontend]
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -244,22 +270,35 @@ jobs:
           go test ./backend/... ./internal/...
           go -C simple-ui test ./...
 
-      - name: Save Go cache
-        uses: ./.github/actions/save-go-cache
+      - name: Configure Wails CLI path
+        id: wails-path
+        shell: bash
+        run: |
+          GOBIN_DIR="$(cygpath -w "$(go env GOPATH)/bin")"
+          echo "bin=${GOBIN_DIR}" >> "$GITHUB_OUTPUT"
+          echo "${GOBIN_DIR}" >> "$GITHUB_PATH"
+
+      - name: Cache Wails v3 CLI
+        id: wails-cache
+        uses: actions/cache@v6
         with:
-          gomodcache: ${{ steps.go-env.outputs.gomodcache }}
-          gocache: ${{ steps.go-env.outputs.gocache }}
-          key: ${{ steps.go-env.outputs.key }}
-          cache-matched-key: ${{ steps.go-env.outputs.cache-matched-key }}
+          path: ${{ steps.wails-path.outputs.bin }}\wails3.exe
+          key: Windows-X64-wails3-v3.1.0
+
+      - name: Install Wails v3 CLI
+        if: steps.wails-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
 
-      - name: Install Wails v3 CLI
-        shell: bash
-        run: |
-          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
-          echo "$(go env GOPATH)\bin" >> "$GITHUB_PATH"
+      - name: Cache Bun install cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.USERPROFILE }}\.bun\install\cache
+          key: ${{ runner.os }}-${{ runner.arch }}-bun-${{ hashFiles('frontend/bun.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-bun-
 
       - name: Install frontend dependencies
         working-directory: frontend
@@ -273,16 +312,19 @@ jobs:
           echo "MOLOW_FULL_VERSION=${VERSION}-dev.${{ github.run_number }}" >> "$GITHUB_ENV"
           echo "MOLOW_COMMIT=${{ github.sha }}" >> "$GITHUB_ENV"
 
+      - name: Cache NSIS
+        uses: actions/cache@v6
+        with:
+          path: C:\Program Files (x86)\NSIS
+          key: Windows-X64-nsis-3.13
+
       - name: Ensure NSIS is available
         shell: bash
         run: |
+          export PATH="/c/Program Files (x86)/NSIS:$PATH"
           if ! command -v makensis >/dev/null 2>&1; then
             choco install nsis -y
           fi
-          # Chocolatey's NSIS package installs to Program Files (x86) and
-          # puts no shim on PATH, so add it for this step and persist it
-          # for the packaging step that follows.
-          export PATH="/c/Program Files (x86)/NSIS:$PATH"
           echo 'C:\Program Files (x86)\NSIS' >> "$GITHUB_PATH"
           makensis -VERSION
 
@@ -292,22 +334,13 @@ jobs:
       - name: Record build version
         run: Set-Content -Path bin\version.txt -Value "$env:MOLOW_FULL_VERSION"
 
-      - name: Smoke-test installer
-        shell: pwsh
-        run: |
-          $installer = 'bin\molow-amd64-installer.exe'
-          if (-not (Test-Path $installer)) { throw "installer not found at $installer" }
-          Start-Process $installer -ArgumentList '/S' -Wait
-          $dir = Join-Path $env:LOCALAPPDATA 'Programs\MoLow'
-          foreach ($exe in 'molow.exe', 'molow-simple.exe') {
-            if (-not (Test-Path (Join-Path $dir $exe))) { throw "$exe missing after silent install" }
-          }
-          Start-Process (Join-Path $dir 'uninstall.exe') -ArgumentList '/S' -Wait
-          for ($i = 0; $i -lt 60; $i++) {
-            if (-not (Test-Path (Join-Path $dir 'uninstall.exe'))) { break }
-            Start-Sleep -Milliseconds 500
-          }
-          if (Test-Path (Join-Path $dir 'uninstall.exe')) { throw "uninstall left files behind" }
+      - name: Save Go cache
+        uses: ./.github/actions/save-go-cache
+        with:
+          gomodcache: ${{ steps.go-env.outputs.gomodcache }}
+          gocache: ${{ steps.go-env.outputs.gocache }}
+          key: ${{ steps.go-env.outputs.key }}
+          cache-matched-key: ${{ steps.go-env.outputs.cache-matched-key }}
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v7

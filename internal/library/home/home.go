@@ -184,7 +184,8 @@ func BuildHero(taste sqlite.HomeTaste, backfill []library.Track, rng *rand.Rand)
 }
 
 // BuildSpeedDial interleaves personal tracks, playlists, and albums, then appends
-// extra YTM/catalogue tiles while skipping tracks already placed in heroRefs.
+// extra YTM/catalogue tiles while skipping heroRef preference conflicts and any
+// track, album, or playlist already shown in excluded.
 func BuildSpeedDial(
 	taste sqlite.HomeTaste,
 	playlists []library.Playlist,
@@ -192,17 +193,32 @@ func BuildSpeedDial(
 	backfillTracks []library.Track,
 	extraSpeed []library.SpeedItem,
 	heroRefs map[string]bool,
+	excluded []library.SpeedItem,
 	rng *rand.Rand,
 ) library.Shelf {
 	if rng == nil {
 		rng = NewClockRNG(3)
 	}
 
+	usedRef := make(map[string]bool)
+	usedPl := make(map[string]bool)
+	usedAlb := make(map[string]bool)
+	for _, item := range excluded {
+		switch {
+		case item.Track != nil && item.Track.Ref != "":
+			usedRef[item.Track.Ref] = true
+		case item.Playlist != nil && item.Playlist.ID != "":
+			usedPl[item.Playlist.ID] = true
+		case item.Album != nil && item.Album.ID != "":
+			usedAlb[item.Album.ID] = true
+		}
+	}
+
 	// Prefer non-hero taste tracks first so Speed dial does not repeat the hero verbatim.
 	var trackCands []library.Track
 	trackSeen := make(map[string]bool)
 	addTrack := func(tr library.Track) {
-		if tr.Ref == "" || trackSeen[tr.Ref] || IsAvoided(taste, tr) {
+		if tr.Ref == "" || trackSeen[tr.Ref] || usedRef[tr.Ref] || IsAvoided(taste, tr) {
 			return
 		}
 		trackSeen[tr.Ref] = true
@@ -223,7 +239,7 @@ func BuildSpeedDial(
 
 	var plCands []library.Playlist
 	for _, p := range playlists {
-		if p.Virtual || p.TrackCount == 0 {
+		if p.Virtual || p.TrackCount == 0 || usedPl[p.ID] {
 			continue
 		}
 		plCands = append(plCands, p)
@@ -235,7 +251,7 @@ func BuildSpeedDial(
 	var albCands []library.Album
 	albSeen := make(map[string]bool)
 	for _, a := range append(append([]library.Album{}, taste.RecentAlbums...), albums...) {
-		if a.ID == "" || albSeen[a.ID] {
+		if a.ID == "" || albSeen[a.ID] || usedAlb[a.ID] {
 			continue
 		}
 		albSeen[a.ID] = true
@@ -248,9 +264,6 @@ func BuildSpeedDial(
 	var (
 		out        []library.SpeedItem
 		playAll    []library.Track
-		usedRef    = make(map[string]bool)
-		usedPl     = make(map[string]bool)
-		usedAlb    = make(map[string]bool)
 		ti, pi, ai int
 	)
 
@@ -661,8 +674,8 @@ func BuildCatalogueHome(store *sqlite.Store, libraryID string, now time.Time, rn
 		heroRefs[tr.Ref] = true
 	}
 
-	speed := BuildSpeedDial(taste, playlists, albums, recentTracks, nil, heroRefs, rng)
 	recentShelf := BuildRecentlyPlayed(taste, playlists)
+	speed := BuildSpeedDial(taste, playlists, albums, recentTracks, nil, heroRefs, recentShelf.SpeedItems, rng)
 	mostPlayed := BuildMostPlayed(taste)
 	forgotten := BuildForgottenFavorites(taste, nil)
 

@@ -916,8 +916,8 @@ func (y *ytmSource) mergeHomeShelves(
 		newRelAlbums = recs.newReleases.Albums
 	}
 	mergedAlbums := libhome.MergeAlbums(personalAlbums, append(newRelAlbums, ytmAlbums...), 12)
-	speed := libhome.BuildSpeedDial(taste, playlists, mergedAlbums, ytmSpeedTracks, ytmSpeedItems, heroRefs, rng)
 	recentShelf := libhome.BuildRecentlyPlayed(taste, playlists)
+	speed := libhome.BuildSpeedDial(taste, playlists, mergedAlbums, ytmSpeedTracks, ytmSpeedItems, heroRefs, recentShelf.SpeedItems, rng)
 	mostPlayed := libhome.BuildMostPlayed(taste)
 	forgotten := libhome.BuildForgottenFavorites(taste, ytmForgotten)
 

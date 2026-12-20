@@ -120,3 +120,91 @@ func TestBuildCatalogueHomeColdStartAndWithTaste(t *testing.T) {
 		t.Fatalf("hero lead = %q, want most recent track %q", page.Shelves[0].Items[0].Ref, refs[0])
 	}
 }
+
+func TestBuildSpeedDialExcludesRecentlyPlayed(t *testing.T) {
+	recentTrack := library.Track{Ref: "local:t1", Title: "Recent Song"}
+	freshTrack := library.Track{Ref: "local:t2", Title: "Fresh Song"}
+	extraDupTrack := library.Track{Ref: "local:t1", Title: "Recent Song Again"}
+	extraFreshTrack := library.Track{Ref: "local:t3", Title: "Extra Fresh"}
+
+	recentAlbum := library.Album{ID: "alb1", Name: "Recent LP"}
+	freshAlbum := library.Album{ID: "alb2", Name: "Fresh LP"}
+
+	playlists := make([]library.Playlist, 0, 7)
+	for i := 0; i < 7; i++ {
+		playlists = append(playlists, library.Playlist{
+			ID:         fmt.Sprintf("pl%d", i),
+			Name:       fmt.Sprintf("Playlist %d", i),
+			TrackCount: 3,
+		})
+	}
+
+	taste := sqlite.HomeTaste{
+		RecentTracks: []library.Track{recentTrack},
+		LikedTracks:  []library.Track{freshTrack},
+		RecentAlbums: []library.Album{recentAlbum},
+	}
+
+	recent := BuildRecentlyPlayed(taste, playlists)
+	extra := []library.SpeedItem{
+		{Title: extraDupTrack.Title, Track: &extraDupTrack},
+		{Title: recentAlbum.Name, Album: &recentAlbum},
+		{Title: playlists[0].Name, Playlist: &playlists[0]},
+		{Title: extraFreshTrack.Title, Track: &extraFreshTrack},
+	}
+	speed := BuildSpeedDial(
+		taste,
+		playlists,
+		[]library.Album{recentAlbum, freshAlbum},
+		nil,
+		extra,
+		nil,
+		recent.SpeedItems,
+		rand.New(rand.NewSource(1)),
+	)
+
+	seenRef := make(map[string]bool)
+	seenAlb := make(map[string]bool)
+	seenPl := make(map[string]bool)
+	for _, item := range recent.SpeedItems {
+		switch {
+		case item.Track != nil:
+			seenRef[item.Track.Ref] = true
+		case item.Album != nil:
+			seenAlb[item.Album.ID] = true
+		case item.Playlist != nil:
+			seenPl[item.Playlist.ID] = true
+		}
+	}
+
+	var gotRefs, gotAlbs, gotPls []string
+	for _, item := range speed.SpeedItems {
+		switch {
+		case item.Track != nil:
+			if seenRef[item.Track.Ref] {
+				t.Fatalf("speed_dial duplicated recently_played track %q", item.Track.Ref)
+			}
+			gotRefs = append(gotRefs, item.Track.Ref)
+		case item.Album != nil:
+			if seenAlb[item.Album.ID] {
+				t.Fatalf("speed_dial duplicated recently_played album %q", item.Album.ID)
+			}
+			gotAlbs = append(gotAlbs, item.Album.ID)
+		case item.Playlist != nil:
+			if seenPl[item.Playlist.ID] {
+				t.Fatalf("speed_dial duplicated recently_played playlist %q", item.Playlist.ID)
+			}
+			gotPls = append(gotPls, item.Playlist.ID)
+		}
+	}
+
+	if len(gotRefs) != 2 || gotRefs[0] != freshTrack.Ref || gotRefs[1] != extraFreshTrack.Ref {
+		t.Fatalf("speed_dial tracks = %v, want [%s %s]", gotRefs, freshTrack.Ref, extraFreshTrack.Ref)
+	}
+	if len(gotAlbs) != 1 || gotAlbs[0] != freshAlbum.ID {
+		t.Fatalf("speed_dial albums = %v, want [%s]", gotAlbs, freshAlbum.ID)
+	}
+	if len(gotPls) != 1 || gotPls[0] != "pl6" {
+		t.Fatalf("speed_dial playlists = %v, want [pl6]", gotPls)
+	}
+}

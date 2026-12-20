@@ -345,11 +345,36 @@ func TestYTMHomeHistoryFirstMergeAndTasteRows(t *testing.T) {
 	if !ok || len(hero.Items) != 21 || hero.Items[0].Ref != "ytm:ytm_acc:hist1" {
 		t.Fatalf("hero = %+v, want 21 items led by played track ytm:ytm_acc:hist1", hero)
 	}
-	if _, ok := byID["speed_dial"]; !ok {
+	speed, ok := byID["speed_dial"]
+	if !ok {
 		t.Fatalf("missing speed_dial shelf")
 	}
-	if _, ok := byID["recently_played"]; !ok {
+	recent, ok := byID["recently_played"]
+	if !ok {
 		t.Fatalf("missing recently_played shelf")
+	}
+	recentRefs := make(map[string]bool)
+	recentAlbs := make(map[string]bool)
+	recentPls := make(map[string]bool)
+	for _, item := range recent.SpeedItems {
+		switch {
+		case item.Track != nil:
+			recentRefs[item.Track.Ref] = true
+		case item.Album != nil:
+			recentAlbs[item.Album.ID] = true
+		case item.Playlist != nil:
+			recentPls[item.Playlist.ID] = true
+		}
+	}
+	for _, item := range speed.SpeedItems {
+		switch {
+		case item.Track != nil && recentRefs[item.Track.Ref]:
+			t.Fatalf("speed_dial duplicated recently_played track %q", item.Track.Ref)
+		case item.Album != nil && recentAlbs[item.Album.ID]:
+			t.Fatalf("speed_dial duplicated recently_played album %q", item.Album.ID)
+		case item.Playlist != nil && recentPls[item.Playlist.ID]:
+			t.Fatalf("speed_dial duplicated recently_played playlist %q", item.Playlist.ID)
+		}
 	}
 	if mp, ok := byID["most_played"]; !ok || !mp.Ranked || len(mp.Items) != 1 {
 		t.Fatalf("most_played = %+v, want ranked shelf", mp)

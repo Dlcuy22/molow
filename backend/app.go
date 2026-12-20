@@ -213,6 +213,7 @@ func newMainWindow(app *application.App, service *PlayerService) *application.We
 			return
 		}
 		slog.Debug("window: main closed to tray")
+		scheduleWebKitCleanup(app, service.logger())
 	})
 
 	return window
@@ -263,6 +264,7 @@ func (s *PlayerService) openEffectWindow() {
 	})
 	w.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) {
 		s.logger().Debug("window: effects closed")
+		scheduleWebKitCleanup(app, s.logger())
 	})
 	s.logger().Debug("window: effects opened")
 	w.Show()

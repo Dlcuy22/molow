@@ -402,7 +402,7 @@
   }
 </script>
 
-<section class="flex flex-col gap-3.5" aria-label={title}>
+<section class="flex flex-col gap-2" aria-label={title}>
   {#if !hideHeader}
   <div class="flex items-center justify-between gap-4">
     {#if titleSnippet}

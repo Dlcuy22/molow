@@ -326,9 +326,15 @@ type subsonicEnvelope struct {
 			Album  []Album  `json:"album"`
 			Song   []Song   `json:"song"`
 		} `json:"searchResult3"`
+		SimilarSongs *struct {
+			Song []Song `json:"song"`
+		} `json:"similarSongs"`
 		SimilarSongs2 *struct {
 			Song []Song `json:"song"`
 		} `json:"similarSongs2"`
+		RandomSongs *struct {
+			Song []Song `json:"song"`
+		} `json:"randomSongs"`
 		TopSongs *struct {
 			Song []Song `json:"song"`
 		} `json:"topSongs"`
@@ -429,27 +435,63 @@ func (c *Client) AlbumListByType(ctx context.Context, listType string, size, off
 	return env.Root.AlbumList2.Album, nil
 }
 
+// GetSimilarSongs fetches songs similar to id (song, album, or artist ID) from the server.
+func (c *Client) GetSimilarSongs(ctx context.Context, id string, count int) ([]Song, error) {
+	return c.getSimilar(ctx, "getSimilarSongs", id, count)
+}
+
 // GetSimilarSongs2 fetches songs similar to artistID from the server.
 func (c *Client) GetSimilarSongs2(ctx context.Context, artistID string, count int) ([]Song, error) {
-	if artistID == "" {
+	return c.getSimilar(ctx, "getSimilarSongs2", artistID, count)
+}
+
+func (c *Client) getSimilar(ctx context.Context, method, id string, count int) ([]Song, error) {
+	if id == "" {
 		return nil, nil
 	}
 	if count <= 0 {
 		count = 20
 	}
 	q := url.Values{
-		"id":    {artistID},
+		"id":    {id},
 		"count": {strconv.Itoa(count)},
 	}
-	env, err := c.getJSON(ctx, "getSimilarSongs2", q)
+	env, err := c.getJSON(ctx, method, q)
 	if err != nil {
 		return nil, err
+	}
+	if method == "getSimilarSongs" {
+		if env.Root.SimilarSongs == nil {
+			return nil, nil
+		}
+		return env.Root.SimilarSongs.Song, nil
 	}
 	if env.Root.SimilarSongs2 == nil {
 		return nil, nil
 	}
-
 	return env.Root.SimilarSongs2.Song, nil
+}
+
+// GetRandomSongs fetches random songs from the server, optionally filtered by genre.
+func (c *Client) GetRandomSongs(ctx context.Context, size int, genre string) ([]Song, error) {
+	if size <= 0 {
+		size = 20
+	}
+	q := url.Values{
+		"size": {strconv.Itoa(size)},
+	}
+	if genre != "" {
+		q.Set("genre", genre)
+	}
+	env, err := c.getJSON(ctx, "getRandomSongs", q)
+	if err != nil {
+		return nil, err
+	}
+	if env.Root.RandomSongs == nil {
+		return nil, nil
+	}
+
+	return env.Root.RandomSongs.Song, nil
 }
 
 // GetTopSongs fetches popular tracks for artist from the server.

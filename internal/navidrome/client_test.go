@@ -371,11 +371,29 @@ func TestClientRecommendationEndpoints(t *testing.T) {
 					"album": []map[string]any{{"id": "al-freq", "name": "Frequent LP", "artist": q["genre"][0]}},
 				},
 			}
+		case "getSimilarSongs":
+			return 200, map[string]any{
+				"status": "ok",
+				"similarSongs": map[string]any{
+					"song": []map[string]any{{"id": "sim-song-1", "title": "Song Match", "artist": "Peer", "genre": q["id"][0]}},
+				},
+			}
 		case "getSimilarSongs2":
 			return 200, map[string]any{
 				"status": "ok",
 				"similarSongs2": map[string]any{
 					"song": []map[string]any{{"id": "sim-1", "title": "Similar Track", "artist": "Peer"}},
+				},
+			}
+		case "getRandomSongs":
+			genre := ""
+			if len(q["genre"]) > 0 {
+				genre = q["genre"][0]
+			}
+			return 200, map[string]any{
+				"status": "ok",
+				"randomSongs": map[string]any{
+					"song": []map[string]any{{"id": "rnd-1", "title": "Random Hit", "artist": "Shuffle", "genre": genre}},
 				},
 			}
 		case "getTopSongs":
@@ -395,9 +413,17 @@ func TestClientRecommendationEndpoints(t *testing.T) {
 	if err != nil || len(albums) != 1 || albums[0].ID != "al-freq" || albums[0].Artist != "Synthwave" {
 		t.Fatalf("AlbumListByType = (%+v, %v)", albums, err)
 	}
+	simSong, err := c.GetSimilarSongs(ctx, "sg-42", 15)
+	if err != nil || len(simSong) != 1 || simSong[0].ID != "sim-song-1" || simSong[0].Genre != "sg-42" {
+		t.Fatalf("GetSimilarSongs = (%+v, %v)", simSong, err)
+	}
 	sim, err := c.GetSimilarSongs2(ctx, "ar-1", 10)
 	if err != nil || len(sim) != 1 || sim[0].ID != "sim-1" {
 		t.Fatalf("GetSimilarSongs2 = (%+v, %v)", sim, err)
+	}
+	rnd, err := c.GetRandomSongs(ctx, 10, "Dream Pop")
+	if err != nil || len(rnd) != 1 || rnd[0].ID != "rnd-1" || rnd[0].Genre != "Dream Pop" {
+		t.Fatalf("GetRandomSongs = (%+v, %v)", rnd, err)
 	}
 	top, err := c.GetTopSongs(ctx, "Kavinsky", 10)
 	if err != nil || len(top) != 1 || top[0].ID != "top-1" || top[0].Artist != "Kavinsky" {

@@ -1,5 +1,4 @@
 ## Priority is from Top to bottom  
-- Make a slim version of Dock.svelte
 - Make a better ui for Settings
 - Performance & Optimization of the main UI, especially the AlbumPlayer.svelte, AlbumPlayeQueue.svelte and visualizer.
 - Linux packaging and install packages (.deb,.rpm,.pkg.tar.zst, flatpak)

@@ -49,6 +49,7 @@
     formatTrackYear,
     hasTrackYears,
     shouldLoadMoreTracks,
+    virtualWindowChanged,
   } from "../lib/ui/virtual-list";
   import { historyEntryToTrack, librarySyncRev, setTrackQuery } from "../lib/library";
   import { PLAYLIST_SORTS } from "../lib/playlist-view";
@@ -783,23 +784,56 @@
 
   function handleScrollerScroll(e: Event) {
     const el = e.currentTarget as HTMLDivElement;
-    rememberScroll(el.scrollTop);
+    const top = el.scrollTop;
+    rememberScroll(top);
     if (filter === "albums") {
-      albumsScrollTop = el.scrollTop;
+      if (
+        virtualWindowChanged(albumsWindow, {
+          scrollTop: top,
+          viewportHeight: albumsViewportHeight,
+          itemHeight: albumsGrid.rowHeight,
+          totalCount: albumsGrid.rowCount,
+          overscan: 2,
+        })
+      ) {
+        albumsScrollTop = top;
+      }
       return;
     }
     if (filter === "tracks") {
-      tracksScrollTop = el.scrollTop;
+      if (
+        virtualWindowChanged(virtualTracksWindow, {
+          scrollTop: top,
+          viewportHeight: tracksViewportHeight,
+          itemHeight: TRACK_ROW_HEIGHT,
+          totalCount: effectiveTracksTotal,
+          headerHeight: tracksHeaderHeight,
+          overscan: TRACK_OVERSCAN,
+        })
+      ) {
+        tracksScrollTop = top;
+      }
       return;
     }
     if (filter === "history") {
-      historyScrollTop = el.scrollTop;
+      if (
+        virtualWindowChanged(virtualHistoryWindow, {
+          scrollTop: top,
+          viewportHeight: historyViewportHeight,
+          itemHeight: HISTORY_ROW_STEP,
+          totalCount: historyEntries.length,
+          headerHeight: historyHeaderHeight,
+          overscan: 5,
+        })
+      ) {
+        historyScrollTop = top;
+      }
       return;
     }
     if (filter !== "artists" || loadingMoreArtists || artistsCursor === "" || artists.length >= artistsTotal) {
       return;
     }
-    if (el.scrollHeight - el.scrollTop - el.clientHeight > 480) {
+    if (el.scrollHeight - top - el.clientHeight > 480) {
       return;
     }
     loadingMoreArtists = true;

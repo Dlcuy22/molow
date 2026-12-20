@@ -55,6 +55,12 @@ export function computeVirtualWindow(input: VirtualWindowInput): VirtualWindow {
   };
 }
 
+/** Reports whether scrolling to a new input changes the sliced virtual window bounds. */
+export function virtualWindowChanged(current: VirtualWindow, input: VirtualWindowInput): boolean {
+  const next = computeVirtualWindow(input);
+  return next.startIndex !== current.startIndex || next.endIndex !== current.endIndex;
+}
+
 export const ALBUM_GRID_MIN_WIDTH = 156;
 export const ALBUM_GRID_GAP_X = 8;
 export const ALBUM_GRID_GAP_Y = 12;

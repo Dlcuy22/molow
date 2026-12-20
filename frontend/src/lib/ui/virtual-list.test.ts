@@ -7,6 +7,7 @@ import {
   hasTrackYears,
   mergeTrackSearchResults,
   shouldLoadMoreTracks,
+  virtualWindowChanged,
 } from "./virtual-list";
 import type { Track } from "../types";
 
@@ -200,5 +201,21 @@ describe("albumGridMetrics", () => {
     const zero = albumGridMetrics(0, 4);
     expect(zero.columns).toBe(1);
     expect(zero.rowCount).toBe(4);
+  });
+});
+
+describe("virtualWindowChanged", () => {
+  it("stays false inside the same row band and turns true across row boundaries", () => {
+    const base = {
+      viewportHeight: 400,
+      itemHeight: 56,
+      totalCount: 400,
+      headerHeight: 36,
+      overscan: 4,
+    };
+    const current = computeVirtualWindow({ ...base, scrollTop: 36 });
+
+    expect(virtualWindowChanged(current, { ...base, scrollTop: 60 })).toBe(false);
+    expect(virtualWindowChanged(current, { ...base, scrollTop: 36 + 56 })).toBe(true);
   });
 });

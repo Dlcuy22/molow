@@ -299,6 +299,9 @@
   }
 
   function endResize() {
+    if (!dragging) {
+      return;
+    }
     dragging = false;
     // A drag commit fires once on release, so the session state is not
     // rewritten for every pointermove.
@@ -552,6 +555,7 @@
     onpointermove={resize}
     onpointerup={endResize}
     onpointercancel={endResize}
+    onlostpointercapture={endResize}
     onkeydown={(e) => {
       if (e.key === "ArrowLeft") {
         width = Math.max(56, width - 8);

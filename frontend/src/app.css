@@ -263,6 +263,13 @@ html[data-tab-focus] .dock-btn:focus-visible > svg {
   cursor: none !important;
 }
 
+/* Holds grabbing across child controls during shelf/row drags via a class
+ * rather than mutating body.style.cursor inline. */
+.cursor-grabbing,
+.cursor-grabbing * {
+  cursor: grabbing !important;
+}
+
 /* The window is an app frame, not a document: the text is not selectable, and
  * the empty chrome drags the window. */
 html,

@@ -5,7 +5,9 @@ import EffectWindow from "./lib/components/EffectWindow.svelte";
 import { isEffectWindow } from "./lib/store";
 import { installTabFocusRing } from "./lib/tab-focus";
 import { installSelectionClear } from "./lib/text-selection";
+import { disableWailsEdgeResize } from "./lib/wails-cursor";
 
+disableWailsEdgeResize();
 installTabFocusRing();
 installSelectionClear();
 

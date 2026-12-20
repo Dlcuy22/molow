@@ -17,6 +17,7 @@
   } from "../library";
   import { lyricHasMultiAgent, lyricProviderInfo, lyricSyncLabel } from "../lyric-clock";
   import { dialogOut, scrimOut } from "../motion";
+  import { acquireGrabCursor } from "./grab-cursor";
   import {
     beginSlotDrag,
     moveItem,
@@ -240,16 +241,9 @@
   });
 
   $effect(() => {
-    if (typeof document === "undefined") {
-      return;
-    }
-    const prev = document.body.style.cursor;
     if (previewing || dragging) {
-      document.body.style.cursor = "grabbing";
+      return acquireGrabCursor();
     }
-    return () => {
-      document.body.style.cursor = prev;
-    };
   });
 
   function startPreview(row: ProviderRow) {

@@ -12,6 +12,7 @@
   import { contextMenu, openContextMenu } from "./context-menu.svelte";
   import { isLiked } from "../library";
   import { QueueDragController } from "./queue-drag.svelte";
+  import { acquireGrabCursor } from "./grab-cursor";
   import { reorderFlip } from "./vertical-reorder";
 
   let {
@@ -98,16 +99,9 @@
   });
 
   $effect(() => {
-    if (typeof document === "undefined") {
-      return;
-    }
-    const prev = document.body.style.cursor;
     if (drag.dragging) {
-      document.body.style.cursor = "grabbing";
+      return acquireGrabCursor();
     }
-    return () => {
-      document.body.style.cursor = prev;
-    };
   });
 
   onDestroy(() => {

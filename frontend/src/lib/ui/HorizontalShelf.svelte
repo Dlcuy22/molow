@@ -3,6 +3,7 @@
   import type { Snippet } from "svelte";
   import CaretLeft from "phosphor-svelte/lib/CaretLeft";
   import CaretRight from "phosphor-svelte/lib/CaretRight";
+  import { acquireGrabCursor } from "./grab-cursor";
 
   let {
     title = "",
@@ -34,18 +35,11 @@
 
   const canScroll = $derived(canPrev || canNext);
 
-  // Only while dragging; on the body so it holds outside the shelf.
+  // Only while dragging; via class so inline body.style.cursor is never captured.
   $effect(() => {
-    if (typeof document === "undefined") {
-      return;
-    }
-    const prev = document.body.style.cursor;
     if (isDragging) {
-      document.body.style.cursor = "grabbing";
+      return acquireGrabCursor();
     }
-    return () => {
-      document.body.style.cursor = prev;
-    };
   });
   const DRAG_THRESHOLD = 5;
   const DRAG_LERP_RATE = 24;

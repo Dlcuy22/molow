@@ -81,13 +81,23 @@ func updateAssetMatcher(req updater.CheckRequest, assets []github.ReleaseAsset) 
 				return i
 			}
 		case "linux":
-			if strings.HasPrefix(a.Name, "molow-linux-") {
+			if strings.HasPrefix(a.Name, "molow-linux-") && !isLinuxPackageAsset(a.Name) {
 				return i
 			}
 		}
 	}
 
 	return -1
+}
+
+func isLinuxPackageAsset(name string) bool {
+	lower := strings.ToLower(name)
+	for _, suffix := range []string{".deb", ".rpm", ".pkg.tar.zst", ".appimage"} {
+		if strings.HasSuffix(lower, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 // initUpdater arms app.Updater for CI nightly builds. Server builds and

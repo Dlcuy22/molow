@@ -22,6 +22,9 @@ func TestUpdateAssetMatcherPicksAppBinary(t *testing.T) {
 	assets := []github.ReleaseAsset{
 		{Name: "molow-windows-amd64-0.7.0-dev.9-installer.exe"},
 		{Name: "molow-simple-windows-amd64-0.7.0-dev.9.exe"},
+		{Name: "molow-linux-amd64-0.7.0-dev.9.AppImage"},
+		{Name: "molow-linux-amd64-0.7.0-dev.9.deb"},
+		{Name: "molow-0.7.0-dev.9-x86_64.rpm"},
 		{Name: "SHA256SUMS"},
 		{Name: "molow-windows-amd64-0.7.0-dev.9.exe"},
 		{Name: "molow-linux-amd64-0.7.0-dev.9"},

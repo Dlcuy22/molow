@@ -136,10 +136,28 @@ jobs:
             fi
           fi
 
+          NOTES_FILE="${RUNNER_TEMP}/release-notes.md"
+          BASE_URL="https://github.com/${GH_REPO}/releases/download/${TAG}"
+          sed 's/^          //' > "$NOTES_FILE" <<EOF
+          Nightly build for commit ${HEAD_SHA} from [Test and Build](${RUN_URL}).
+
+          ## Downloads
+
+          Keep in mind that nightly = unstable.
+
+          | OS | Architecture | Download |
+          | --- | --- | --- |
+          | Windows | x86_64 | [Installer (.exe)](${BASE_URL}/molow-windows-amd64-${FULL_VERSION}-installer.exe) / [Portable (.exe)](${BASE_URL}/molow-windows-amd64-${FULL_VERSION}.exe) |
+          | Debian / Ubuntu | x86_64 | [Package (.deb)](${BASE_URL}/molow-${FULL_VERSION}-amd64.deb) |
+          | Fedora / RHEL / openSUSE | x86_64 | [Package (.rpm)](${BASE_URL}/molow-${FULL_VERSION}-x86_64.rpm) |
+          | Arch Linux | x86_64 | [Package (.pkg.tar.zst)](${BASE_URL}/molow-${FULL_VERSION}-x86_64.pkg.tar.zst) |
+          | Linux (Portable) | x86_64 | [AppImage (.AppImage)](${BASE_URL}/molow-${FULL_VERSION}-x86_64.AppImage) / [Binary](${BASE_URL}/molow-linux-amd64-${FULL_VERSION}) |
+          EOF
+
           gh release create "$TAG" \
             --target "$HEAD_SHA" \
             --title "MoLow ${FULL_VERSION} (${SHORT_SHA})" \
-            --notes "Nightly build for commit ${HEAD_SHA} from [Test and Build](${RUN_URL})." \
+            --notes-file "$NOTES_FILE" \
             release/*
 
       - name: Prune old nightly releases

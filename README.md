@@ -82,7 +82,10 @@ device, so one output stream serves every track.
 
 ## Downloads
 
-You can download nightly builds from the [release page](https://github.com/dlcuy22/molow/releases); for Windows, there is no standalone installer yet. Keep in mind that nightly = unstable.
+You can [DOWNLOAD](https://github.com/dlcuy22/molow/releases) nightly builds from the [release page](https://github.com/dlcuy22/molow/releases);
+Keep in mind that nightly = unstable.
+
+
 
 
 ## Developing

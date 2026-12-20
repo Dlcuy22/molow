@@ -138,6 +138,20 @@ BSD-2-Clause / ISC:
 - gopkg.in/natefinch/npipe.v2
 
 
+Design references
+-----------------
+
+### Mochy Desktop
+
+Personalized home shelf selection, decay weighting, and recommendation rhythm
+are modeled after Mochy Desktop (https://github.com/ryukeicii/Mochy-Desktop):
+
+- `internal/library/home/home.go`: hero mix, speed dial, recently played, ranked
+  monthly most played, forgotten favorites, and shelf interleaving.
+- `internal/library/sqlite/taste.go`: time-decayed play scoring, like boosts,
+  early-skip avoidance, and local genre/artist queries.
+
+
 Notes
 -----
 

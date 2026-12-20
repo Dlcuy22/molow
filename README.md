@@ -134,9 +134,12 @@ Done.
 
 ## Acknowledgements
 
-- [ytm-rs](https://github.com/grapedjuice/ytm-rs) (GPL-3.0-only): the animated album-art backdrop shader in `frontend/src/lib/backdrop-gl.ts`, its WebGL2 player host in `frontend/src/lib/components/PlayerBackdrop.svelte`, and the 64x64 blurred cover pipeline in `internal/artwork/backdrop.go` are ported from ytm-rs.
-- [Better Lyrics](https://github.com/better-lyrics) (MIT): creators of Kawarp, the animated backdrop effect that ytm-rs's shader is based on.
+- [ytm-rs](https://github.com/grapedjuice/ytm-rs): animated album-art backdrop shader and blurred cover pipeline.
+- [Better Lyrics](https://github.com/better-lyrics): creators of Kawarp, the effect ytm-rs's shader is based on.
 - [tphakala](https://github.com/tphakala): pure Go audio codec implementations.
+- [Mochy Desktop](https://github.com/ryukeicii/Mochy-Desktop): design reference for the personalized local feed builder.
+
+Full component, license, and source-file details are in [NOTICE](NOTICE).
 
 ## License
 

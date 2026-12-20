@@ -408,16 +408,16 @@ func (s *PlayerService) focusSimpleUI() bool {
 }
 
 // SimpleUISupported reports whether the standalone Simple UI subprocess is
-// supported on the current OS (currently Windows only).
+// supported on the current OS.
 func (s *PlayerService) SimpleUISupported() bool {
-	return runtime.GOOS == "windows"
+	return runtime.GOOS == "windows" || runtime.GOOS == "linux"
 }
 
 // OpenSimpleUI spawns the lightweight player subprocess over a local
 // authenticated HTTP/WebSocket bridge and closes the main WebView window.
 func (s *PlayerService) OpenSimpleUI() error {
-	if runtime.GOOS != "windows" {
-		return errors.New("simple UI is only available on Windows")
+	if !s.SimpleUISupported() {
+		return errors.New("simple UI is only available on Windows and Linux")
 	}
 	baseURL, token, err := s.ensureSimpleUIServer()
 	if err != nil {

@@ -15,15 +15,15 @@ import (
 	"github.com/dlcuy22/molow/internal/artwork"
 )
 
-func TestSimpleUISupportedWindowsOnly(t *testing.T) {
+func TestSimpleUISupportedPlatforms(t *testing.T) {
 	svc := newPlayerService()
-	want := runtime.GOOS == "windows"
+	want := runtime.GOOS == "windows" || runtime.GOOS == "linux"
 	if got := svc.SimpleUISupported(); got != want {
 		t.Fatalf("SimpleUISupported() = %v, want %v on %s", got, want, runtime.GOOS)
 	}
 	if !want {
 		if err := svc.OpenSimpleUI(); err == nil {
-			t.Fatal("expected OpenSimpleUI error on non-Windows platform")
+			t.Fatal("expected OpenSimpleUI error on unsupported platform")
 		}
 	}
 }

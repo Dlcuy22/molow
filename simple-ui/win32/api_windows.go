@@ -56,15 +56,18 @@ var (
 	pIsIconic                  = modUser32.NewProc("IsIconic")
 	pDrawTextW                 = modUser32.NewProc("DrawTextW")
 
-	pCreateCompatibleDC = modGdi32.NewProc("CreateCompatibleDC")
-	pDeleteDC           = modGdi32.NewProc("DeleteDC")
-	pCreateDIBSection   = modGdi32.NewProc("CreateDIBSection")
-	pSelectObject       = modGdi32.NewProc("SelectObject")
-	pDeleteObject       = modGdi32.NewProc("DeleteObject")
-	pBitBlt             = modGdi32.NewProc("BitBlt")
-	pSetBkMode          = modGdi32.NewProc("SetBkMode")
-	pSetTextColor       = modGdi32.NewProc("SetTextColor")
-	pCreateFontW        = modGdi32.NewProc("CreateFontW")
+	pCreateCompatibleDC      = modGdi32.NewProc("CreateCompatibleDC")
+	pDeleteDC                = modGdi32.NewProc("DeleteDC")
+	pCreateDIBSection        = modGdi32.NewProc("CreateDIBSection")
+	pSelectObject            = modGdi32.NewProc("SelectObject")
+	pDeleteObject            = modGdi32.NewProc("DeleteObject")
+	pBitBlt                  = modGdi32.NewProc("BitBlt")
+	pSetBkMode               = modGdi32.NewProc("SetBkMode")
+	pSetTextColor            = modGdi32.NewProc("SetTextColor")
+	pCreateFontW             = modGdi32.NewProc("CreateFontW")
+	pEnumFontFamiliesExW     = modGdi32.NewProc("EnumFontFamiliesExW")
+	pAddFontMemResourceEx    = modGdi32.NewProc("AddFontMemResourceEx")
+	pRemoveFontMemResourceEx = modGdi32.NewProc("RemoveFontMemResourceEx")
 
 	pDwmSetWindowAttribute = modDwmapi.NewProc("DwmSetWindowAttribute")
 
@@ -404,8 +407,11 @@ func colorref(c color.NRGBA) uint32 {
 	return uint32(c.B)<<16 | uint32(c.G)<<8 | uint32(c.R)
 }
 
-func createUIFont(heightPx, weight int32) uintptr {
-	face, _ := syscall.UTF16PtrFromString("Segoe UI")
+func createUIFont(heightPx, weight int32, family string) uintptr {
+	if family == "" {
+		family = "Segoe UI"
+	}
+	face, _ := syscall.UTF16PtrFromString(family)
 	h, _, _ := pCreateFontW.Call(
 		uintptr(uint32(int32(-heightPx))),
 		0, 0, 0,

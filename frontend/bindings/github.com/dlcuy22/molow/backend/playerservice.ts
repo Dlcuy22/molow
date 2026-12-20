@@ -1072,7 +1072,7 @@ export function SignOutLibrary(libraryID: string, deleteLibrary: boolean): $Canc
 
 /**
  * SimpleUISupported reports whether the standalone Simple UI subprocess is
- * supported on the current OS (currently Windows only).
+ * supported on the current OS.
  */
 export function SimpleUISupported(): $CancellablePromise<boolean> {
     return $Call.ByID(1293736109);

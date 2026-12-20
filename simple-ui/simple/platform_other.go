@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !linux
 
 package simple
 
@@ -11,7 +11,7 @@ import (
 type unsupportedRunner struct{}
 
 func (unsupportedRunner) Run() error {
-	return errors.New("simple-ui is only supported on Windows")
+	return errors.New("simple-ui is only supported on Windows and Linux")
 }
 
 func newPlatformRunner(_ Config, _ *core.BackendClient) Runner {

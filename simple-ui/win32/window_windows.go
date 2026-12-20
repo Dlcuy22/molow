@@ -60,9 +60,10 @@ type Runner struct {
 	coverID  string
 	coverBmp *Bitmap
 
-	back   backBuffer
-	fonts  fontSet
-	cancel context.CancelFunc
+	back        backBuffer
+	fonts       fontSet
+	fontCleanup func()
+	cancel      context.CancelFunc
 }
 
 var activeRunner *Runner
@@ -92,6 +93,16 @@ func (r *Runner) Run() error {
 		return err
 	}
 	defer shutdownGdiplus(gpToken)
+
+	families, fontCleanup := resolveFigtreeFonts()
+	r.fonts.families = families
+	r.fontCleanup = fontCleanup
+	defer func() {
+		if r.fontCleanup != nil {
+			r.fontCleanup()
+			r.fontCleanup = nil
+		}
+	}()
 
 	activeRunner = r
 	defer func() { activeRunner = nil }()

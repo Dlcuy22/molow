@@ -14,6 +14,7 @@ import (
 
 type fontSet struct {
 	scale    float64
+	families fontFamilies
 	tab      uintptr
 	title    uintptr
 	artist   uintptr
@@ -29,11 +30,11 @@ func (f *fontSet) ensure(scale float64) {
 	f.scale = scale
 	// ClearType font heights scale logical sp units by 1.25 to match Windows UI sizing.
 	px := func(sp float64) int32 { return int32(core.ScalePx(sp*1.25, scale)) }
-	f.tab = createUIFont(px(13), fwSemiBold)
-	f.title = createUIFont(px(16), fwBold)
-	f.artist = createUIFont(px(12), fwNormal)
-	f.small = createUIFont(px(11), fwNormal)
-	f.rowTitle = createUIFont(px(13), fwMedium)
+	f.tab = createUIFont(px(13), f.families.tab.weight, f.families.tab.family)
+	f.title = createUIFont(px(16), f.families.title.weight, f.families.title.family)
+	f.artist = createUIFont(px(12), f.families.artist.weight, f.families.artist.family)
+	f.small = createUIFont(px(11), f.families.small.weight, f.families.small.family)
+	f.rowTitle = createUIFont(px(13), f.families.rowTitle.weight, f.families.rowTitle.family)
 }
 
 func (f *fontSet) forRole(role ui.FontRole) uintptr {

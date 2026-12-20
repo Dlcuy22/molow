@@ -1,6 +1,13 @@
 const STIFFNESS = 170;
 const DAMPING = 26;
 
+export interface SmoothScrollEnv {
+  requestFrame?: (cb: FrameRequestCallback) => number;
+  cancelFrame?: (id: number) => void;
+  getOverflowY?: (el: HTMLElement) => string;
+  reducedMotionQuery?: () => MediaQueryList | null;
+}
+
 /**
  * Wheel smoothing for a vertical scroller. A critically damped spring chases
  * the accumulated wheel target so bursts accelerate and settle instead of
@@ -18,12 +25,46 @@ export class SmoothScroll {
   private last = 0;
   private maxScroll = 0;
   private clientHeight = 0;
+  private lastTransform = "";
+  private reducedMotion = false;
+  private ro: ResizeObserver | null = null;
+  private mql: MediaQueryList | null = null;
+  private readonly reqFrame: (cb: FrameRequestCallback) => number;
+  private readonly cancelReqFrame: (id: number) => void;
+  private readonly getOverflowY: (el: HTMLElement) => string;
+  private readonly queryReducedMotion: () => MediaQueryList | null;
+
+  constructor(env: SmoothScrollEnv = {}) {
+    this.reqFrame = env.requestFrame ?? ((cb) => requestAnimationFrame(cb));
+    this.cancelReqFrame = env.cancelFrame ?? ((id) => cancelAnimationFrame(id));
+    this.getOverflowY =
+      env.getOverflowY ??
+      ((el) => (typeof getComputedStyle === "function" ? getComputedStyle(el).overflowY : "auto"));
+    this.queryReducedMotion =
+      env.reducedMotionQuery ??
+      (() =>
+        typeof window !== "undefined" && typeof window.matchMedia === "function"
+          ? window.matchMedia("(prefers-reduced-motion: reduce)")
+          : null);
+  }
 
   attach(el: HTMLElement, inner: HTMLElement | null) {
     this.destroy();
     this.el = el;
     this.inner = inner;
     el.addEventListener("wheel", this.onWheel, { passive: false });
+    if (typeof ResizeObserver !== "undefined") {
+      this.ro = new ResizeObserver(() => this.refreshMetrics());
+      this.ro.observe(el);
+      if (inner) {
+        this.ro.observe(inner);
+      }
+    }
+    this.mql = this.queryReducedMotion();
+    if (this.mql) {
+      this.reducedMotion = this.mql.matches;
+      this.mql.addEventListener?.("change", this.onReducedMotionChange);
+    }
     this.sync();
   }
 
@@ -31,9 +72,15 @@ export class SmoothScroll {
     if (this.el) {
       this.el.removeEventListener("wheel", this.onWheel);
     }
+    this.ro?.disconnect();
+    this.ro = null;
+    this.mql?.removeEventListener?.("change", this.onReducedMotionChange);
+    this.mql = null;
     this.cancelFrame();
     this.el = null;
     this.inner = null;
+    this.lastTransform = "";
+    this.reducedMotion = false;
   }
 
   stop = () => {
@@ -48,14 +95,21 @@ export class SmoothScroll {
     if (!this.el) return;
     this.el.scrollTop = pos;
     this.residual = 0;
-    if (this.inner) this.inner.style.transform = "";
+    if (this.inner && this.lastTransform !== "") {
+      this.inner.style.transform = "";
+      this.lastTransform = "";
+    }
     this.current = this.target = pos;
     this.refreshMetrics();
   }
 
+  private onReducedMotionChange = (e: MediaQueryListEvent) => {
+    this.reducedMotion = e.matches;
+  };
+
   private cancelFrame() {
     if (this.raf !== 0) {
-      cancelAnimationFrame(this.raf);
+      this.cancelReqFrame(this.raf);
     }
     this.raf = 0;
     this.last = 0;
@@ -79,10 +133,12 @@ export class SmoothScroll {
     this.el.scrollTop = this.current;
     this.residual = this.el.scrollTop - this.current;
     if (this.inner) {
-      this.inner.style.transform =
-        this.residual !== 0 ? "translate3d(0, " + this.residual.toFixed(3) + "px, 0)" : "";
+      const next = this.residual !== 0 ? "translate3d(0, " + this.residual.toFixed(3) + "px, 0)" : "";
+      if (next !== this.lastTransform) {
+        this.inner.style.transform = next;
+        this.lastTransform = next;
+      }
     }
-    this.refreshMetrics();
   }
 
   private step = (now: number) => {
@@ -104,24 +160,23 @@ export class SmoothScroll {
       return;
     }
     this.apply();
-    this.raf = requestAnimationFrame(this.step);
+    this.raf = this.reqFrame(this.step);
   };
 
   private onWheel = (e: WheelEvent) => {
     const el = this.el;
-    if (!el) return;
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    if (getComputedStyle(el).overflowY === "visible") return;
-    e.preventDefault();
+    if (!el || this.reducedMotion) return;
     if (this.raf === 0) {
+      if (this.getOverflowY(el) === "visible") return;
       this.sync();
       this.velocity = 0;
     }
+    e.preventDefault();
     const unit = e.deltaMode === 1 ? 48 : e.deltaMode === 2 ? this.clientHeight || el.clientHeight : 1;
     this.target = Math.min(this.maxScroll, Math.max(0, this.target + e.deltaY * unit));
     if (this.raf === 0) {
       this.last = 0;
-      this.raf = requestAnimationFrame(this.step);
+      this.raf = this.reqFrame(this.step);
     }
   };
 }

@@ -67,22 +67,33 @@
   let glideRaf = 0;
   let lastFrameTime = 0;
   let targetOverscroll = 0;
-  let overscrollX = $state(0);
-  let subPixelX = $state(0);
+  let overscrollX = 0;
+  let subPixelX = 0;
   let overscrollVx = 0;
+  let lastTransform = "";
+  let cachedViewportWidth = 0;
+  let cachedMaxScroll = 0;
+  let reducedMotion = false;
 
-  function maxScrollLeft(): number {
+  function measureBounds() {
     if (!scroller) {
-      return 0;
+      cachedViewportWidth = 0;
+      cachedMaxScroll = 0;
+      return;
     }
+    cachedViewportWidth = scroller.clientWidth;
     // offsetWidth is the layout width: the transform on the content
     // (overscroll/sub-pixel compensation) must not move this bound.
     const width = contentEl ? contentEl.offsetWidth : scroller.scrollWidth;
-    return Math.max(0, width - scroller.clientWidth);
+    cachedMaxScroll = Math.max(0, width - cachedViewportWidth);
+  }
+
+  function maxScrollLeft(): number {
+    return cachedMaxScroll;
   }
 
   function clampScroll(value: number): number {
-    return Math.min(maxScrollLeft(), Math.max(0, value));
+    return Math.min(cachedMaxScroll, Math.max(0, value));
   }
 
   function rubberBand(over: number): number {
@@ -93,6 +104,18 @@
     const abs = Math.abs(over);
     // Negative scroll-over (past start) shifts content right (+X); positive shifts left (-X).
     return -sign * ((MAX_OVERSCROLL * abs) / (abs + OVERSCROLL_RESISTANCE));
+  }
+
+  function applyContentTransform(clear = false) {
+    if (!contentEl) {
+      return;
+    }
+    const total = overscrollX + subPixelX;
+    const next = clear && total === 0 ? "" : `translate3d(${total.toFixed(3)}px, 0, 0)`;
+    if (next !== lastTransform) {
+      contentEl.style.transform = next;
+      lastTransform = next;
+    }
   }
 
   function stopGlide() {
@@ -107,14 +130,7 @@
     overscrollX = 0;
     subPixelX = 0;
     overscrollVx = 0;
-  }
-
-  function prefersReducedMotion(): boolean {
-    return (
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    );
+    applyContentTransform(true);
   }
 
   function applyScrollPosition() {
@@ -198,10 +214,12 @@
       const scrollSettled = coastVx === 0 && !wheelGliding;
       const springSettled = overscrollX === 0 && overscrollVx === 0;
       if (!isDragging && scrollSettled && springSettled) {
+        applyContentTransform(true);
         glideRaf = 0;
         return;
       }
 
+      applyContentTransform(false);
       glideRaf = requestAnimationFrame(step);
     };
 
@@ -210,6 +228,8 @@
 
   let lastViewportWidth = -1;
   let lastObservedScroller: HTMLDivElement | null = null;
+  let lastControlsPrev: boolean | null = null;
+  let lastControlsNext: boolean | null = null;
 
   function gridRowsClass(rowCount: number, keepExact: boolean): string {
     if (rowCount >= 6) {
@@ -237,36 +257,44 @@
     if (!scroller) {
       canPrev = false;
       canNext = false;
+      lastControlsPrev = null;
+      lastControlsNext = null;
 
       return;
     }
-    const vw = scroller.clientWidth;
+    const vw = cachedViewportWidth || scroller.clientWidth;
     if (vw !== lastViewportWidth) {
       lastViewportWidth = vw;
       onviewportwidth?.(vw);
     }
-    const max = maxScrollLeft();
-    canPrev = scroller.scrollLeft > 2;
-    canNext = max - scroller.scrollLeft > 2;
-    oncontrols?.({
-      prev: () => scrollByPage(-1),
-      next: () => scrollByPage(1),
-      canPrev,
-      canNext,
-    });
+    const nextPrev = scroller.scrollLeft > 2;
+    const nextNext = cachedMaxScroll - scroller.scrollLeft > 2;
+    canPrev = nextPrev;
+    canNext = nextNext;
+    if (nextPrev !== lastControlsPrev || nextNext !== lastControlsNext) {
+      lastControlsPrev = nextPrev;
+      lastControlsNext = nextNext;
+      oncontrols?.({
+        prev: () => scrollByPage(-1),
+        next: () => scrollByPage(1),
+        canPrev: nextPrev,
+        canNext: nextNext,
+      });
+    }
   }
 
   // Notched wheels jump natively; glide toward an accumulated target like the drag path does. Trackpad pixel deltas keep the native direct path.
   function handleWheel(e: WheelEvent) {
-    if (!scroller || e.deltaMode === 0 || prefersReducedMotion()) return;
+    if (!scroller || e.deltaMode === 0 || reducedMotion) return;
     const delta = e.deltaX !== 0 ? e.deltaX : e.shiftKey ? e.deltaY : 0;
     if (delta === 0) return;
     e.preventDefault();
     if (glideRaf === 0) {
+      measureBounds();
       currentScrollLeft = scroller.scrollLeft;
       targetScrollLeft = currentScrollLeft;
     }
-    const unit = e.deltaMode === 1 ? 48 : scroller.clientWidth;
+    const unit = e.deltaMode === 1 ? 48 : cachedViewportWidth || scroller.clientWidth;
     targetScrollLeft = clampScroll(targetScrollLeft + delta * unit);
     wheelGliding = true;
     startGlide();
@@ -281,16 +309,35 @@
     if (el !== lastObservedScroller) {
       lastObservedScroller = el;
       lastViewportWidth = -1;
+      lastControlsPrev = null;
+      lastControlsNext = null;
+      lastTransform = "";
     }
-    untrack(() => syncBounds());
+    let mql: MediaQueryList | null = null;
+    const onMotionChange = (e: MediaQueryListEvent) => {
+      reducedMotion = e.matches;
+    };
+    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+      mql = window.matchMedia("(prefers-reduced-motion: reduce)");
+      reducedMotion = mql.matches;
+      mql.addEventListener?.("change", onMotionChange);
+    }
+    untrack(() => {
+      measureBounds();
+      syncBounds();
+    });
     el.addEventListener("wheel", handleWheel, { passive: false });
     if (typeof ResizeObserver === "undefined") {
       return () => {
         el.removeEventListener("wheel", handleWheel);
+        mql?.removeEventListener?.("change", onMotionChange);
         stopGlide();
       };
     }
-    const observer = new ResizeObserver(syncBounds);
+    const observer = new ResizeObserver(() => {
+      measureBounds();
+      syncBounds();
+    });
     observer.observe(el);
     if (content) {
       observer.observe(content);
@@ -298,6 +345,7 @@
 
     return () => {
       el.removeEventListener("wheel", handleWheel);
+      mql?.removeEventListener?.("change", onMotionChange);
       observer.disconnect();
       stopGlide();
     };
@@ -308,7 +356,8 @@
       return;
     }
     stopGlide();
-    const step = Math.max(240, Math.round(scroller.clientWidth * 0.75));
+    const vw = cachedViewportWidth || scroller.clientWidth;
+    const step = Math.max(240, Math.round(vw * 0.75));
     scroller.scrollBy({ left: direction * step, behavior: "smooth" });
   }
 
@@ -316,6 +365,7 @@
     if (e.button !== 0 || e.pointerType === "touch" || !scroller) {
       return;
     }
+    measureBounds();
     if (maxScrollLeft() <= 0) {
       return;
     }
@@ -349,8 +399,8 @@
         const max = maxScrollLeft();
         targetScrollLeft = clampScroll(rawTarget);
         const over = rawTarget < 0 ? rawTarget : rawTarget > max ? rawTarget - max : 0;
-        targetOverscroll = prefersReducedMotion() ? 0 : rubberBand(over);
-        if (prefersReducedMotion()) {
+        targetOverscroll = reducedMotion ? 0 : rubberBand(over);
+        if (reducedMotion) {
           scroller.scrollLeft = targetScrollLeft;
         } else {
           startGlide();
@@ -365,7 +415,7 @@
       isDragging = false;
       targetOverscroll = 0;
       if (didDrag) {
-        if (!prefersReducedMotion()) {
+        if (!reducedMotion) {
           const now = performance.now();
           const newest = samples[samples.length - 1];
           const oldest = samples[0];
@@ -465,18 +515,12 @@
         class="grid w-max content-start grid-flow-col {squareTiles
           ? 'gap-2 [grid-auto-columns:168px]'
           : 'gap-x-2 [grid-auto-columns:200px] [&>button]:h-[44px]'} {gridRowsClass(rows, exactRows)}"
-        style:transform={overscrollX !== 0 || subPixelX !== 0
-          ? `translate3d(${(overscrollX + subPixelX).toFixed(3)}px, 0, 0)`
-          : undefined}
       >
         {@render children()}
       </div>
     {:else}
       <div bind:this={contentEl}
         class="flex shrink-0 gap-4"
-        style:transform={overscrollX !== 0 || subPixelX !== 0
-          ? `translate3d(${(overscrollX + subPixelX).toFixed(3)}px, 0, 0)`
-          : undefined}
       >
         {@render children()}
       </div>

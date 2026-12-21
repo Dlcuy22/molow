@@ -393,6 +393,12 @@ export interface PlaybackSettings {
      * backdrop samples a frame, in frames per second, or "source".
      */
     "immersiveBackdropFrameRate": string;
+
+    /**
+     * SearchMusicVideo lets the player look up a music video for a YouTube
+     * Music song track and play it in place of the cover.
+     */
+    "searchMusicVideo": boolean;
     "volumeStepAcceleration": boolean;
     "volumeStep": number;
     "volumeAccelRampMs": number;
@@ -442,6 +448,7 @@ export interface PlaybackSnapshot {
     "autoMixLoading": boolean;
     "retrying": boolean;
     "hasVideo": boolean;
+    "musicVideoId": string;
     "seekLoading": boolean;
     "seekTargetMs": number;
     "streamDownloadedBytes": number;
@@ -607,6 +614,7 @@ export interface Snapshot {
     "autoMixLoading": boolean;
     "retrying": boolean;
     "hasVideo": boolean;
+    "musicVideoId": string;
     "seekLoading": boolean;
     "seekTargetMs": number;
     "streamDownloadedBytes": number;

@@ -423,6 +423,13 @@
     });
   }
 
+  function setSearchMusicVideo(enabled: boolean) {
+    commands.setAppSettings({
+      ...$appSettings,
+      playback: { ...$appSettings.playback, searchMusicVideo: enabled },
+    });
+  }
+
   // setLyrics updates one field of the lyric-provider group: a toggle, the
   // save location, or the YouTube Music cache folder.
   function setLyrics(patch: Partial<LyricsSettings>) {
@@ -1494,9 +1501,19 @@
 
             <SettingGroup label="Experimental" description={null}>
               <div class="divide-y divide-line">
+                <SettingRow label="Search MV for a Youtube Music track" description={null}>
+                  {#snippet control()}
+                    <Switch
+                      checked={$appSettings.playback.searchMusicVideo ?? false}
+                      label="Search MV for a Youtube Music track"
+                      onchange={(on) => setSearchMusicVideo(on)}
+                    />
+                  {/snippet}
+                </SettingRow>
+
                 <SettingRow
                   label="Immersive theater MV"
-                  description="Experimental feature, it's heavy."
+                  description="Experimental feature, it's HEAVY and is GPU bound."
                 >
                   {#snippet control()}
                     <Switch
@@ -1509,7 +1526,7 @@
 
                 <SettingRow
                   label="Immersive Backdrop blur style"
-                  description="Glass version is heavier than normal"
+                  description="Glass version is HEAVIER than normal"
                 >
                   {#snippet control()}
                     <Picker

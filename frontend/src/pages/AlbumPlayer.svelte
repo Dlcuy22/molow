@@ -177,9 +177,11 @@ import { showShuffleToast } from "../lib/shuffle";
   );
   const bgShader = $derived($appSettings.general.bgShader ?? false);
   const videoQuality = $derived($appSettings.playback.videoQuality || "480p");
-  const trackVideoSrc = $derived(
-    videoStreamUrl(snap.path, videoQuality, $videoBaseUrl, Boolean(snap.hasVideo)),
-  );
+  const trackVideoSrc = $derived.by(() => {
+    const mvID = $appSettings.playback.searchMusicVideo && !snap.hasVideo ? snap.musicVideoId : "";
+    const ref = mvID ? `ytm:${mvID}` : snap.path;
+    return videoStreamUrl(ref, videoQuality, $videoBaseUrl, Boolean(snap.hasVideo || mvID));
+  });
   const videoSrc = $derived(!$windowMinimized ? trackVideoSrc : null);
 
   let stageEl = $state<HTMLDivElement | null>(null);

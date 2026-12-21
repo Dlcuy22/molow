@@ -101,12 +101,16 @@ type PlayerService struct {
 	playListMu sync.Mutex
 
 	// videoCache caches resolved H.264 video stream URLs for /video/ range proxying.
-	videoCacheMu      sync.Mutex
-	videoCache        *videoFormatCache
-	videoProxy        videoHTTPProxy
-	videoKindMu       sync.Mutex
-	videoKindInflight map[string]struct{}
-	videoKindChecked  map[string]struct{}
+	videoCacheMu       sync.Mutex
+	videoCache         *videoFormatCache
+	videoProxy         videoHTTPProxy
+	videoKindMu        sync.Mutex
+	videoKindInflight  map[string]struct{}
+	videoKindChecked   map[string]struct{}
+	musicVideoMu       sync.Mutex
+	musicVideoByRef    map[string]string
+	musicVideoInflight map[string]struct{}
+	musicVideoChecked  map[string]struct{}
 
 	// queueHydrateDone remembers attempted refs: queueRows runs inside Snapshot on every
 	// emit, so an unremembered miss would retry the song lookup every tick.
@@ -506,6 +510,7 @@ func (s *PlayerService) pumpEvents() {
 			// Start lyric prefetch before emitting so Lyrics() joins an active job instead of racing it.
 			s.syncLyrics(snap)
 			s.syncVideoKind(snap)
+			s.syncMusicVideo(snap)
 			s.noteAutoMixEvent(ev, snap)
 			snap = s.Snapshot()
 			s.syncAutoMix(snap)
@@ -526,6 +531,7 @@ func (s *PlayerService) pumpEvents() {
 			snap := s.Snapshot()
 			s.syncLyrics(snap)
 			s.syncVideoKind(snap)
+			s.syncMusicVideo(snap)
 			s.syncAutoMix(snap)
 			s.syncPlaybackObserver(snap)
 			s.emitTick(snap)
@@ -965,6 +971,7 @@ func (s *PlayerService) Snapshot() Snapshot {
 		AutoMixLoading:        autoMixLoading,
 		Retrying:              retrying,
 		HasVideo:              s.trackHasVideo(snap.Path),
+		MusicVideoID:          s.cachedMusicVideoID(snap.Path),
 		SeekLoading:           seekLoading,
 		SeekTargetMs:          seekTargetMs,
 		StreamDownloadedBytes: streamDownloadedBytes,
@@ -2096,6 +2103,7 @@ type Snapshot struct {
 	AutoMixLoading        bool       `json:"autoMixLoading"`
 	Retrying              bool       `json:"retrying"`
 	HasVideo              bool       `json:"hasVideo"`
+	MusicVideoID          string     `json:"musicVideoId"`
 	SeekLoading           bool       `json:"seekLoading"`
 	SeekTargetMs          int64      `json:"seekTargetMs"`
 	StreamDownloadedBytes int64      `json:"streamDownloadedBytes"`
@@ -2131,6 +2139,7 @@ type PlaybackSnapshot struct {
 	AutoMixLoading        bool         `json:"autoMixLoading"`
 	Retrying              bool         `json:"retrying"`
 	HasVideo              bool         `json:"hasVideo"`
+	MusicVideoID          string       `json:"musicVideoId"`
 	SeekLoading           bool         `json:"seekLoading"`
 	SeekTargetMs          int64        `json:"seekTargetMs"`
 	StreamDownloadedBytes int64        `json:"streamDownloadedBytes"`
@@ -2400,6 +2409,7 @@ func playbackSnapshot(snap Snapshot) PlaybackSnapshot {
 		AutoMixLoading:        snap.AutoMixLoading,
 		Retrying:              snap.Retrying,
 		HasVideo:              snap.HasVideo,
+		MusicVideoID:          snap.MusicVideoID,
 		SeekLoading:           snap.SeekLoading,
 		SeekTargetMs:          snap.SeekTargetMs,
 		StreamDownloadedBytes: snap.StreamDownloadedBytes,

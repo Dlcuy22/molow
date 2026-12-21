@@ -53,11 +53,14 @@ type PlaybackSettings struct {
 	ImmersiveBackdropResolution string `json:"immersiveBackdropResolution"`
 	// ImmersiveBackdropFrameRate is how often the immersive theater MV
 	// backdrop samples a frame, in frames per second, or "source".
-	ImmersiveBackdropFrameRate string         `json:"immersiveBackdropFrameRate"`
-	VolumeStepAcceleration     bool           `json:"volumeStepAcceleration"`
-	VolumeStep                 int            `json:"volumeStep"`
-	VolumeAccelRampMs          int            `json:"volumeAccelRampMs"`
-	Lyrics                     LyricsSettings `json:"lyrics"`
+	ImmersiveBackdropFrameRate string `json:"immersiveBackdropFrameRate"`
+	// SearchMusicVideo lets the player look up a music video for a YouTube
+	// Music song track and play it in place of the cover.
+	SearchMusicVideo       bool           `json:"searchMusicVideo"`
+	VolumeStepAcceleration bool           `json:"volumeStepAcceleration"`
+	VolumeStep             int            `json:"volumeStep"`
+	VolumeAccelRampMs      int            `json:"volumeAccelRampMs"`
+	Lyrics                 LyricsSettings `json:"lyrics"`
 	// PauseListenHistory stops local play recording, upstream history
 	// import, and playback sharing to YouTube Music.
 	PauseListenHistory bool `json:"pauseListenHistory"`

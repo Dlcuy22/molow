@@ -213,11 +213,11 @@ export const effectChain = writable<EffectStage[]>([]);
  *  loaded, so it is fetched once on connect. */
 export const effectKinds = writable<EffectKind[]>([]);
 
-/** appliedPresets remembers which preset each stage was last given, keyed by
- *  stage ID. It is UI state, not engine state: the curve lives in the stage and
- *  the name is only the menu label. Keeping it outside the panel is what lets
- *  the label survive switching to another effect and back, or remounting the
- *  panel for any other reason. A stage that leaves the chain is pruned. */
+/** appliedPresets caches the full preset object, with values for the dirty
+ *  check, keyed by stage ID. The backend persists only the source and name
+ *  beside the chain (see EffectStage.preset), so after a restart the panel
+ *  resolves values from its loaded preset list. A stage that leaves the
+ *  chain is pruned. */
 export const appliedPresets = writable<Record<string, EffectPreset>>({});
 
 /** pruneAppliedPresets drops labels for stages that are no longer in the chain. */

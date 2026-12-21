@@ -37,6 +37,16 @@ export interface AppSettings {
 }
 
 /**
+ * AppliedPreset is the preset selection last applied to one stage. It is
+ * persisted beside the effect chain so the label survives a restart even
+ * though the curve already does.
+ */
+export interface AppliedPreset {
+    "source": string;
+    "name": string;
+}
+
+/**
  * CodecOption pairs a decoder registry key with its display label.
  */
 export interface CodecOption {
@@ -146,6 +156,8 @@ export interface EffectStageInfo {
     "impl": string;
     "label": string;
     "bypassed": boolean;
+    "presetSource"?: string;
+    "presetName"?: string;
     "schema": EffectParamInfo[] | null;
     "values": { [_ in string]?: any } | null;
     "meters": { [_ in string]?: number } | null;
@@ -520,6 +532,11 @@ export interface SessionState {
      * Decode effect stages separately so an incompatible plugin cannot reset other preferences.
      */
     "effects"?: json$0.RawMessage;
+
+    /**
+     * AppliedPresets joins each stage ID to the preset last applied to it.
+     */
+    "appliedPresets"?: { [_ in string]?: AppliedPreset } | null;
 
     /**
      * UpdateSkippedVersion is the nightly version the user chose to skip,

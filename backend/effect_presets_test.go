@@ -278,3 +278,19 @@ func TestLoadPresetUnknownSource(t *testing.T) {
 		t.Fatal("loadPreset accepted an unknown source")
 	}
 }
+
+func TestPresetFolderURL(t *testing.T) {
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{`C:\Users\Test User\molow\presets\equalizer`, "file:///C:/Users/Test%20User/molow/presets/equalizer"},
+		{`/home/test user/molow/presets/equalizer`, "file:///home/test%20user/molow/presets/equalizer"},
+		{`\\server\share\presets\equalizer`, "file://server/share/presets/equalizer"},
+	}
+	for _, tt := range tests {
+		if got := presetFolderURL(tt.in); got != tt.want {
+			t.Errorf("presetFolderURL(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}

@@ -1870,6 +1870,12 @@ func (s *PlayerService) saveStateNow() {
 	if len(s.state.Pins) > 0 {
 		snapshot.Pins = append([]Pin(nil), s.state.Pins...)
 	}
+	if len(s.state.AppliedPresets) > 0 {
+		snapshot.AppliedPresets = make(map[string]AppliedPreset, len(s.state.AppliedPresets))
+		for id, ap := range s.state.AppliedPresets {
+			snapshot.AppliedPresets[id] = ap
+		}
+	}
 	s.stateMu.Unlock()
 
 	if err := saveSessionState(snapshot); err != nil {

@@ -68,16 +68,18 @@ type EffectVisualInfo struct {
 
 // EffectStageInfo is one stage in the chain.
 type EffectStageInfo struct {
-	ID       string              `json:"id"`
-	Kind     string              `json:"kind"`
-	Impl     string              `json:"impl"`
-	Label    string              `json:"label"`
-	Bypassed bool                `json:"bypassed"`
-	Schema   []EffectParamInfo   `json:"schema"`
-	Values   map[string]any      `json:"values"`
-	Meters   map[string]float32  `json:"meters"`
-	Readings []EffectReadingInfo `json:"readings"`
-	Visuals  []EffectVisualInfo  `json:"visuals"`
+	ID           string              `json:"id"`
+	Kind         string              `json:"kind"`
+	Impl         string              `json:"impl"`
+	Label        string              `json:"label"`
+	Bypassed     bool                `json:"bypassed"`
+	PresetSource string              `json:"presetSource,omitempty"`
+	PresetName   string              `json:"presetName,omitempty"`
+	Schema       []EffectParamInfo   `json:"schema"`
+	Values       map[string]any      `json:"values"`
+	Meters       map[string]float32  `json:"meters"`
+	Readings     []EffectReadingInfo `json:"readings"`
+	Visuals      []EffectVisualInfo  `json:"visuals"`
 }
 
 // EffectChainInfo is the whole chain in processing order.
@@ -144,10 +146,22 @@ func (s *PlayerService) EffectChain() (EffectChainInfo, error) {
 		return EffectChainInfo{}, err
 	}
 
+	s.stateMu.Lock()
+	applied := make(map[string]AppliedPreset, len(s.state.AppliedPresets))
+	for id, ap := range s.state.AppliedPresets {
+		applied[id] = ap
+	}
+	s.stateMu.Unlock()
+
 	chain := fx.EffectChain()
 	out := EffectChainInfo{Stages: make([]EffectStageInfo, 0, len(chain.Stages))}
 	for _, st := range chain.Stages {
-		out.Stages = append(out.Stages, effectStageInfo(st))
+		info := effectStageInfo(st)
+		if ap, ok := applied[st.ID]; ok {
+			info.PresetSource = ap.Source
+			info.PresetName = ap.Name
+		}
+		out.Stages = append(out.Stages, info)
 	}
 
 	return out, nil
@@ -189,6 +203,20 @@ func (s *PlayerService) snapshotEffectsLocked() {
 		return
 	} else {
 		s.state.Effects = data
+	}
+	if len(s.state.AppliedPresets) > 0 {
+		keep := make(map[string]bool, len(stages))
+		for _, st := range stages {
+			keep[st.ID] = true
+		}
+		for id := range s.state.AppliedPresets {
+			if !keep[id] {
+				delete(s.state.AppliedPresets, id)
+			}
+		}
+		if len(s.state.AppliedPresets) == 0 {
+			s.state.AppliedPresets = nil
+		}
 	}
 	s.effectsDirty = false
 }

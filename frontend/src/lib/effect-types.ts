@@ -90,6 +90,8 @@ export interface EffectStage {
   impl: string;
   label: string;
   bypassed: boolean;
+  /** Preset last applied to this stage, persisted beside the chain. Null when none is recorded. */
+  preset?: AppliedPresetRef | null;
   /** Includes the three standard params; use isCommonParam to split them. */
   schema: EffectParam[];
   values: Record<string, unknown>;
@@ -119,6 +121,12 @@ export interface EffectPreset {
   name: string;
   source: PresetSource;
   values: Record<string, unknown>;
+}
+
+/** AppliedPresetRef identifies the preset selection persisted on a stage. */
+export interface AppliedPresetRef {
+  source: PresetSource;
+  name: string;
 }
 
 /** The three standard parameters every effect carries. A UI pins these as its

@@ -13,6 +13,14 @@ import (
 // settings.json's version tag plays.
 const stateVersion = 1
 
+// AppliedPreset is the preset selection last applied to one stage. It is
+// persisted beside the effect chain so the label survives a restart even
+// though the curve already does.
+type AppliedPreset struct {
+	Source string `json:"source"`
+	Name   string `json:"name"`
+}
+
 // Pin is one catalogue row the library grid keeps in front. Kind is
 // "album" or "playlist" and ID is the row's stable key inside its library.
 type Pin struct {
@@ -37,6 +45,8 @@ type SessionState struct {
 	AutoMixDisabled bool    `json:"autoMixDisabled"`
 	// Decode effect stages separately so an incompatible plugin cannot reset other preferences.
 	Effects json.RawMessage `json:"effects,omitempty"`
+	// AppliedPresets joins each stage ID to the preset last applied to it.
+	AppliedPresets map[string]AppliedPreset `json:"appliedPresets,omitempty"`
 	// UpdateSkippedVersion is the nightly version the user chose to skip,
 	// and UpdateLastCheckedAt throttles the startup update check.
 	UpdateSkippedVersion string    `json:"updateSkippedVersion"`
@@ -126,6 +136,20 @@ func normalizeSessionState(s SessionState) SessionState {
 	}
 	s.SidebarWidth = clampSidebarWidth(s.SidebarWidth)
 	s.Pins = normalizePins(s.Pins)
+	if len(s.AppliedPresets) > 0 {
+		clean := make(map[string]AppliedPreset, len(s.AppliedPresets))
+		for id, ap := range s.AppliedPresets {
+			if id == "" || ap.Name == "" || (ap.Source != presetSourceBuiltin && ap.Source != presetSourceUser) {
+				continue
+			}
+			clean[id] = ap
+		}
+		if len(clean) == 0 {
+			s.AppliedPresets = nil
+		} else {
+			s.AppliedPresets = clean
+		}
+	}
 
 	// A check timestamp far in the future (hand edit, clock skew) would
 	// throttle checks indefinitely; treat it as never checked.

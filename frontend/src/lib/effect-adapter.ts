@@ -131,6 +131,9 @@ export function toEffectStage(s: WireStageWithTelemetry): EffectStage {
     impl: s.impl,
     label: s.label,
     bypassed: s.bypassed,
+    preset: s.presetName
+      ? { source: s.presetSource === "user" ? "user" : "builtin", name: s.presetName }
+      : null,
     schema: (s.schema ?? []).map(toEffectParam),
     values: s.values ?? {},
     meters,

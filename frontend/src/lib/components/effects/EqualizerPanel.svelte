@@ -56,7 +56,21 @@
   // keyed by stage ID, so switching to another effect and back keeps it, and a
   // remount of this panel does not lose it.
   let presets = $state<EffectPreset[]>([]);
-  const applied = $derived($appliedPresets[stage.id] ?? null);
+  const applied = $derived.by(() => {
+    const stored = $appliedPresets[stage.id] ?? null;
+    const identity = stage.preset ?? (stored ? { source: stored.source, name: stored.name } : null);
+    if (!identity) {
+      return null;
+    }
+    const loaded = presets.find((p) => p.source === identity.source && p.name === identity.name);
+    if (loaded) {
+      return loaded;
+    }
+    if (stored && stored.source === identity.source && stored.name === identity.name) {
+      return stored;
+    }
+    return { source: identity.source, name: identity.name, values: {} };
+  });
   const dirty = $derived(applied !== null && !eqPresetMatches(stage, applied.values));
 
   async function loadPresets() {

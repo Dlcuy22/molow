@@ -98,3 +98,36 @@ func TestEffectEditsSurviveRestart(t *testing.T) {
 		t.Fatalf("removed stages returned: %v", got)
 	}
 }
+
+func TestAppliedPresetSelectionSurvivesRestart(t *testing.T) {
+	isolateConfig(t)
+	s := effectSession(t)
+	id, err := s.AddEffect("equalizer", "equalizer-rbj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ApplyEffectPreset(id, presetSourceBuiltin, "Flat"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ServiceShutdown(); err != nil {
+		t.Fatal(err)
+	}
+
+	next := effectSession(t)
+	chain, err := next.EffectChain()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found *EffectStageInfo
+	for i := range chain.Stages {
+		if chain.Stages[i].ID == id {
+			found = &chain.Stages[i]
+		}
+	}
+	if found == nil {
+		t.Fatalf("stage %s missing after restart: %+v", id, chain.Stages)
+	}
+	if found.PresetSource != presetSourceBuiltin || found.PresetName != "Flat" {
+		t.Fatalf("restored selection = %q/%q, want builtin/Flat", found.PresetSource, found.PresetName)
+	}
+}

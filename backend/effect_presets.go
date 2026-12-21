@@ -163,7 +163,25 @@ func (s *PlayerService) SaveEffectPreset(stageID, name string) (EffectPresetInfo
 		return EffectPresetInfo{}, err
 	}
 
+	s.recordAppliedPreset(stageID, presetSourceUser, f.Name)
+
 	return presetInfo(f, presetSourceUser), nil
+}
+
+// recordAppliedPreset persists one stage's preset selection beside the chain
+// values, so the label survives a restart.
+func (s *PlayerService) recordAppliedPreset(stageID, source, name string) {
+	s.updateSessionState(false, func(st *SessionState) bool {
+		if st.AppliedPresets == nil {
+			st.AppliedPresets = make(map[string]AppliedPreset)
+		}
+		ap := AppliedPreset{Source: source, Name: name}
+		if st.AppliedPresets[stageID] == ap {
+			return false
+		}
+		st.AppliedPresets[stageID] = ap
+		return true
+	})
 }
 
 // ApplyEffectPreset installs a preset on one stage. The bands are set before
@@ -182,7 +200,7 @@ func (s *PlayerService) ApplyEffectPreset(stageID, source, name string) error {
 		return err
 	}
 
-	return s.editEffect(func() error {
+	if err := s.editEffect(func() error {
 		for i, band := range f.Bands {
 			for _, kv := range []struct {
 				key   string
@@ -199,7 +217,12 @@ func (s *PlayerService) ApplyEffectPreset(stageID, source, name string) error {
 		}
 
 		return fx.SetEffectParam(stageID, dsp.EqualizerNumBands, values["num-bands"])
-	})
+	}); err != nil {
+		return err
+	}
+	s.recordAppliedPreset(stageID, source, name)
+
+	return nil
 }
 
 // DeleteEffectPreset removes a user preset. Built-ins are never in the store
@@ -210,7 +233,40 @@ func (s *PlayerService) DeleteEffectPreset(name string) error {
 		return err
 	}
 
-	return store.delete(name)
+	if err := store.delete(name); err != nil {
+		return err
+	}
+	s.updateSessionState(false, func(st *SessionState) bool {
+		changed := false
+		for id, ap := range st.AppliedPresets {
+			if ap.Source == presetSourceUser && ap.Name == name {
+				delete(st.AppliedPresets, id)
+				changed = true
+			}
+		}
+		return changed
+	})
+
+	return nil
+}
+
+// presetFolderURL builds the file URL for dir. Windows paths from
+// filepath.Join carry backslashes and no leading slash, so url.URL escapes
+// the backslashes and drops a slash: the handler on Windows then fails
+// silently. Forward slashes with a leading slash give the form it accepts.
+func presetFolderURL(dir string) string {
+	p := strings.ReplaceAll(dir, `\`, "/")
+	if strings.HasPrefix(p, "//") {
+		host, path, found := strings.Cut(strings.TrimPrefix(p, "//"), "/")
+		if !found {
+			return (&url.URL{Scheme: "file", Host: host, Path: "/"}).String()
+		}
+		return (&url.URL{Scheme: "file", Host: host, Path: "/" + path}).String()
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	return (&url.URL{Scheme: "file", Path: p}).String()
 }
 
 // OpenEffectPresetFolder creates the preset directory if it does not exist and
@@ -228,7 +284,7 @@ func (s *PlayerService) OpenEffectPresetFolder() error {
 		return fmt.Errorf("no application")
 	}
 
-	return app.Browser.OpenURL((&url.URL{Scheme: "file", Path: store.dir}).String())
+	return app.Browser.OpenURL(presetFolderURL(store.dir))
 }
 
 // presetInfo maps a file to the wire shape.

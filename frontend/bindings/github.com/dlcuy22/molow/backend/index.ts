@@ -9,6 +9,7 @@ export {
 export type {
     ActivityEvent,
     AppSettings,
+    AppliedPreset,
     CodecOption,
     CrossfadeSettings,
     DiscordSettings,

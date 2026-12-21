@@ -143,6 +143,12 @@ describe("EqualizerPanel", () => {
     expect(body).toContain('aria-haspopup="true"');
   });
 
+  it("shows the preset selection restored on the stage", () => {
+    const body = renderPanel(stage({ preset: { source: "builtin", name: "Flat" } }));
+    expect(body).toContain("Flat");
+    expect(body).not.toContain("Choose");
+  });
+
   it("renders a partial schema without throwing", () => {
     const s = stage({
       schema: schema().filter((p) => p.key !== "band3-q"),

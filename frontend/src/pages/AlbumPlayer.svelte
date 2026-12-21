@@ -191,6 +191,8 @@ import { showShuffleToast } from "../lib/shuffle";
   let videoWaiting = $state(false);
   let videoFailed = $state(false);
   let videoDims = $state<{ width: number; height: number } | null>(null);
+  let videoCrop = $state<{ top: number; right: number; bottom: number; left: number } | null>(null);
+  let winSize = $state({ w: 0, h: 0 });
   let snapAtMs = $state(performance.now());
   let lastVideoSeekAtMs = 0;
   let lastVideoSeekTargetSec: number | null = null;
@@ -368,6 +370,7 @@ import { showShuffleToast } from "../lib/shuffle";
     setVideoWaiting(false);
     videoFailed = false;
     videoDims = null;
+    videoCrop = null;
     lastVideoSeekAtMs = 0;
     lastVideoSeekTargetSec = null;
     pendingAudioSeek = false;
@@ -403,6 +406,80 @@ import { showShuffleToast } from "../lib/shuffle";
     videoEl.playbackRate = 1;
     videoEl.currentTime = targetSec;
     setVideoWaiting(true);
+  }
+
+  // Baked letterbox bars survive object-cover because cover fits the whole
+  // frame. Sample the playing frame for near-black edge rows/columns so
+  // theater mode can zoom past them to the actual content.
+  function detectVideoCrop() {
+    const el = videoEl;
+    if (!el || el.readyState < 2 || el.videoWidth === 0 || el.videoHeight === 0) return;
+    const w = 160;
+    const h = Math.max(16, Math.round((w * el.videoHeight) / el.videoWidth));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return;
+    let data: Uint8ClampedArray;
+    try {
+      ctx.drawImage(el, 0, 0, w, h);
+      data = ctx.getImageData(0, 0, w, h).data;
+    } catch {
+      return;
+    }
+    const lum = (i: number) => (data[i] * 2126 + data[i + 1] * 7152 + data[i + 2] * 722) / 10000;
+    const isBar = (vals: number[]) => {
+      let max = 0;
+      let sum = 0;
+      for (const l of vals) {
+        if (l > max) max = l;
+        sum += l;
+      }
+      return max <= 24 && sum / vals.length <= 10;
+    };
+    const rowIsBar = (y: number) => {
+      const vals: number[] = [];
+      for (let x = 0; x < w; x++) vals.push(lum((y * w + x) * 4));
+      return isBar(vals);
+    };
+    const colIsBar = (x: number) => {
+      const vals: number[] = [];
+      for (let y = 0; y < h; y++) vals.push(lum((y * w + x) * 4));
+      return isBar(vals);
+    };
+    let top = 0;
+    while (top < h && rowIsBar(top)) top++;
+    let bottom = 0;
+    while (bottom < h - top && rowIsBar(h - 1 - bottom)) bottom++;
+    let left = 0;
+    while (left < w && colIsBar(left)) left++;
+    let right = 0;
+    while (right < w - left && colIsBar(w - 1 - right)) right++;
+    const vbar = Math.min(top / h, bottom / h);
+    const hbar = Math.min(left / w, right / w);
+    const crop = { top: vbar, bottom: vbar, left: hbar, right: hbar };
+    if (crop.top > 0.4 || crop.bottom > 0.4 || crop.left > 0.4 || crop.right > 0.4) return;
+    if (crop.top + crop.bottom > 0.5 || crop.left + crop.right > 0.5) return;
+    if (crop.top + crop.bottom + crop.left + crop.right < 0.02) return;
+    const prev = videoCrop;
+    const merged = prev
+      ? {
+          top: Math.max(prev.top, crop.top),
+          right: Math.max(prev.right, crop.right),
+          bottom: Math.max(prev.bottom, crop.bottom),
+          left: Math.max(prev.left, crop.left),
+        }
+      : crop;
+    if (
+      !prev ||
+      merged.top !== prev.top ||
+      merged.right !== prev.right ||
+      merged.bottom !== prev.bottom ||
+      merged.left !== prev.left
+    ) {
+      videoCrop = merged;
+    }
   }
 
   function syncVideo() {
@@ -852,6 +929,47 @@ import { showShuffleToast } from "../lib/shuffle";
     $appSettings.playback.noLyricsBehaviour === "center" && !showSpinner && lines.length === 0,
   );
   const mvDissolve = $derived(inlineVideo && immersiveTheaterMv && !centerForNoLyrics);
+  const videoTransform = $derived.by(() => {
+    if (!mvDissolve || !videoCrop || !videoDims || !winSize.w) return undefined;
+    const W = videoDims.width;
+    const H = videoDims.height;
+    const Bw = 0.475 * winSize.w;
+    const Bh = Math.min(Bw, 0.63 * winSize.h);
+    if (!W || !H || !Bw || !Bh) return undefined;
+    const cw = W * (1 - videoCrop.left - videoCrop.right);
+    const ch = H * (1 - videoCrop.top - videoCrop.bottom);
+    if (cw <= 0 || ch <= 0) return undefined;
+    const frameScale = Math.max(Bw / W, Bh / H);
+    const contentScale = Math.max(Bw / cw, Bh / ch);
+    const k = contentScale / frameScale;
+    if (k <= 1.01) return undefined;
+    const cx = (1 + videoCrop.left - videoCrop.right) / 2;
+    const cy = (1 + videoCrop.top - videoCrop.bottom) / 2;
+    const tx = -k * (cx - 0.5) * (W * frameScale);
+    const ty = -k * (cy - 0.5) * (H * frameScale);
+    return `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${k.toFixed(4)})`;
+  });
+
+  $effect(() => {
+    const el = videoEl;
+    if (el) el.style.transform = videoTransform ?? "";
+  });
+
+  $effect(() => {
+    const update = () => {
+      winSize = { w: innerWidth, h: innerHeight };
+    };
+    update();
+    addEventListener("resize", update);
+    return () => removeEventListener("resize", update);
+  });
+
+  $effect(() => {
+    if (!mvDissolve || !videoActive) return;
+    detectVideoCrop();
+    const id = setInterval(detectVideoCrop, 4000);
+    return () => clearInterval(id);
+  });
   // dissolveWasActive stays set through fullscreen because mvDissolve turns
   // false there. The FLIP math assumes a 16:9 inline box, so a toggle that
   // starts or ends in dissolve mode skips the animation.

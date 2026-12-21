@@ -295,6 +295,7 @@ func TestYTMSeamlessReopenStartsAtFrameZero(t *testing.T) {
 }
 
 func TestYTMSeamlessRecoversFromARefusedStream(t *testing.T) {
+	shrinkRefusedWaits(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/refused" {
 			w.WriteHeader(http.StatusForbidden)
@@ -306,14 +307,15 @@ func TestYTMSeamlessRecoversFromARefusedStream(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	var rotations atomic.Int32
+	var rotations, resolves atomic.Int32
 	p := &ytmProvider{
 		index:    newYTMIndex(),
 		http:     srv.Client(),
 		seamless: true,
 		resolve: func(context.Context, string) (*ytm.Streams, error) {
-			// The retry resolves after the rotation, so the URL is the one the
-			// server serves.
+			resolves.Add(1)
+			// Only the retry after the rotation mints the URL the server serves;
+			// the same-visitor retries before it are refused again.
 			if rotations.Load() == 0 {
 				return ytmStreams(srv.URL+"/refused", time.Now().Add(time.Hour)), nil
 			}
@@ -338,6 +340,9 @@ func TestYTMSeamlessRecoversFromARefusedStream(t *testing.T) {
 	}
 	if got := rotations.Load(); got != 1 {
 		t.Fatalf("session rotations = %d, want 1", got)
+	}
+	if got := resolves.Load(); got != 4 {
+		t.Fatalf("resolve calls = %d, want 4 (first, two same-visitor retries, one after the rotation)", got)
 	}
 }
 

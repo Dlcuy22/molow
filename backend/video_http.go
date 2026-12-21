@@ -502,7 +502,7 @@ func (s *PlayerService) proxyVideoChunkedWithCap(w http.ResponseWriter, r *http.
 		}
 
 		var resp *http.Response
-		for attempt := range 2 {
+		for attempt := range len(ytmRefusedWaits) + 1 {
 			req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, vf.URL, nil)
 			if err != nil {
 				if !headerWritten {
@@ -520,12 +520,17 @@ func (s *PlayerService) proxyVideoChunkedWithCap(w http.ResponseWriter, r *http.
 				return err
 			}
 
-			if resp.StatusCode == http.StatusForbidden && attempt == 0 && !headerWritten {
+			if resp.StatusCode == http.StatusForbidden && attempt < len(ytmRefusedWaits) && !headerWritten {
 				resp.Body.Close()
-				s.logger().Info("video: refreshing expired url", "videoID", videoID, "maxHeight", maxHeight)
+				s.logger().Info("video: stream refused, refreshing url", "videoID", videoID, "maxHeight", maxHeight, "attempt", attempt+1)
+				if werr := s.ytmProv.prepareRefusedVideoRetry(r.Context(), attempt); werr != nil {
+					http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
+					return werr
+				}
 				s.videoCacheStore().delete(videoCacheKey{videoID: videoID, maxHeight: maxHeight})
 				if refreshed, rerr := s.resolveVideoFormat(r.Context(), ref, videoID, maxHeight); rerr == nil {
 					vf = refreshed
+					s.ytmProv.noteRefusedRecovered()
 					continue
 				}
 				http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
@@ -535,6 +540,9 @@ func (s *PlayerService) proxyVideoChunkedWithCap(w http.ResponseWriter, r *http.
 		}
 
 		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
+			if resp.StatusCode == http.StatusForbidden {
+				s.ytmProv.noteRefusedExhausted()
+			}
 			s.logger().Info("video: upstream status", "videoID", videoID, "status", resp.StatusCode, "range", fmt.Sprintf("bytes=%d-%d", cur, chunkEnd))
 			resp.Body.Close()
 			if !headerWritten {
@@ -571,7 +579,7 @@ func (s *PlayerService) proxyVideoSingle(w http.ResponseWriter, r *http.Request,
 		httpClient = http.DefaultClient
 	}
 
-	for attempt := range 2 {
+	for attempt := range len(ytmRefusedWaits) + 1 {
 		req, err := http.NewRequestWithContext(r.Context(), r.Method, vf.URL, nil)
 		if err != nil {
 			http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
@@ -595,18 +603,26 @@ func (s *PlayerService) proxyVideoSingle(w http.ResponseWriter, r *http.Request,
 			return err
 		}
 
-		if resp.StatusCode == http.StatusForbidden && attempt == 0 {
+		if resp.StatusCode == http.StatusForbidden && attempt < len(ytmRefusedWaits) {
 			resp.Body.Close()
-			s.logger().Info("video: refreshing expired url", "videoID", videoID, "maxHeight", maxHeight)
+			s.logger().Info("video: stream refused, refreshing url", "videoID", videoID, "maxHeight", maxHeight, "attempt", attempt+1)
+			if werr := s.ytmProv.prepareRefusedVideoRetry(r.Context(), attempt); werr != nil {
+				http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
+				return werr
+			}
 			s.videoCacheStore().delete(videoCacheKey{videoID: videoID, maxHeight: maxHeight})
 			if refreshed, rerr := s.resolveVideoFormat(r.Context(), ref, videoID, maxHeight); rerr == nil {
 				vf = refreshed
+				s.ytmProv.noteRefusedRecovered()
 				continue
 			}
 			http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
 			return errors.New("ytm: video url forbidden after refresh")
 		}
 		if resp.StatusCode >= http.StatusBadRequest {
+			if resp.StatusCode == http.StatusForbidden {
+				s.ytmProv.noteRefusedExhausted()
+			}
 			s.logger().Info("video: upstream status", "videoID", videoID, "status", resp.StatusCode, "range", req.Header.Get("Range"))
 		}
 

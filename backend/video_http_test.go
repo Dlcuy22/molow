@@ -12,6 +12,7 @@ import (
 )
 
 func TestVideoHTTPProxy(t *testing.T) {
+	shrinkRefusedWaits(t)
 	const payload = "0123456789abcdef"
 
 	var lastRange atomic.Value
@@ -106,6 +107,72 @@ func TestVideoHTTPProxy(t *testing.T) {
 	handler.ServeHTTP(recOff, httptest.NewRequest(http.MethodGet, "/video/ytm:BFSmN6fQ_04?q=off", nil))
 	if recOff.Code != http.StatusNotFound {
 		t.Fatalf("off status = %d, want 404", recOff.Code)
+	}
+}
+
+// TestVideoHTTPProxyRotatesAfterRefusedRefreshes pins the paced recovery:
+// only the rotated session's URL serves, without a restart.
+func TestVideoHTTPProxyRotatesAfterRefusedRefreshes(t *testing.T) {
+	shrinkRefusedWaits(t)
+	const payload = "0123456789abcdef"
+
+	mediaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("stale") == "1" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "video/mp4")
+		w.Header().Set("Content-Range", "bytes 0-15/16")
+		w.Header().Set("Content-Length", "16")
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write([]byte(payload))
+	}))
+	defer mediaSrv.Close()
+
+	var rotated atomic.Bool
+	var rotations, resolveCalls atomic.Int32
+	svc := &PlayerService{
+		ytmProv: &ytmProvider{
+			http: mediaSrv.Client(),
+			rotate: func() {
+				rotations.Add(1)
+				rotated.Store(true)
+			},
+			resolveVideo: func(_ context.Context, songID string, _ ytm.StreamOptions) (*ytm.Streams, error) {
+				resolveCalls.Add(1)
+				u := mediaSrv.URL + "/stream?stale=1"
+				if rotated.Load() {
+					u = mediaSrv.URL + "/stream"
+				}
+				return &ytm.Streams{
+					VideoID: songID,
+					VideoFormats: []ytm.VideoFormat{{
+						Itag:     135,
+						MimeType: `video/mp4; codecs="avc1.4d401e"`,
+						Codec:    "avc1",
+						Width:    854,
+						Height:   480,
+						URL:      u,
+					}},
+				}, nil
+			},
+		},
+	}
+	handler := svc.assetMiddleware()(http.NotFoundHandler())
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/video/ytm:BFSmN6fQ_04?q=480p", nil))
+	if rec.Code != http.StatusPartialContent {
+		t.Fatalf("status = %d, want 206", rec.Code)
+	}
+	if rec.Body.String() != payload {
+		t.Fatalf("body = %q, want %q", rec.Body.String(), payload)
+	}
+	if got := rotations.Load(); got != 1 {
+		t.Fatalf("session rotations = %d, want 1", got)
+	}
+	if got := resolveCalls.Load(); got != 4 {
+		t.Fatalf("resolveCalls = %d, want 4 (initial, two same-visitor refreshes, one after rotation)", got)
 	}
 }
 

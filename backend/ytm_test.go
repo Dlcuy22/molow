@@ -180,12 +180,20 @@ func TestYTMProviderReResolvesExpiredURL(t *testing.T) {
 	}
 }
 
+// shrinkRefusedWaits keeps refusal-retry tests off the real backoff clock.
+func shrinkRefusedWaits(t *testing.T) {
+	t.Helper()
+	waits, cooldown := ytmRefusedWaits, ytmRefusedCooldown
+	ytmRefusedWaits = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	ytmRefusedCooldown = 5 * time.Millisecond
+	t.Cleanup(func() { ytmRefusedWaits, ytmRefusedCooldown = waits, cooldown })
+}
+
 // TestYTMProviderRecoversFromARefusedStream pins the reason a 403 is not fatal:
-// the refusal belongs to the visitor that minted the URL, so one session
-// rotation and one retry turn it into a working track without an app restart.
+// the first retry re-resolves under the same visitor and the track plays, so
+// no session rotation (and no app restart) is needed for a one-off refusal.
 func TestYTMProviderRecoversFromARefusedStream(t *testing.T) {
-	// The same media path refuses the first URL and serves the second, which is
-	// how a rotated URL behaves after the visitor changes.
+	shrinkRefusedWaits(t)
 	var refused, served atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/refused" {
@@ -206,7 +214,7 @@ func TestYTMProviderRecoversFromARefusedStream(t *testing.T) {
 		index: newYTMIndex(),
 		http:  srv.Client(),
 		resolve: func(context.Context, string) (*ytm.Streams, error) {
-			// The first URL is the refused one; a fresh session mints the other.
+			// The first URL is the refused one; the retry mints the other.
 			if resolves.Add(1) == 1 {
 				return ytmStreams(srv.URL+"/refused", time.Now().Add(time.Hour)), nil
 			}
@@ -232,18 +240,19 @@ func TestYTMProviderRecoversFromARefusedStream(t *testing.T) {
 	if !refused.Load() || !served.Load() {
 		t.Fatalf("refused = %v, served = %v; want one of each", refused.Load(), served.Load())
 	}
-	if got := rotations.Load(); got != 1 {
-		t.Fatalf("session rotations = %d, want 1", got)
+	if got := rotations.Load(); got != 0 {
+		t.Fatalf("session rotations = %d, want 0 (same-visitor retry served it)", got)
 	}
 	if got := resolves.Load(); got != 2 {
 		t.Fatalf("resolve calls = %d, want 2 (the first, then the retry)", got)
 	}
 }
 
-// TestYTMProviderKeepsTheSessionWhenTheRetryIsAlsoRefused checks the bound: one
-// rotation per stream, so a persistent refusal fails the track instead of
-// spinning through visitors.
-func TestYTMProviderKeepsTheSessionAfterOneRetry(t *testing.T) {
+// TestYTMProviderKeepsTheSessionAfterRefusedRetries checks the bound: paced
+// retries with one rotation on the last attempt, so a persistent refusal
+// fails the track instead of spinning through visitors.
+func TestYTMProviderKeepsTheSessionAfterRefusedRetries(t *testing.T) {
+	shrinkRefusedWaits(t)
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
@@ -271,8 +280,41 @@ func TestYTMProviderKeepsTheSessionAfterOneRetry(t *testing.T) {
 	if got := rotations.Load(); got != 1 {
 		t.Fatalf("session rotations = %d, want exactly 1", got)
 	}
-	if got := hits.Load(); got != 2 {
-		t.Fatalf("media requests = %d, want 2 (the first and one retry)", got)
+	if got := hits.Load(); got != 4 {
+		t.Fatalf("media requests = %d, want 4 (the first, two same-visitor retries, one rotated retry)", got)
+	}
+}
+
+// TestRefusedRecoveryIsSharedAcrossDownloads pins the generation sharing: a
+// download refused on a URL minted before another download's recovery reuses
+// that recovery (a plain re-resolve, no wait, no second rotation).
+func TestRefusedRecoveryIsSharedAcrossDownloads(t *testing.T) {
+	shrinkRefusedWaits(t)
+	var rotations, renews atomic.Int32
+	p := &ytmProvider{rotate: func() { rotations.Add(1) }}
+	renew := func() (string, time.Time, error) {
+		if renews.Add(1) == 1 {
+			return "first", time.Now().Add(time.Hour), nil
+		}
+
+		return "second", time.Now().Add(time.Hour), nil
+	}
+
+	seen := p.refuseGeneration()
+	last := len(ytmRefusedWaits) - 1
+	first, _, err := p.recoverRefusedAttempt(context.Background(), nil, seen, last, renew)
+	if err != nil {
+		t.Fatalf("first recovery: %v", err)
+	}
+	second, _, err := p.recoverRefusedAttempt(context.Background(), nil, seen, last, renew)
+	if err != nil {
+		t.Fatalf("shared recovery: %v", err)
+	}
+	if first != "first" || second != "second" {
+		t.Fatalf("urls = %q, %q, want first then a re-resolve", first, second)
+	}
+	if got := rotations.Load(); got != 1 {
+		t.Fatalf("session rotations = %d, want 1 (the stale generation must not rotate again)", got)
 	}
 }
 

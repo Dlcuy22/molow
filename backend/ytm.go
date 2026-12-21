@@ -487,6 +487,12 @@ type ytmProvider struct {
 	// test can drive the recovery without a client.
 	rotate func()
 
+	// refuseMu serializes refusal recovery across downloads. refuseGen
+	// counts recoveries and refuseUntil holds the shared cooldown.
+	refuseMu    sync.Mutex
+	refuseGen   uint64
+	refuseUntil time.Time
+
 	// catalogTrack resolves metadata and cached CoverID from the SQLite library
 	// when the in-memory index does not have the track yet (e.g. after restart).
 	catalogTrack func(ref string) (ytmTrack, bool)
@@ -1714,10 +1720,17 @@ func thumbCandidates(url string) []string {
 	return []string{base + "maxresdefault.jpg" + tail, base + "sddefault.jpg" + tail, url}
 }
 
-// errYTMRefused marks a media request the host answered with 403. The refusal
-// belongs to the anonymous visitor that minted the URL, so the only retry that
-// helps is a new session and a fresh URL, never the same request again.
+// errYTMRefused marks a media request the host answered with 403, which
+// usually succeeds on a paced retry under the same visitor.
 var errYTMRefused = errors.New("ytm: media request refused")
+
+// ytmRefusedWaits paces retries after a media 403. The last attempt rotates
+// the session, because a fresh visitor asked for at once is refused as often.
+var ytmRefusedWaits = []time.Duration{500 * time.Millisecond, 1500 * time.Millisecond, 3 * time.Second}
+
+// ytmRefusedCooldown is the shared pause after a download exhausts its
+// retries, so queued tracks wait once instead of each hammering the host.
+var ytmRefusedCooldown = 30 * time.Second
 
 // fetch reads one small URL whole into memory through a single ranged GET,
 // bounded by limit and ytmHTTPTimeout.
@@ -1764,7 +1777,8 @@ func (p *ytmProvider) download(
 
 	var offset int64
 	total := contentLen
-	rotated := false
+	refusedAttempts := 0
+	refuseGen := p.refuseGeneration()
 	retries := 0
 	chunkSize := p.chunkSize()
 	chunk := make([]byte, 64<<10)
@@ -1837,14 +1851,17 @@ func (p *ytmProvider) download(
 			}
 		})
 
-		if errors.Is(err, errYTMRefused) && !rotated && renew != nil {
-			rotated = true
-			nextURL, nextExp, rerr := p.recoverRefused(renew)
+		if errors.Is(err, errYTMRefused) && renew != nil && refusedAttempts < len(ytmRefusedWaits) {
+			attempt := refusedAttempts
+			refusedAttempts++
+			p.logger().Debug("ytm: stream refused, retrying", "attempt", attempt+1)
+			nextURL, nextExp, rerr := p.recoverRefusedAttempt(parent, stop, refuseGen, attempt, renew)
 			if rerr != nil {
 				return rerr
 			}
 			url = nextURL
 			expires = nextExp
+			refuseGen = p.refuseGeneration()
 
 			continue
 		}
@@ -1864,6 +1881,10 @@ func (p *ytmProvider) download(
 				}
 
 				continue
+			}
+
+			if errors.Is(err, errYTMRefused) {
+				p.noteRefusedExhausted()
 			}
 
 			return err
@@ -1938,17 +1959,120 @@ func parseContentRange(hdr string) (start, end, total int64, ok bool) {
 	return s, e, total, true
 }
 
-// recoverRefused answers a refused stream with the change that can help: a new
-// anonymous session, so the next resolve mints a URL under a visitor YouTube has
-// not refused. renew swaps the signed URL. This is what restarting the app did,
-// without the restart.
-func (p *ytmProvider) recoverRefused(renew func() (string, time.Time, error)) (string, time.Time, error) {
+// refuseGeneration returns the recovery counter a download snapshots on entry.
+func (p *ytmProvider) refuseGeneration() uint64 {
+	p.refuseMu.Lock()
+	defer p.refuseMu.Unlock()
+
+	return p.refuseGen
+}
+
+// noteRefusedExhausted starts the shared cooldown after a download gives up.
+func (p *ytmProvider) noteRefusedExhausted() {
+	p.refuseMu.Lock()
+	defer p.refuseMu.Unlock()
+
+	p.refuseUntil = time.Now().Add(ytmRefusedCooldown)
+}
+
+// noteRefusedRecovered records a completed recovery for other downloads.
+func (p *ytmProvider) noteRefusedRecovered() {
+	p.refuseMu.Lock()
+	defer p.refuseMu.Unlock()
+
+	p.refuseGen++
+}
+
+// rotatePublicClient swaps the anonymous session. Callers hold refuseMu when
+// the swap is part of a recovery sequence.
+func (p *ytmProvider) rotatePublicClient() {
 	p.logger().Warn("ytm: stream refused, starting a new session")
 	if p.rotate != nil {
 		p.rotate()
 	}
+}
 
-	return renew()
+// waitRefusedSleep sleeps for d unless the parent ends or stop closes first.
+func waitRefusedSleep(parent context.Context, stop <-chan struct{}, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-parent.Done():
+		return parent.Err()
+	case <-stop:
+		return context.Canceled
+	case <-t.C:
+		return nil
+	}
+}
+
+// refusedWaitLocked returns the attempt wait, stretched over a running
+// cooldown it consumes. Caller holds refuseMu.
+func (p *ytmProvider) refusedWaitLocked(attempt int) time.Duration {
+	wait := ytmRefusedWaits[attempt]
+	if !p.refuseUntil.IsZero() {
+		if rem := time.Until(p.refuseUntil); rem > wait {
+			wait = rem
+		}
+		p.refuseUntil = time.Time{}
+	}
+
+	return wait
+}
+
+// paceRefusedRetryLocked waits out the attempt backoff and rotates the
+// session on the last attempt. Caller holds refuseMu.
+func (p *ytmProvider) paceRefusedRetryLocked(parent context.Context, stop <-chan struct{}, attempt int) error {
+	if err := waitRefusedSleep(parent, stop, p.refusedWaitLocked(attempt)); err != nil {
+		return err
+	}
+	if attempt == len(ytmRefusedWaits)-1 {
+		p.rotatePublicClient()
+	}
+
+	return nil
+}
+
+// recoverRefusedAttempt answers one refused chunk under refuseMu. A stale
+// seenGen only re-resolves, because another download already recovered.
+func (p *ytmProvider) recoverRefusedAttempt(
+	parent context.Context,
+	stop <-chan struct{},
+	seenGen uint64,
+	attempt int,
+	renew func() (string, time.Time, error),
+) (string, time.Time, error) {
+	p.refuseMu.Lock()
+	defer p.refuseMu.Unlock()
+
+	if p.refuseGen != seenGen {
+		if !p.refuseUntil.IsZero() {
+			if err := waitRefusedSleep(parent, stop, p.refusedWaitLocked(attempt)); err != nil {
+				return "", time.Time{}, err
+			}
+		}
+
+		return renew()
+	}
+	if err := p.paceRefusedRetryLocked(parent, stop, attempt); err != nil {
+		return "", time.Time{}, err
+	}
+	url, expires, err := renew()
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	p.refuseGen++
+
+	return url, expires, nil
+}
+
+// prepareRefusedVideoRetry paces a video refresh after a 403 like audio
+// retries do. The caller re-resolves and reports success afterwards.
+func (p *ytmProvider) prepareRefusedVideoRetry(ctx context.Context, attempt int) error {
+	p.refuseMu.Lock()
+	defer p.refuseMu.Unlock()
+
+	return p.paceRefusedRetryLocked(ctx, nil, attempt)
 }
 
 // doRange issues one ranged GET bounded by timeout and stop, handing the live

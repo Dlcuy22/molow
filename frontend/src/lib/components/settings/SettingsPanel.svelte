@@ -384,6 +384,45 @@
     });
   }
 
+  function setImmersiveTheaterMv(enabled: boolean) {
+    commands.setAppSettings({
+      ...$appSettings,
+      playback: { ...$appSettings.playback, immersiveTheaterMv: enabled },
+    });
+  }
+
+  function setImmersiveBackdropBlurStyle(style: string) {
+    commands.setAppSettings({
+      ...$appSettings,
+      playback: {
+        ...$appSettings.playback,
+        immersiveBackdropBlurStyle: style === "glass" ? "glass" : "normal",
+      },
+    });
+  }
+
+  function setImmersiveBackdropResolution(resolution: string) {
+    const allowed = ["16", "32", "64", "128", "256", "source"];
+    commands.setAppSettings({
+      ...$appSettings,
+      playback: {
+        ...$appSettings.playback,
+        immersiveBackdropResolution: allowed.includes(resolution) ? resolution : "64",
+      },
+    });
+  }
+
+  function setImmersiveBackdropFrameRate(frameRate: string) {
+    const allowed = ["4", "8", "16", "30", "source"];
+    commands.setAppSettings({
+      ...$appSettings,
+      playback: {
+        ...$appSettings.playback,
+        immersiveBackdropFrameRate: allowed.includes(frameRate) ? frameRate : "30",
+      },
+    });
+  }
+
   // setLyrics updates one field of the lyric-provider group: a toggle, the
   // save location, or the YouTube Music cache folder.
   function setLyrics(patch: Partial<LyricsSettings>) {
@@ -1447,6 +1486,86 @@
                         { value: "google", label: "Google Translate" },
                       ]}
                       onchange={(v) => setLyrics({ translationProvider: v })}
+                    />
+                  {/snippet}
+                </SettingRow>
+              </div>
+            </SettingGroup>
+
+            <SettingGroup label="Experimental" description={null}>
+              <div class="divide-y divide-line">
+                <SettingRow
+                  label="Immersive theater MV"
+                  description="Experimental feature, it's heavy."
+                >
+                  {#snippet control()}
+                    <Switch
+                      checked={$appSettings.playback.immersiveTheaterMv ?? false}
+                      label="Immersive theater mv"
+                      onchange={(on) => setImmersiveTheaterMv(on)}
+                    />
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow
+                  label="Immersive Backdrop blur style"
+                  description="Glass version is heavier than normal"
+                >
+                  {#snippet control()}
+                    <Picker
+                      label={null}
+                      ariaLabel="Immersive blur style"
+                      value={$appSettings.playback.immersiveBackdropBlurStyle === "glass" ? "glass" : "normal"}
+                      options={[
+                        { value: "normal", label: "Normal" },
+                        { value: "glass", label: "Glass" },
+                      ]}
+                      onchange={(v) => setImmersiveBackdropBlurStyle(v)}
+                    />
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow label="Immersive Backdrop resolution" description={null}>
+                  {#snippet control()}
+                    <Picker
+                      label={null}
+                      ariaLabel="Immersive Backdrop resolution"
+                      value={["16", "32", "64", "128", "256", "source"].includes(
+                        $appSettings.playback.immersiveBackdropResolution,
+                      )
+                        ? $appSettings.playback.immersiveBackdropResolution
+                        : "64"}
+                      options={[
+                        { value: "16", label: "16" },
+                        { value: "32", label: "32" },
+                        { value: "64", label: "64" },
+                        { value: "128", label: "128" },
+                        { value: "256", label: "256" },
+                        { value: "source", label: "Source" },
+                      ]}
+                      onchange={(v) => setImmersiveBackdropResolution(v)}
+                    />
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow label="Immersive Backdrop frame rate" description={null}>
+                  {#snippet control()}
+                    <Picker
+                      label={null}
+                      ariaLabel="Immersive Backdrop frame rate"
+                      value={["4", "8", "16", "30", "source"].includes(
+                        $appSettings.playback.immersiveBackdropFrameRate,
+                      )
+                        ? $appSettings.playback.immersiveBackdropFrameRate
+                        : "30"}
+                      options={[
+                        { value: "4", label: "4" },
+                        { value: "8", label: "8" },
+                        { value: "16", label: "16" },
+                        { value: "30", label: "30" },
+                        { value: "source", label: "Source" },
+                      ]}
+                      onchange={(v) => setImmersiveBackdropFrameRate(v)}
                     />
                   {/snippet}
                 </SettingRow>

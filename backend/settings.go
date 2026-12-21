@@ -42,10 +42,22 @@ type PlaybackSettings struct {
 	QueueCoverBarsAccuracy   string            `json:"queueCoverBarsAccuracy"`
 	DisableEffectsLevelMeter bool              `json:"disableEffectsLevelMeter"`
 	VideoQuality             string            `json:"videoQuality"`
-	VolumeStepAcceleration   bool              `json:"volumeStepAcceleration"`
-	VolumeStep               int               `json:"volumeStep"`
-	VolumeAccelRampMs        int               `json:"volumeAccelRampMs"`
-	Lyrics                   LyricsSettings    `json:"lyrics"`
+	// ImmersiveTheaterMv enables the experimental full-column MV layout and
+	// live backdrop in the player. Off by default.
+	ImmersiveTheaterMv bool `json:"immersiveTheaterMv"`
+	// ImmersiveBackdropBlurStyle is "normal" or "glass" for the immersive
+	// theater MV backdrop. Glass layers a backdrop blur over the copy.
+	ImmersiveBackdropBlurStyle string `json:"immersiveBackdropBlurStyle"`
+	// ImmersiveBackdropResolution is the square sample edge in pixels, or
+	// "source" to keep the smaller side of the video frame.
+	ImmersiveBackdropResolution string `json:"immersiveBackdropResolution"`
+	// ImmersiveBackdropFrameRate is how often the immersive theater MV
+	// backdrop samples a frame, in frames per second, or "source".
+	ImmersiveBackdropFrameRate string         `json:"immersiveBackdropFrameRate"`
+	VolumeStepAcceleration     bool           `json:"volumeStepAcceleration"`
+	VolumeStep                 int            `json:"volumeStep"`
+	VolumeAccelRampMs          int            `json:"volumeAccelRampMs"`
+	Lyrics                     LyricsSettings `json:"lyrics"`
 	// PauseListenHistory stops local play recording, upstream history
 	// import, and playback sharing to YouTube Music.
 	PauseListenHistory bool `json:"pauseListenHistory"`
@@ -127,20 +139,23 @@ func defaultAppSettings() AppSettings {
 				DurationMs:    molo.DefaultCrossfadeMs,
 				SkipSameAlbum: true,
 			},
-			Repeat:                   "off",
-			PlayPauseStyle:           "simple",
-			DockStyle:                "large",
-			DockProgressAnimation:    "step",
-			NoLyricsBehaviour:        "center",
-			PlayerToolsVisibility:    "stay",
-			QueueCoverBars:           true,
-			QueueCoverBarsAccuracy:   "partial",
-			DisableEffectsLevelMeter: true,
-			VideoQuality:             "480p",
-			VolumeStepAcceleration:   true,
-			VolumeStep:               defaultVolumeStep,
-			VolumeAccelRampMs:        defaultVolumeAccelRampMs,
-			Lyrics:                   defaultLyricsSettings(),
+			Repeat:                      "off",
+			PlayPauseStyle:              "simple",
+			DockStyle:                   "large",
+			DockProgressAnimation:       "step",
+			NoLyricsBehaviour:           "center",
+			PlayerToolsVisibility:       "stay",
+			QueueCoverBars:              true,
+			QueueCoverBarsAccuracy:      "partial",
+			DisableEffectsLevelMeter:    true,
+			VideoQuality:                "480p",
+			ImmersiveBackdropBlurStyle:  "normal",
+			ImmersiveBackdropResolution: "64",
+			ImmersiveBackdropFrameRate:  "30",
+			VolumeStepAcceleration:      true,
+			VolumeStep:                  defaultVolumeStep,
+			VolumeAccelRampMs:           defaultVolumeAccelRampMs,
+			Lyrics:                      defaultLyricsSettings(),
 		},
 		Stream: StreamSettings{
 			TrackCacheMaxMB:      defaultTrackCacheMaxMB,
@@ -291,6 +306,9 @@ func normalizeAppSettings(s AppSettings, present *settingsFieldPresence) AppSett
 	s.Playback.QueueCoverBarsAccuracy = oneOf(s.Playback.QueueCoverBarsAccuracy, def.Playback.QueueCoverBarsAccuracy, "partial", "accurate")
 
 	s.Playback.VideoQuality = oneOf(s.Playback.VideoQuality, def.Playback.VideoQuality, "off", "360p", "480p", "720p", "1080p")
+	s.Playback.ImmersiveBackdropBlurStyle = oneOf(s.Playback.ImmersiveBackdropBlurStyle, def.Playback.ImmersiveBackdropBlurStyle, "normal", "glass")
+	s.Playback.ImmersiveBackdropResolution = oneOf(s.Playback.ImmersiveBackdropResolution, def.Playback.ImmersiveBackdropResolution, "16", "32", "64", "128", "256", "source")
+	s.Playback.ImmersiveBackdropFrameRate = oneOf(s.Playback.ImmersiveBackdropFrameRate, def.Playback.ImmersiveBackdropFrameRate, "4", "8", "16", "30", "source")
 
 	if present != nil && !present.playback["volumeStepAcceleration"] {
 		s.Playback.VolumeStepAcceleration = def.Playback.VolumeStepAcceleration

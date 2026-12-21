@@ -357,6 +357,30 @@ export interface PlaybackSettings {
     "queueCoverBarsAccuracy": string;
     "disableEffectsLevelMeter": boolean;
     "videoQuality": string;
+
+    /**
+     * ImmersiveTheaterMv enables the experimental full-column MV layout and
+     * live backdrop in the player. Off by default.
+     */
+    "immersiveTheaterMv": boolean;
+
+    /**
+     * ImmersiveBackdropBlurStyle is "normal" or "glass" for the immersive
+     * theater MV backdrop. Glass layers a backdrop blur over the copy.
+     */
+    "immersiveBackdropBlurStyle": string;
+
+    /**
+     * ImmersiveBackdropResolution is the square sample edge in pixels, or
+     * "source" to keep the smaller side of the video frame.
+     */
+    "immersiveBackdropResolution": string;
+
+    /**
+     * ImmersiveBackdropFrameRate is how often the immersive theater MV
+     * backdrop samples a frame, in frames per second, or "source".
+     */
+    "immersiveBackdropFrameRate": string;
     "volumeStepAcceleration": boolean;
     "volumeStep": number;
     "volumeAccelRampMs": number;

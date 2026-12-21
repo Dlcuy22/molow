@@ -51,6 +51,7 @@ import { showShuffleToast } from "../lib/shuffle";
   import Marquee from "../lib/ui/Marquee.svelte";
   import Spectrum from "../lib/components/Spectrum.svelte";
   import PlayerBackdrop from "../lib/components/PlayerBackdrop.svelte";
+  import VideoBackdrop from "../lib/components/VideoBackdrop.svelte";
   import Cover from "../lib/ui/Cover.svelte";
   import LoadingSpinner from "../lib/ui/LoadingSpinner.svelte";
   import AlbumPlayerTools from "../lib/ui/AlbumPlayerTools.svelte";
@@ -231,6 +232,8 @@ import { showShuffleToast } from "../lib/shuffle";
   let videoFlipAnim: Animation | null = null;
   let cleanupVideoFlip: (() => void) | null = null;
   let stageTxRaf: number | undefined;
+  let dissolveWasActive = false;
+  let dissolveAtToggle = false;
   $effect.pre(() => {
     const nextFs = videoFullscreen;
     if (nextFs === prevVideoFullscreen) return;
@@ -238,6 +241,7 @@ import { showShuffleToast } from "../lib/shuffle";
       cancelAnimationFrame(stageTxRaf);
       stageTxRaf = undefined;
     }
+    dissolveAtToggle = dissolveWasActive;
     prevVideoRect =
       videoEl && videoEl.isConnected && videoEl.videoWidth > 0 && videoEl.videoHeight > 0
         ? videoEl.getBoundingClientRect()
@@ -254,6 +258,8 @@ import { showShuffleToast } from "../lib/shuffle";
     prevVideoFullscreen = nextFs;
     const fromRect = prevVideoRect;
     prevVideoRect = null;
+    const skipDissolveFlip = dissolveAtToggle;
+    dissolveAtToggle = false;
     const stage = stageEl;
     const wrap = videoWrapEl;
     const el = videoEl;
@@ -279,6 +285,7 @@ import { showShuffleToast } from "../lib/shuffle";
     }
 
     if (
+      skipDissolveFlip ||
       !fromRect ||
       !el ||
       !el.isConnected ||
@@ -829,9 +836,34 @@ import { showShuffleToast } from "../lib/shuffle";
     }
     return "0";
   });
+  const immersiveTheaterMv = $derived($appSettings.playback.immersiveTheaterMv ?? false);
+  const immersiveBackdropBlurStyle = $derived(
+    $appSettings.playback.immersiveBackdropBlurStyle === "glass" ? "glass" : "normal",
+  );
+  const immersiveBackdropResolution = $derived(
+    $appSettings.playback.immersiveBackdropResolution ?? "64",
+  );
+  const immersiveBackdropFrameRate = $derived(
+    $appSettings.playback.immersiveBackdropFrameRate ?? "30",
+  );
+  const mvDissolve = $derived(inlineVideo && !centerPlayer && immersiveTheaterMv);
+  // dissolveWasActive stays set through fullscreen because mvDissolve turns
+  // false there. The FLIP math assumes a 16:9 inline box, so a toggle that
+  // starts or ends in dissolve mode skips the animation.
+  $effect(() => {
+    if (mvDissolve) {
+      dissolveWasActive = true;
+    } else if (!videoFullscreen) {
+      dissolveWasActive = false;
+    }
+  });
+
   const stageWidthClass = $derived.by(() => {
     if (videoFullscreen) {
       return "absolute inset-0 z-10";
+    }
+    if (mvDissolve) {
+      return "player-stage absolute left-0 top-0 w-[47.5vw]";
     }
     if (videoActive) {
       if (centerPlayer) {
@@ -1178,12 +1210,23 @@ import { showShuffleToast } from "../lib/shuffle";
   onanimationend={handleSheetAnimationEnd}
   ontransitionend={handleSheetTransitionEnd}
 >
-  {#if bgGenerator === "image" && heldCoverId !== ""}
-    <PlayerBackdrop
-      src={`/art/bg/${heldCoverId}`}
-      active={open && snap.state === "playing" && !videoFullscreen && !$windowMinimized}
-      useShader={bgShader}
-    />
+  {#if bgGenerator === "image" && (heldCoverId !== "" || (immersiveTheaterMv && videoActive && !videoFullscreen))}
+    {#if heldCoverId !== ""}
+      <PlayerBackdrop
+        src={`/art/bg/${heldCoverId}`}
+        active={open && snap.state === "playing" && !videoFullscreen && !$windowMinimized}
+        useShader={bgShader}
+      />
+    {/if}
+    {#if immersiveTheaterMv && videoActive && !videoFullscreen}
+      <VideoBackdrop
+        video={videoEl}
+        active={open && !videoFullscreen && !$windowMinimized}
+        blurStyle={immersiveBackdropBlurStyle}
+        resolution={immersiveBackdropResolution}
+        frameRate={immersiveBackdropFrameRate}
+      />
+    {/if}
     <div
       class="pointer-events-none absolute inset-0"
       style="background: linear-gradient(180deg, rgba(0, 0, 0, 0.18) 0%, rgba(0, 0, 0, 0.62) 100%);"
@@ -1225,7 +1268,11 @@ import { showShuffleToast } from "../lib/shuffle";
   <div
     bind:this={stageEl}
     class={stageWidthClass}
-    style={videoFullscreen ? undefined : `transform: translate3d(${playerStageX}, -50%, 0)`}
+    style={videoFullscreen
+      ? undefined
+      : mvDissolve
+        ? "transform: translate3d(0, 0, 0);"
+        : `transform: translate3d(${playerStageX}, -50%, 0)`}
   >
       {#if !videoActive}
         {#if videoFullscreen}
@@ -1256,11 +1303,18 @@ import { showShuffleToast } from "../lib/shuffle";
               ? "absolute inset-0 overflow-hidden"
               : "pointer-events-none absolute h-px w-px overflow-hidden opacity-0"
             : videoActive
-              ? "group relative mx-auto max-w-full overflow-hidden bg-black/40"
+              ? `group relative ${mvDissolve ? "" : "mx-auto "}max-w-full overflow-hidden ${mvDissolve ? "" : "bg-black/40"}`
               : "pointer-events-none absolute h-px w-px overflow-hidden opacity-0"}
-          style:aspect-ratio={inlineVideo ? videoAspect : undefined}
-          style:width={inlineVideo ? `min(100%, calc(${videoMaxH} * ${videoAspectRatio}))` : undefined}
+          style:aspect-ratio={mvDissolve ? "auto" : inlineVideo ? videoAspect : undefined}
+          style:width={mvDissolve
+            ? "100%"
+            : inlineVideo
+              ? `min(100%, calc(${videoMaxH} * ${videoAspectRatio}))`
+              : undefined}
+          style:height={mvDissolve ? "min(47.5vw, 63vh)" : undefined}
         >
+        <div class={mvDissolve ? "mv-mask-bottom absolute inset-0" : "h-full w-full"}>
+          <div class={mvDissolve ? "mv-mask-right h-full w-full" : "h-full w-full"}>
         {#key videoSrc}
           <video
             bind:this={videoEl}
@@ -1269,7 +1323,7 @@ import { showShuffleToast } from "../lib/shuffle";
             muted
             playsinline
             preload="auto"
-            class="h-full w-full object-contain"
+            class={`h-full w-full ${mvDissolve ? "object-cover" : "object-contain"}`}
             ondblclick={() => {
               if (videoActive) {
                 videoFullscreen = !videoFullscreen;
@@ -1336,6 +1390,8 @@ import { showShuffleToast } from "../lib/shuffle";
             }}
           ></video>
         {/key}
+          </div>
+        </div>
           {#if videoActive && videoWaiting}
             <div
               class="pointer-events-none absolute inset-0 grid place-items-center bg-black/35"
@@ -1361,7 +1417,9 @@ import { showShuffleToast } from "../lib/shuffle";
       <div
         class={videoFullscreen
           ? `video-fs-hud absolute bottom-0 left-0 z-10 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-6 pt-16 pb-5 ${cursorIdle ? 'pointer-events-none opacity-0' : 'opacity-100'}`
-          : ""}
+          : mvDissolve
+            ? "px-6"
+            : ""}
         class:queue-open={videoFullscreen && queueVisible}
       >
       <div class="{videoFullscreen ? '' : 'mt-[clamp(10px,1.2vh,16px)]'} flex items-center gap-2">
@@ -1859,6 +1917,40 @@ import { showShuffleToast } from "../lib/shuffle";
     transition:
       transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
       width 300ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .mv-mask-right {
+    -webkit-mask-image: linear-gradient(
+      to right,
+      #000 0,
+      #000 calc(100% - 280px),
+      rgb(0 0 0 / 0.5) calc(100% - 140px),
+      transparent 100%
+    );
+    mask-image: linear-gradient(
+      to right,
+      #000 0,
+      #000 calc(100% - 280px),
+      rgb(0 0 0 / 0.5) calc(100% - 140px),
+      transparent 100%
+    );
+  }
+
+  .mv-mask-bottom {
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      #000 0,
+      #000 calc(100% - clamp(48px, 10vh, 88px)),
+      rgb(0 0 0 / 0.45) calc(100% - clamp(24px, 5vh, 44px)),
+      transparent 100%
+    );
+    mask-image: linear-gradient(
+      to bottom,
+      #000 0,
+      #000 calc(100% - clamp(48px, 10vh, 88px)),
+      rgb(0 0 0 / 0.45) calc(100% - clamp(24px, 5vh, 44px)),
+      transparent 100%
+    );
   }
 
   .lyrics-pane {

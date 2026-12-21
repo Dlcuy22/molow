@@ -1703,6 +1703,7 @@ import { showShuffleToast } from "../lib/shuffle";
   <div
     class="lyrics-pane absolute inset-y-0 left-[44%] right-0 {lyricsPaneHidden || videoFullscreen ? 'pointer-events-none opacity-0' : 'opacity-100'}"
     class:queue-open={queueVisible}
+    class:mv-open={mvDissolve}
     aria-hidden={lyricsPaneHidden || videoFullscreen}
   >
     <!-- A scroll container: the touch and key handlers exist to detect the
@@ -2092,6 +2093,11 @@ import { showShuffleToast } from "../lib/shuffle";
       opacity 300ms ease-out,
       padding-left var(--queue-duration) var(--queue-enter-ease),
       padding-right var(--queue-duration) var(--queue-enter-ease);
+  }
+
+  .lyrics-pane.mv-open.queue-open {
+    /* Clear the flush-left theater stage, which ends at 47.5vw. */
+    padding-left: calc(3.5vw + 1.5rem);
   }
 
   @media (prefers-reduced-motion: reduce) {

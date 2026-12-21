@@ -9,6 +9,7 @@ import MusicNotesPlusIcon from "phosphor-svelte/lib/MusicNotesPlusIcon";
 import QueueIcon from "phosphor-svelte/lib/QueueIcon";
 import RowsPlusBottomIcon from "phosphor-svelte/lib/RowsPlusBottomIcon";
 import Trash from "phosphor-svelte/lib/Trash";
+import { ytmVideoId } from "../format";
 import { FLAG_LIKEABLE, FLAG_PLAYABLE, MAX_BATCH_LIKES, type Album, type Playlist, type Track } from "../types";
 import type { LibraryAuthStatus } from "../auth";
 import type { MenuItem, MenuTarget } from "./context-menu.svelte";
@@ -152,6 +153,18 @@ function trackItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
   if (!unplayable && /^(ytm|navidrome):/.test(target.id)) {
     rows.push(...offlineItems(deps, async () => refs));
   }
+
+  const videoId = ytmVideoId(target.id);
+  if (videoId !== "" && deps.copyLink) {
+    rows.push({
+      kind: "item",
+      label: "Copy link",
+      icon: LinkIcon,
+      weight: "bold",
+      run: () => deps.copyLink?.(`https://music.youtube.com/watch?v=${videoId}`),
+    });
+  }
+
   if (track === undefined) {
     return rows;
   }

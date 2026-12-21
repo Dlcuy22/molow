@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import DownloadSimpleIcon from "phosphor-svelte/lib/DownloadSimpleIcon";
+import LinkIcon from "phosphor-svelte/lib/LinkIcon";
 import ListPlusIcon from "phosphor-svelte/lib/ListPlusIcon";
 import MusicNotesPlusIcon from "phosphor-svelte/lib/MusicNotesPlusIcon";
 import QueueIcon from "phosphor-svelte/lib/QueueIcon";
@@ -244,6 +245,18 @@ describe("menuItemsFor track", () => {
     expect(nextRow?.weight).toBe("bold");
     expect(queueRow?.icon).toBe(QueueIcon);
     expect(queueRow?.weight).toBe("bold");
+  });
+
+  it("offers Copy link for a YouTube Music track only", () => {
+    const copied: string[] = [];
+    const ytm = track({ ref: "ytm:sV2H712ldOI", libraryId: "ytm:1" });
+    const copyDeps = deps({ copyLink: (url) => copied.push(url) });
+    const copy = menuItemsFor(target(ytm), copyDeps).find((i) => i.label === "Copy link");
+
+    expect(copy?.icon).toBe(LinkIcon);
+    copy?.run?.();
+    expect(copied).toEqual(["https://music.youtube.com/watch?v=sV2H712ldOI"]);
+    expect(labels(menuItemsFor(target(track()), copyDeps))).not.toContain("Copy link");
   });
 
   it("names the outcome of the like row from the row's state", () => {

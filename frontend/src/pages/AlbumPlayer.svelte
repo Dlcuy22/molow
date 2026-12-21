@@ -848,7 +848,10 @@ import { showShuffleToast } from "../lib/shuffle";
   const immersiveBackdropFrameRate = $derived(
     $appSettings.playback.immersiveBackdropFrameRate ?? "30",
   );
-  const mvDissolve = $derived(inlineVideo && !centerPlayer && immersiveTheaterMv);
+  const centerForNoLyrics = $derived(
+    $appSettings.playback.noLyricsBehaviour === "center" && !showSpinner && lines.length === 0,
+  );
+  const mvDissolve = $derived(inlineVideo && immersiveTheaterMv && !centerForNoLyrics);
   // dissolveWasActive stays set through fullscreen because mvDissolve turns
   // false there. The FLIP math assumes a 16:9 inline box, so a toggle that
   // starts or ends in dissolve mode skips the animation.

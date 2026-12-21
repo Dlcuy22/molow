@@ -1394,7 +1394,7 @@ import { showShuffleToast } from "../lib/shuffle";
         </div>
           {#if videoActive && videoWaiting}
             <div
-              class="pointer-events-none absolute inset-0 grid place-items-center bg-black/35"
+              class={`pointer-events-none absolute inset-0 grid place-items-center ${mvDissolve ? "" : "bg-black/35"}`}
               aria-hidden="true"
             >
               <LoadingSpinner size={28} label="Buffering video" />

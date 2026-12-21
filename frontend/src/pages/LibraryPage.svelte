@@ -55,6 +55,7 @@
   import { PLAYLIST_SORTS } from "../lib/playlist-view";
   import DownloadSimple from "phosphor-svelte/lib/DownloadSimple";
   import { stabilizeSyncedOrder } from "../lib/catalogue-order";
+  import { matchesSearchQuery } from "../lib/search-query";
   import { sessionState } from "../lib/store";
   import { orderPinned, type Pin } from "../lib/pins";
 
@@ -328,6 +329,38 @@
 
   const pins = $derived(($sessionState.pins ?? []) as Pin[]);
 
+  // One search text per tab, kept apart so a query typed on Albums never
+  // filters Artists or All. Each clears when its tab is left, like tracks.
+  let artistQuery = $state("");
+  let albumQuery = $state("");
+  let playlistQuery = $state("");
+  let allQuery = $state("");
+  let cardDesc = $state(false);
+  let playlistSortBy = $state("Recently added");
+  const trimmedArtistQuery = $derived(artistQuery.trim());
+  const trimmedAlbumQuery = $derived(albumQuery.trim());
+  const trimmedPlaylistQuery = $derived(playlistQuery.trim());
+  const trimmedAllQuery = $derived(allQuery.trim());
+  const albumCardQuery = $derived(filter === "albums" ? trimmedAlbumQuery : filter === "all" ? trimmedAllQuery : "");
+  const playlistCardQuery = $derived(
+    filter === "playlists" ? trimmedPlaylistQuery : filter === "all" ? trimmedAllQuery : "",
+  );
+  const cardQuery = $derived(
+    filter === "artists"
+      ? trimmedArtistQuery
+      : filter === "albums"
+        ? trimmedAlbumQuery
+        : filter === "playlists"
+          ? trimmedPlaylistQuery
+          : filter === "all"
+            ? trimmedAllQuery
+            : "",
+  );
+  const searchingArtists = $derived(filter === "artists" && trimmedArtistQuery !== "");
+  const searchingAlbums = $derived(filter === "albums" && trimmedAlbumQuery !== "");
+  const searchingPlaylists = $derived(filter === "playlists" && trimmedPlaylistQuery !== "");
+  const searchingAll = $derived(filter === "all" && trimmedAllQuery !== "");
+
   const pinnedAlbums = $derived(
     orderPinned(albums, pins, library?.id ?? "", (a) => ({ kind: "album", id: a.id })),
   );
@@ -335,7 +368,42 @@
     orderPinned(playlists, pins, library?.id ?? "", (l) => ({ kind: "playlist", id: l.id })),
   );
 
+  const filteredArtists = $derived(
+    searchingArtists ? artists.filter((a) => matchesSearchQuery(a.name, trimmedArtistQuery)) : artists,
+  );
+  const visibleAlbums = $derived(
+    albumCardQuery
+      ? pinnedAlbums.filter((a) => matchesSearchQuery(`${a.name} ${a.artist}`, albumCardQuery))
+      : pinnedAlbums,
+  );
+  const visiblePlaylists = $derived(
+    playlistCardQuery
+      ? pinnedPlaylists.filter((p) => matchesSearchQuery(`${p.name} ${p.creator ?? ""}`, playlistCardQuery))
+      : pinnedPlaylists,
+  );
+  const displayedPlaylists = $derived.by(() => {
+    const libId = library?.id ?? "";
+    const pinnedSet = new Set(
+      pins.filter((p) => p.libraryId === libId && p.kind === "playlist").map((p) => p.id),
+    );
+    const kept: Playlist[] = [];
+    const rest: Playlist[] = [];
+    for (const list of visiblePlaylists) {
+      (pinnedSet.has(list.id) ? kept : rest).push(list);
+    }
+    if (playlistSortBy === "Title A–Z") {
+      rest.sort((a, b) => a.name.localeCompare(b.name));
+    } else if (playlistSortBy === "Most tracks") {
+      rest.sort((a, b) => b.trackCount - a.trackCount);
+    }
+    if (cardDesc) {
+      rest.reverse();
+    }
+    return [...kept, ...rest];
+  });
+
   const albumSorts = ["Recently added", "Title A–Z", "Artist A–Z"].map(label => ({id: label, label}));
+  const playlistSorts = ["Recently added", "Title A–Z", "Most tracks"].map(label => ({id: label, label}));
   const trackSorts = $derived([
     ...PLAYLIST_SORTS.map(({id, label}) => ({
       id,
@@ -364,8 +432,8 @@
   let trackQuery = $state("");
   let field = $state("order");
   let desc = $state(false);
-  const sorts = $derived(filter === "tracks" ? trackSorts : albumSorts);
-  const activeSort = $derived(filter === "tracks" ? field : sortBy);
+  const sorts = $derived(filter === "tracks" ? trackSorts : filter === "playlists" ? playlistSorts : albumSorts);
+  const activeSort = $derived(filter === "tracks" ? field : filter === "playlists" ? playlistSortBy : sortBy);
   const activeOption = $derived(sorts.find(s => s.id === activeSort)!);
   let sortTrigger = $state<HTMLButtonElement>();
 
@@ -378,6 +446,8 @@
       if (library?.kind === "local" && id === "cached") return;
       field = id;
       desc = ["added", "liked", "cached"].includes(id);
+    } else if (filter === "playlists") {
+      playlistSortBy = id;
     } else {
       sortBy = id;
     }
@@ -445,6 +515,7 @@
     if (filter !== lastFilter || curLib !== lastScrollLibId) {
       const leftTracksContext = lastFilter === "tracks" && filter !== "tracks";
       const switchedLibrary = curLib !== lastScrollLibId;
+      const prevFilterForQuery = lastFilter;
       lastFilter = filter;
       sortOpen = false;
       lastScrollLibId = curLib;
@@ -455,6 +526,25 @@
         trackQuery = "";
         field = "order";
         desc = liked = offline = false;
+      }
+      if (switchedLibrary || (prevFilterForQuery === "artists" && filter !== "artists")) {
+        artistQuery = "";
+      }
+      if (switchedLibrary || (prevFilterForQuery === "albums" && filter !== "albums")) {
+        albumQuery = "";
+      }
+      if (switchedLibrary || (prevFilterForQuery === "playlists" && filter !== "playlists")) {
+        playlistQuery = "";
+      }
+      if (switchedLibrary || (prevFilterForQuery === "all" && filter !== "all")) {
+        allQuery = "";
+      }
+      if (
+        switchedLibrary ||
+        (["albums", "playlists", "all"].includes(prevFilterForQuery) &&
+          !["albums", "playlists", "all"].includes(filter))
+      ) {
+        cardDesc = false;
       }
       if (library?.kind === "local") {
         offline = false;
@@ -631,6 +721,52 @@
       maybeLoadMoreAlbums();
     }
   });
+
+  // A search must cover the whole tab, not only the pages already loaded, so
+  // an active query keeps pulling pages until the cursor runs out. The count
+  // guard stops a failing fetch from spinning: a failed page changes neither
+  // the count nor the cursor, so the effect does not run again for it.
+  let autoLoadAlbumsAt = -1;
+  $effect(() => {
+    if (!searchingAlbums || loading || loadingMoreAlbums || albumsCursor === "") {
+      return;
+    }
+    if (albums.length === autoLoadAlbumsAt) {
+      return;
+    }
+    autoLoadAlbumsAt = albums.length;
+    void onloadMoreAlbums();
+  });
+
+  let autoLoadArtistsAt = -1;
+  $effect(() => {
+    if (!searchingArtists || loading || loadingMoreArtists || artistsCursor === "") {
+      return;
+    }
+    if (artists.length === autoLoadArtistsAt) {
+      return;
+    }
+    autoLoadArtistsAt = artists.length;
+    void onloadMoreArtists();
+  });
+
+  function onTabQuery(tab: string, value: string) {
+    if (tab === "artists") {
+      artistQuery = value;
+    } else if (tab === "albums") {
+      albumQuery = value;
+    } else if (tab === "playlists") {
+      playlistQuery = value;
+    } else if (tab === "all") {
+      allQuery = value;
+    }
+    if (filter === "albums") {
+      albumsScrollTop = 0;
+    }
+    if (scroller) {
+      smoothScroll.restore(0);
+    }
+  }
 
   async function loadHistory(libId: string) {
     if (historyLoadInFlight) {
@@ -960,17 +1096,20 @@
   }
 
   const sortedAlbums = $derived.by(() => {
-    if (sortBy === "Recently added") {
-      return pinnedAlbums;
-    }
     const libId = library?.id ?? "";
     const pinnedSet = new Set(
       pins.filter((p) => p.libraryId === libId && p.kind === "album").map((p) => p.id),
     );
     const kept: Album[] = [];
     const rest: Album[] = [];
-    for (const a of pinnedAlbums) {
+    for (const a of visibleAlbums) {
       (pinnedSet.has(a.id) ? kept : rest).push(a);
+    }
+    if (sortBy === "Recently added") {
+      if (cardDesc) {
+        rest.reverse();
+      }
+      return [...kept, ...rest];
     }
     const sorted = [...rest].sort((a, b) => {
       if (sortBy === "Title A–Z") {
@@ -978,6 +1117,9 @@
       }
       return a.artist.localeCompare(b.artist) || a.name.localeCompare(b.name);
     });
+    if (cardDesc) {
+      sorted.reverse();
+    }
     return [...kept, ...sorted];
   });
 
@@ -1008,9 +1150,16 @@
     | { key: string; kind: "track"; track: Track };
 
   const allGridItems = $derived<AllGridItem[]>([
-    ...playlists.map((list) => ({ key: `pl:${list.id}`, kind: "playlist" as const, list })),
+    ...displayedPlaylists.map((list) => ({ key: `pl:${list.id}`, kind: "playlist" as const, list })),
     ...sortedAlbums.map((album) => ({ key: `al:${album.id}`, kind: "album" as const, album })),
-    ...tracks.slice(0, 5).map((track) => ({ key: `tr:${track.ref}`, kind: "track" as const, track })),
+    ...tracks
+      .slice(0, 5)
+      .filter(
+        (track) =>
+          trimmedAllQuery === "" ||
+          matchesSearchQuery(`${track.title} ${track.artist} ${track.album}`, trimmedAllQuery),
+      )
+      .map((track) => ({ key: `tr:${track.ref}`, kind: "track" as const, track })),
   ]);
 
   const orderedAllGridItems = $derived(
@@ -1057,6 +1206,19 @@
   onfocusin={dismissSort}
   onkeydown={sortKeydown}
 />
+
+{#snippet noMatch(tab: string, text: string)}
+  <div class="max-w-[380px]">
+    <p class="text-[12px] text-muted">{text}</p>
+    <button
+      type="button"
+      class="mt-3 h-7 cursor-pointer rounded-md border border-line bg-surface px-2.5 text-[12px] font-medium text-fg transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+      onclick={() => onTabQuery(tab, "")}
+    >
+      Clear search
+    </button>
+  </div>
+{/snippet}
 
 {#snippet playlistCard(list: Playlist)}
   <PlaylistCard list={list} fluid onopen={() => onopenPlaylist(list)} onplay={onplayPlaylistCard} />
@@ -1172,6 +1334,43 @@
         />
       {/each}
     </div>
+    {#snippet searchBox(tab: string, value: string, label: string)}
+      <div
+        class="flex h-7 w-[220px] items-center gap-2 rounded-[2px] border border-line bg-bg-dark px-2.5 transition-colors focus-within:border-muted"
+      >
+        <MagnifyingGlass size="14" class="shrink-0 text-muted" aria-hidden="true" />
+        <input
+          {value}
+          type="text"
+          placeholder={label}
+          aria-label={label}
+          autocomplete="off"
+          spellcheck="false"
+          class="min-w-0 flex-1 bg-transparent text-[12px] text-fg placeholder:text-muted/65 focus:outline-none"
+          oninput={(e) => onTabQuery(tab, e.currentTarget.value)}
+          onkeydown={(e) => {
+            if (e.key === "Escape" && value !== "") {
+              e.stopPropagation();
+              onTabQuery(tab, "");
+            }
+          }}
+        />
+        {#if value !== ""}
+          <button
+            type="button"
+            class="grid size-4 shrink-0 cursor-pointer place-items-center rounded text-muted transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus"
+            aria-label="Clear search"
+            onclick={() => onTabQuery(tab, "")}
+          >
+            <X size="12" weight="bold" aria-hidden="true" />
+          </button>
+        {/if}
+      </div>
+    {/snippet}
+    {#snippet descToggle()}
+      <button type="button" aria-label={cardDesc ? "Sort ascending" : "Sort descending"}
+        class="size-7 rounded-md bg-surface text-fg" onclick={() => (cardDesc = !cardDesc)}>{cardDesc ? "↓" : "↑"}</button>
+    {/snippet}
     {#snippet sortMenu()}
       <div class="relative">
         <button
@@ -1265,8 +1464,48 @@
           {historyTotal} {historyTotal === 1 ? "play" : "plays"}
         </span>
       {/if}
+    {:else if filter === "artists"}
+      <div class="flex flex-wrap items-center gap-2">
+        {@render searchBox("artists", artistQuery, "Search artists")}
+        {#if searchingArtists}
+          <span class="shrink-0 text-[12px] tabular-nums text-muted">
+            {filteredArtists.length} {filteredArtists.length === 1 ? "artist" : "artists"}
+          </span>
+        {/if}
+      </div>
+    {:else if filter === "albums"}
+      <div class="flex flex-wrap items-center gap-2">
+        {@render sortMenu()}
+        {@render descToggle()}
+        {@render searchBox("albums", albumQuery, "Search albums")}
+        {#if searchingAlbums}
+          <span class="shrink-0 text-[12px] tabular-nums text-muted">
+            {sortedAlbums.length} {sortedAlbums.length === 1 ? "album" : "albums"}
+          </span>
+        {/if}
+      </div>
+    {:else if filter === "playlists"}
+      <div class="flex flex-wrap items-center gap-2">
+        {@render sortMenu()}
+        {@render descToggle()}
+        {@render searchBox("playlists", playlistQuery, "Search playlists")}
+        {#if searchingPlaylists}
+          <span class="shrink-0 text-[12px] tabular-nums text-muted">
+            {displayedPlaylists.length} {displayedPlaylists.length === 1 ? "playlist" : "playlists"}
+          </span>
+        {/if}
+      </div>
     {:else}
-      {@render sortMenu()}
+      <div class="flex flex-wrap items-center gap-2">
+        {@render sortMenu()}
+        {@render descToggle()}
+        {@render searchBox("all", allQuery, "Search library")}
+        {#if searchingAll}
+          <span class="shrink-0 text-[12px] tabular-nums text-muted">
+            {allGridItems.length} {allGridItems.length === 1 ? "result" : "results"}
+          </span>
+        {/if}
+      </div>
     {/if}
   </div>
 
@@ -1275,7 +1514,7 @@
       id="library-page-list"
       bind:this={scroller}
       use:trackList={{
-        scope: `${library?.id}:${filter}:${trimmedTrackQuery}`,
+        scope: `${library?.id}:${filter}:${trimmedTrackQuery}:${cardQuery}`,
         rows: selectionRows,
         total: filter === "history" ? historyTotal : effectiveTracksTotal,
         all: fullList,
@@ -1334,11 +1573,13 @@
       {#key filter}
         <div in:fade={{ duration: 160 }}>
           {#if filter === "artists"}
-            {#if artists.length === 0}
+            {#if searchingArtists && filteredArtists.length === 0 && artistsCursor === ""}
+              {@render noMatch("artists", "No artists match this search.")}
+            {:else if artists.length === 0}
               <p class="text-[12px] text-muted">No artists in this library yet.</p>
             {:else}
               <div class="relative grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-x-2 gap-y-3">
-                {#each artists as artist (artist.id)}
+                {#each filteredArtists as artist (artist.id)}
                   <div
                     animate:cardFlip
                     out:cardExit
@@ -1355,11 +1596,13 @@
               </div>
             {/if}
           {:else if filter === "playlists"}
-            {#if playlists.length === 0}
+            {#if searchingPlaylists && displayedPlaylists.length === 0}
+              {@render noMatch("playlists", "No playlists match this search.")}
+            {:else if playlists.length === 0}
               <p class="text-[12px] text-muted">No playlists yet.</p>
             {:else}
               <div class="relative grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-x-2 gap-y-3">
-                {#each pinnedPlaylists as list (list.id)}
+                {#each displayedPlaylists as list (list.id)}
                   <div
                     animate:cardFlip
                     out:cardExit
@@ -1370,7 +1613,9 @@
               </div>
             {/if}
           {:else if filter === "all"}
-            {#if tracks.length === 0 && albums.length === 0 && playlists.length === 0}
+            {#if searchingAll && allGridItems.length === 0}
+              {@render noMatch("all", "No albums, playlists or tracks match this search.")}
+            {:else if tracks.length === 0 && albums.length === 0 && playlists.length === 0}
               <div class="max-w-[440px]">
                 <p class="text-[12px] leading-relaxed text-muted">
                   This library is empty. Import a folder from your computer or add tracks from YouTube Music.
@@ -1721,6 +1966,8 @@
                 </ul>
               </div>
             {/if}
+          {:else if searchingAlbums && sortedAlbums.length === 0 && albumsCursor === ""}
+            {@render noMatch("albums", "No albums match this search.")}
           {:else if albums.length === 0}
             <p class="text-[12px] text-muted">No albums in this library yet.</p>
           {:else}
@@ -1749,7 +1996,7 @@
       target={scroller ?? undefined}
       controlsId="library-page-list"
       label="Library scroll"
-      contentKey={`${filter}:${library?.id ?? ""}:${playlists.length}:${albums.length}:${artists.length}:${displayedTracks.length}:${effectiveTracksTotal}:${trimmedTrackQuery}:${loading}:${historyEntries.length}:${historyTotal}`}
+      contentKey={`${filter}:${library?.id ?? ""}:${playlists.length}:${albums.length}:${artists.length}:${displayedTracks.length}:${effectiveTracksTotal}:${trimmedTrackQuery}:${cardQuery}:${loading}:${historyEntries.length}:${historyTotal}`}
     />
   </div>
   {/if}

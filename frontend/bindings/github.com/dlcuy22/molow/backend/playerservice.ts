@@ -689,8 +689,8 @@ export function PreviewConfig(): $CancellablePromise<$models.PreviewConfig> {
 }
 
 /**
- * PreviewStart auditions a local queued track on the preview player while pausing the main track.
- * YouTube Music references are rejected because preview has no YTM provider.
+ * PreviewStart auditions a local or YouTube Music track on the preview player
+ * while pausing the main track.
  */
 export function PreviewStart(path: string): $CancellablePromise<void> {
     return $Call.ByID(1553995297, path);
@@ -753,6 +753,14 @@ export function QueueRefsLast(refs: string[] | null): $CancellablePromise<void> 
  */
 export function QueueRefsNext(refs: string[] | null): $CancellablePromise<void> {
     return $Call.ByID(4259517539, refs);
+}
+
+/**
+ * RandomCachedBackdropID returns one cached cover id that has both canonical
+ * art and a blurred backdrop PNG on disk, or "" when none are cached.
+ */
+export function RandomCachedBackdropID(): $CancellablePromise<string> {
+    return $Call.ByID(3120722287);
 }
 
 /**
@@ -1030,7 +1038,7 @@ export function SetPlaylistWatched(libraryID: string, playlistID: string, watche
 }
 
 /**
- * SetPreviewConfig normalizes and updates the preview window settings.
+ * SetPreviewConfig normalizes, applies, and persists the preview window settings.
  */
 export function SetPreviewConfig(cfg: $models.PreviewConfig): $CancellablePromise<void> {
     return $Call.ByID(1501738219, cfg);
@@ -1065,7 +1073,7 @@ export function SetTranslateLyrics(on: boolean): $CancellablePromise<void> {
 }
 
 /**
- * SetVolume sets the master gain in [0, 1].
+ * SetVolume sets the master gain in [0, 1] and mirrors it to the preview player.
  */
 export function SetVolume(v: number): $CancellablePromise<void> {
     return $Call.ByID(3040449737, v);

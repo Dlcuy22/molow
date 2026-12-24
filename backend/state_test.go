@@ -23,6 +23,9 @@ func TestSessionStateDefaults(t *testing.T) {
 	if got.SidebarWidth != defaultSidebarWidth {
 		t.Fatalf("sidebar width = %d, want %d", got.SidebarWidth, defaultSidebarWidth)
 	}
+	if got.Preview == nil || *got.Preview != defaultPreviewConfig() {
+		t.Fatalf("preview = %+v, want %+v", got.Preview, defaultPreviewConfig())
+	}
 }
 
 // TestSessionStateRoundTrips proves the hot values survive a restart, which is
@@ -30,7 +33,8 @@ func TestSessionStateDefaults(t *testing.T) {
 func TestSessionStateRoundTrips(t *testing.T) {
 	isolateConfig(t)
 
-	want := SessionState{Volume: 0.42, SidebarWidth: 240}
+	wantPreview := PreviewConfig{StartMs: 0, LengthMs: 15000, Loop: false}
+	want := SessionState{Volume: 0.42, SidebarWidth: 240, Preview: &wantPreview}
 	if err := saveSessionState(want); err != nil {
 		t.Fatalf("save: %v", err)
 	}
@@ -41,6 +45,9 @@ func TestSessionStateRoundTrips(t *testing.T) {
 	}
 	if got.SidebarWidth != want.SidebarWidth {
 		t.Fatalf("loaded sidebar width = %d, want %d", got.SidebarWidth, want.SidebarWidth)
+	}
+	if got.Preview == nil || *got.Preview != wantPreview {
+		t.Fatalf("loaded preview = %+v, want %+v", got.Preview, wantPreview)
 	}
 }
 

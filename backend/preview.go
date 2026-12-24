@@ -9,33 +9,39 @@ import (
 	"github.com/dlcuy22/molo/dsp"
 )
 
-// Preview defaults: 30s window with 300ms edge fades.
+// Preview defaults: 50s start offset, 30s window, instant track switches.
 const (
+	defaultPreviewStartMs  = 50000
 	defaultPreviewLengthMs = 30000
-	defaultPreviewFadeMs   = 300
+	defaultPreviewFadeMs   = 0
 	previewTick            = 20 * time.Millisecond
 	// previewLoadTimeout bounds how long a Play may take to produce a live
 	// track before the preview gives up. The engine builds a track on a worker,
 	// so "not playing yet" is normal for a moment; a build that never lands is
 	// not.
-	previewLoadTimeout = 3 * time.Second
+	previewLoadTimeout = 15 * time.Second
 	// previewSeekTimeout bounds how long a window start may take to land. The
-	// pure-Go decoder's seek cost is proportional to its target, so a far start
-	// is slow; past this the preview sounds from wherever the stream is rather
-	// than hanging silently.
-	previewSeekTimeout = 2 * time.Second
+	// pure-Go decoder's seek cost is proportional to its target, and remote YTM
+	// previews wait for the seekable upgrade download, so give slow targets
+	// time to land rather than starting from zero prematurely.
+	previewSeekTimeout = 15 * time.Second
 )
 
 // PreviewConfig is the preview window. StartMs and LengthMs are milliseconds
-// from the start of the track; a LengthMs of 0 means "to the end". FadeMs is
-// the ramp at each edge, Loop repeats the window until the selection changes,
-// and Volume is the preview's own level in [0, 1].
+// from the start of the track; a LengthMs of 0 means "to the end". Loop
+// repeats the window until the selection changes.
 type PreviewConfig struct {
-	StartMs  int64   `json:"startMs"`
-	LengthMs int64   `json:"lengthMs"`
-	FadeMs   int64   `json:"fadeMs"`
-	Loop     bool    `json:"loop"`
-	Volume   float64 `json:"volume"`
+	StartMs  int64 `json:"startMs"`
+	LengthMs int64 `json:"lengthMs"`
+	Loop     bool  `json:"loop"`
+}
+
+func defaultPreviewConfig() PreviewConfig {
+	return PreviewConfig{
+		StartMs:  defaultPreviewStartMs,
+		LengthMs: defaultPreviewLengthMs,
+		Loop:     true,
+	}
 }
 
 // PreviewState is the preview's contribution to the snapshot: which row is
@@ -49,27 +55,14 @@ type PreviewState struct {
 	Loop     bool   `json:"loop"`
 }
 
-// normalizePreviewConfig clamps a config into the ranges the UI and the fade
-// effect can honour, so a bad value cannot wedge the session. Volume 0 is a
-// legitimate mute, so only a negative or above-unity value is corrected.
+// normalizePreviewConfig clamps a config into the non-negative bounds the UI
+// and player expect, so a malformed value cannot wedge the session.
 func normalizePreviewConfig(c PreviewConfig) PreviewConfig {
 	if c.StartMs < 0 {
 		c.StartMs = 0
 	}
 	if c.LengthMs < 0 {
 		c.LengthMs = 0
-	}
-	switch {
-	case c.FadeMs < 0:
-		c.FadeMs = 0
-	case c.FadeMs > 5000:
-		c.FadeMs = 5000
-	}
-	switch {
-	case c.Volume < 0:
-		c.Volume = 0
-	case c.Volume > 1:
-		c.Volume = 1
 	}
 
 	return c
@@ -83,6 +76,7 @@ type previewPhase uint8
 
 const (
 	phaseIdle previewPhase = iota
+	phaseStopping
 	phaseLoading
 	phasePositioning
 	phaseSounding
@@ -120,6 +114,7 @@ type previewer struct {
 	// pending play, so a stop is never lost to a queued selection change.
 	mu          sync.Mutex
 	cfg         PreviewConfig
+	fadeMs      int64
 	active      bool
 	path        string
 	pos         int64
@@ -134,12 +129,15 @@ type previewer struct {
 	sessionOn  bool
 	resumeMain bool
 
-	phase        atomic.Uint32
-	playIssuedAt time.Time
-	seekTarget   int64
-	seekDeadline time.Time
-	fadeDeadline time.Time
-	pending      previewAction
+	phase         atomic.Uint32
+	pendingLoad   string
+	stopDeadline  time.Time
+	playIssuedAt  time.Time
+	windowStartMs int64
+	seekTarget    int64
+	seekDeadline  time.Time
+	fadeDeadline  time.Time
+	pending       previewAction
 }
 
 func (p *previewer) phaseNow() previewPhase {
@@ -157,12 +155,8 @@ func newPreviewer(svc *PlayerService, p molo.Player) *previewer {
 		wake:    make(chan struct{}, 1),
 		closing: make(chan struct{}),
 		done:    make(chan struct{}),
-		cfg: PreviewConfig{
-			LengthMs: defaultPreviewLengthMs,
-			FadeMs:   defaultPreviewFadeMs,
-			Loop:     true,
-			Volume:   1,
-		},
+		cfg:     defaultPreviewConfig(),
+		fadeMs:  defaultPreviewFadeMs,
 	}
 }
 
@@ -198,8 +192,22 @@ func (p *previewer) halt() {
 	p.signal()
 }
 
-// configure replaces the preview settings. Volume applies at once (the gain is
-// atomic and safe to set from any thread); a Start-at change re-arms the
+// setVolume tracks the main player's global volume on the preview player.
+func (p *previewer) setVolume(v float64) {
+	if p.player != nil {
+		p.player.SetVolume(clamp01(v))
+	}
+}
+
+func (p *previewer) targetVolume() float64 {
+	if p.svc != nil && p.svc.player != nil {
+		return clamp01(p.svc.player.Snapshot().Volume)
+	}
+
+	return 1
+}
+
+// configure replaces the preview settings. A Start-at change re-arms the
 // current selection, because the window it names has moved.
 func (p *previewer) configure(cfg PreviewConfig) {
 	cfg = normalizePreviewConfig(cfg)
@@ -210,10 +218,6 @@ func (p *previewer) configure(cfg PreviewConfig) {
 	path := p.path
 	active := p.active
 	p.mu.Unlock()
-
-	if p.player != nil {
-		p.player.SetVolume(cfg.Volume)
-	}
 
 	if startChanged && active && path != "" {
 		p.play(path)
@@ -317,10 +321,14 @@ func (p *previewer) tick() {
 	snap := p.player.Snapshot()
 
 	switch p.phaseNow() {
+	case phaseStopping:
+		if snap.State == molo.Idle || snap.State == molo.Stopped || !time.Now().Before(p.stopDeadline) {
+			p.startPlay(p.pendingLoad)
+		}
 	case phaseLoading:
 		switch snap.State {
 		case molo.Playing, molo.Paused:
-			p.toPositioning()
+			p.toPositioning(snap.Duration)
 		case molo.Stopped, molo.Idle:
 			if time.Since(p.playIssuedAt) > previewLoadTimeout {
 				p.abort()
@@ -335,9 +343,19 @@ func (p *previewer) tick() {
 			return
 		}
 		if p.seekTarget > 0 {
-			landed := snap.Position >= time.Duration(p.seekTarget)*time.Millisecond
-			if !landed && time.Now().Before(p.seekDeadline) {
-				return
+			target := time.Duration(p.seekTarget) * time.Millisecond
+			tol := 250 * time.Millisecond
+			if target < tol {
+				tol = target
+			}
+			landed := snap.Position >= target-tol
+			if !landed {
+				if time.Now().Before(p.seekDeadline) {
+					return
+				}
+				// If a seek never landed before the timeout, measure progress
+				// from the actual position instead of freezing the bar at 0.
+				p.windowStartMs = snap.Position.Milliseconds()
 			}
 			p.seekTarget = 0
 		}
@@ -350,23 +368,25 @@ func (p *previewer) tick() {
 		}
 		p.publishPosition(snap.Position)
 		cfg := p.config()
-		if cfg.LengthMs > 0 && snap.Position >= time.Duration(cfg.StartMs+cfg.LengthMs)*time.Millisecond {
+		if cfg.LengthMs > 0 && snap.Position >= time.Duration(p.windowStartMs+cfg.LengthMs)*time.Millisecond {
 			p.windowExhausted()
 		}
 	}
 }
 
-// requestPlay begins the session and loads the window. A sounding or
-// already-fading preview fades out first so the switch is smooth; a silent one
-// is replaced at once.
+// requestPlay begins the session and loads the window. When fade is configured,
+// a sounding or already-fading preview fades out first; with zero fade, the new
+// track loads immediately.
 func (p *previewer) requestPlay(path string) {
 	p.beginSession()
-	switch p.phaseNow() {
-	case phaseSounding, phaseFading:
-		p.startFade(previewAction{play: path})
-	default:
-		p.load(path)
+	if p.fadeMs > 0 {
+		switch p.phaseNow() {
+		case phaseSounding, phaseFading:
+			p.startFade(previewAction{play: path})
+			return
+		}
 	}
+	p.load(path)
 }
 
 func (p *previewer) stopAndSettle() {
@@ -377,13 +397,18 @@ func (p *previewer) stopAndSettle() {
 	p.endSession()
 }
 
-// requestStop ends the preview, fading a sounding window out first.
+// requestStop ends the preview, fading a sounding window out first when enabled.
 func (p *previewer) requestStop() {
 	switch p.phaseNow() {
 	case phaseIdle:
 		p.endSession()
 	case phaseSounding:
-		p.startFade(previewAction{stop: true})
+		if p.fadeMs > 0 {
+			p.startFade(previewAction{stop: true})
+			return
+		}
+		p.pending = previewAction{}
+		p.stopAndSettle()
 	default:
 		// Loading, positioning or already fading: stop the second player now.
 		p.pending = previewAction{}
@@ -426,16 +451,14 @@ func (p *previewer) endSession() {
 	p.resumeMain = false
 }
 
-// load starts path and drives it to the window start. The output is gated
-// silent for the whole load, so the head of the track is never audible.
+// load stops any currently active stream cleanly before starting path so the
+// asynchronous Play is never mistaken for the previous track still Playing.
 func (p *previewer) load(path string) {
 	if p.player == nil {
 		return
 	}
 	cfg := p.config()
 
-	p.setPhase(phaseLoading)
-	p.playIssuedAt = time.Now()
 	p.seekTarget = 0
 	p.pending = previewAction{}
 
@@ -443,8 +466,6 @@ func (p *previewer) load(path string) {
 	// holds the output at silence and is swapped for a fade-in once the window
 	// is positioned. Using the gain would click when it is raised.
 	p.setFade(dsp.FadeModeOut, 0)
-	p.player.SetVolume(cfg.Volume)
-	_ = p.player.Play(path)
 
 	p.mu.Lock()
 	p.active = true
@@ -452,26 +473,56 @@ func (p *previewer) load(path string) {
 	p.pos = 0
 	p.dur = cfg.LengthMs
 	p.mu.Unlock()
+	if p.svc != nil {
+		p.svc.emitPreviewSnapshot()
+	}
+
+	snap := p.player.Snapshot()
+	if snap.State == molo.Playing || snap.State == molo.Paused {
+		p.pendingLoad = path
+		p.stopDeadline = time.Now().Add(time.Second)
+		p.setPhase(phaseStopping)
+		_ = p.player.Stop()
+
+		return
+	}
+
+	p.startPlay(path)
+}
+
+func (p *previewer) startPlay(path string) {
+	if p.player == nil || path == "" {
+		return
+	}
+	p.pendingLoad = ""
+	p.setPhase(phaseLoading)
+	p.playIssuedAt = time.Now()
+	p.player.SetVolume(p.targetVolume())
+	_ = p.player.Play(path)
 }
 
 // toPositioning seeks to the window start while the gate holds silence. A
-// zero start needs no seek and goes straight to sounding.
-func (p *previewer) toPositioning() {
+// zero start (or one past the track's duration) goes straight to sounding.
+func (p *previewer) toPositioning(dur time.Duration) {
 	cfg := p.config()
+	targetMs := cfg.StartMs
+	if dur > 0 && targetMs >= dur.Milliseconds() {
+		targetMs = 0
+	}
 	p.setPhase(phasePositioning)
-	p.seekTarget = cfg.StartMs
+	p.windowStartMs = targetMs
+	p.seekTarget = targetMs
 	p.seekDeadline = time.Now().Add(previewSeekTimeout)
-	if cfg.StartMs > 0 {
-		_ = p.player.Seek(time.Duration(cfg.StartMs) * time.Millisecond)
+	if targetMs > 0 {
+		_ = p.player.Seek(time.Duration(targetMs) * time.Millisecond)
 	}
 }
 
 // toSounding opens the gate with a fade-in, so the window breathes in at its
 // start rather than beginning mid-air.
 func (p *previewer) toSounding() {
-	cfg := p.config()
 	p.setPhase(phaseSounding)
-	p.setFade(dsp.FadeModeIn, cfg.FadeMs)
+	p.setFade(dsp.FadeModeIn, p.fadeMs)
 }
 
 // windowExhausted loops the window back to its start, or ends the preview and
@@ -492,12 +543,12 @@ func (p *previewer) windowExhausted() {
 	// gated.
 	p.setFade(dsp.FadeModeOut, 0)
 	p.playIssuedAt = time.Now()
-	p.seekTarget = cfg.StartMs
+	p.seekTarget = p.windowStartMs
 	p.seekDeadline = time.Now().Add(previewSeekTimeout)
 
 	if snap := p.player.Snapshot(); snap.State == molo.Playing || snap.State == molo.Paused {
 		p.setPhase(phasePositioning)
-		_ = p.player.Seek(time.Duration(cfg.StartMs) * time.Millisecond)
+		_ = p.player.Seek(time.Duration(p.windowStartMs) * time.Millisecond)
 	} else {
 		p.mu.Lock()
 		path := p.path
@@ -529,14 +580,13 @@ func (p *previewer) startFade(action previewAction) {
 
 		return
 	}
-	cfg := p.config()
-	if cfg.FadeMs <= 0 {
+	if p.fadeMs <= 0 {
 		p.finishFade()
 
 		return
 	}
-	p.setFade(dsp.FadeModeOut, cfg.FadeMs)
-	p.fadeDeadline = time.Now().Add(time.Duration(cfg.FadeMs) * time.Millisecond)
+	p.setFade(dsp.FadeModeOut, p.fadeMs)
+	p.fadeDeadline = time.Now().Add(time.Duration(p.fadeMs) * time.Millisecond)
 	p.setPhase(phaseFading)
 }
 
@@ -567,6 +617,8 @@ func (p *previewer) abort() {
 // settle returns the state machine to idle without touching the main track.
 func (p *previewer) settle() {
 	p.setPhase(phaseIdle)
+	p.pendingLoad = ""
+	p.windowStartMs = 0
 	p.seekTarget = 0
 
 	p.mu.Lock()
@@ -574,6 +626,9 @@ func (p *previewer) settle() {
 	p.path = ""
 	p.pos = 0
 	p.mu.Unlock()
+	if p.svc != nil {
+		p.svc.emitPreviewSnapshot()
+	}
 }
 
 // shutdown stops everything for process teardown and resumes the main track if paused.
@@ -598,7 +653,7 @@ func (p *previewer) setFade(mode string, durationMs int64) {
 // the window start so the palette can draw a 0..Length progress bar.
 func (p *previewer) publishPosition(abs time.Duration) {
 	cfg := p.config()
-	pos := abs.Milliseconds() - cfg.StartMs
+	pos := abs.Milliseconds() - p.windowStartMs
 	if pos < 0 {
 		pos = 0
 	}

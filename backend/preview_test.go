@@ -8,57 +8,89 @@ import (
 	"github.com/dlcuy22/molo/dsp"
 )
 
-// TestNormalizePreviewConfigClamps pins the ranges: a bad value cannot wedge the
-// session or reach the fade effect out of range. Volume 0 is a legitimate mute,
-// so it must survive; only a negative or above-unity value is corrected.
+// TestNormalizePreviewConfigClamps pins the ranges: negative window bounds clamp
+// to zero, while valid start/length/loop settings are preserved.
 func TestNormalizePreviewConfigClamps(t *testing.T) {
-	got := normalizePreviewConfig(PreviewConfig{StartMs: -5, LengthMs: -1, FadeMs: 99999, Volume: -1})
+	got := normalizePreviewConfig(PreviewConfig{StartMs: -5, LengthMs: -1})
 	if got.StartMs != 0 || got.LengthMs != 0 {
 		t.Fatalf("negative window not clamped: %+v", got)
 	}
-	if got.FadeMs != 5000 {
-		t.Fatalf("fade not clamped to 5000: %d", got.FadeMs)
-	}
-	if got.Volume != 0 {
-		t.Fatalf("negative volume = %v, want 0", got.Volume)
-	}
-
-	// Volume 0 is a real mute and must not be rewritten to full.
-	if mute := normalizePreviewConfig(PreviewConfig{Volume: 0}); mute.Volume != 0 {
-		t.Fatalf("volume 0 was rewritten to %v, want 0 (mute)", mute.Volume)
-	}
-	if over := normalizePreviewConfig(PreviewConfig{Volume: 2}); over.Volume != 1 {
-		t.Fatalf("volume 2 = %v, want 1", over.Volume)
-	}
 
 	// A sane config is left alone.
-	in := PreviewConfig{StartMs: 1000, LengthMs: 30000, FadeMs: 300, Loop: true, Volume: 0.8}
+	in := PreviewConfig{StartMs: 1000, LengthMs: 30000, Loop: true}
 	if out := normalizePreviewConfig(in); out != in {
 		t.Fatalf("sane config changed: %+v -> %+v", in, out)
 	}
 }
 
 // TestPreviewConfigRoundTripsThroughService checks the bound settings surface:
-// what is set is what is read back.
+// defaults include StartMs 50s, updates round-trip, and state.json persists them.
 func TestPreviewConfigRoundTripsThroughService(t *testing.T) {
+	isolateConfig(t)
+
 	svc := newPlayerService()
+	stopStateTimer(t, svc)
 	defer svc.cancel()
 
+	svc.state = defaultSessionState()
 	svc.preview = newPreviewer(svc, nil)
 	svc.preview.start()
 	defer svc.preview.close()
 
 	def := svc.PreviewConfig()
-	if def.LengthMs != defaultPreviewLengthMs || !def.Loop || def.FadeMs != defaultPreviewFadeMs {
-		t.Fatalf("default preview config = %+v, want length %d loop true fade %d", def, defaultPreviewLengthMs, defaultPreviewFadeMs)
+	if def.StartMs != defaultPreviewStartMs || def.LengthMs != defaultPreviewLengthMs || !def.Loop {
+		t.Fatalf("default preview config = %+v, want start %d length %d loop true", def, defaultPreviewStartMs, defaultPreviewLengthMs)
 	}
 
-	want := PreviewConfig{StartMs: 5000, LengthMs: 15000, FadeMs: 500, Loop: false, Volume: 0.5}
+	want := PreviewConfig{StartMs: 5000, LengthMs: 15000, Loop: false}
 	if err := svc.SetPreviewConfig(want); err != nil {
 		t.Fatalf("SetPreviewConfig: %v", err)
 	}
 	if got := waitForConfig(t, svc, want); got != want {
 		t.Fatalf("config = %+v, want %+v", got, want)
+	}
+
+	svc.saveStateNow()
+	reloaded := loadSessionState(quietLog)
+	if reloaded.Preview == nil || *reloaded.Preview != want {
+		t.Fatalf("persisted preview = %+v, want %+v", reloaded.Preview, want)
+	}
+}
+
+// TestPreviewFollowsGlobalVolume verifies preview playback applies the main
+// player's global volume on load and follows live SetVolume updates.
+func TestPreviewFollowsGlobalVolume(t *testing.T) {
+	main := newFakePlayer()
+	second := newFakePlayer()
+	svc := &PlayerService{player: main, closing: make(chan struct{})}
+	stopStateTimer(t, svc)
+	svc.state = defaultSessionState()
+
+	pv := newPreviewer(svc, second)
+	pv.fadeMs = 0
+	pv.start()
+	defer pv.close()
+	svc.preview = pv
+
+	main.SetVolume(0.35)
+	pv.play("/music/a.opus")
+	waitForCall(t, second, "play:/music/a.opus")
+
+	second.mu.Lock()
+	gotVol := second.volume
+	second.mu.Unlock()
+	if gotVol != 0.35 {
+		t.Fatalf("preview load volume = %v, want 0.35", gotVol)
+	}
+
+	if err := svc.SetVolume(0.75); err != nil {
+		t.Fatalf("SetVolume: %v", err)
+	}
+	second.mu.Lock()
+	gotVol = second.volume
+	second.mu.Unlock()
+	if gotVol != 0.75 {
+		t.Fatalf("preview live volume after SetVolume = %v, want 0.75", gotVol)
 	}
 }
 
@@ -136,7 +168,7 @@ func TestPreviewDoesNotResumeBeforeSeekLands(t *testing.T) {
 	pv, second := newPreviewHarness(t, main)
 	second.autoSeek = false
 
-	pv.configure(PreviewConfig{StartMs: 60000, LengthMs: 30000, FadeMs: 0, Loop: true, Volume: 1})
+	pv.configure(PreviewConfig{StartMs: 60000, LengthMs: 30000, Loop: true})
 	pv.play("/music/a.opus")
 
 	// Let the load land and the seek be issued.
@@ -216,7 +248,7 @@ func TestPreviewLoopOffEndsOnce(t *testing.T) {
 	_ = main.Play("/music/main.opus")
 	pv, second := newPreviewHarness(t, main)
 
-	pv.configure(PreviewConfig{StartMs: 0, LengthMs: 100, FadeMs: 0, Loop: false, Volume: 1})
+	pv.configure(PreviewConfig{StartMs: 0, LengthMs: 100, Loop: false})
 	pv.play("/music/a.opus")
 	waitForCall(t, second, "play:/music/a.opus")
 
@@ -239,7 +271,7 @@ func TestPreviewLoopRestartsWithoutReplayingForever(t *testing.T) {
 	_ = main.Play("/music/main.opus")
 	pv, second := newPreviewHarness(t, main)
 
-	pv.configure(PreviewConfig{StartMs: 0, LengthMs: 100, FadeMs: 0, Loop: true, Volume: 1})
+	pv.configure(PreviewConfig{StartMs: 0, LengthMs: 100, Loop: true})
 	pv.play("/music/a.opus")
 	waitForCall(t, second, "play:/music/a.opus")
 
@@ -328,6 +360,85 @@ func TestPreviewSessionPausesMainOnceAndResumes(t *testing.T) {
 
 	pv.halt()
 	waitForCall(t, main, "resume")
+}
+
+// TestPreviewStopsOldTrackBeforeStartingNextOnStartAtChange verifies that
+// switching tracks or changing StartMs while Playing stops the retiring stream
+// first so Seek targets the new stream rather than the retiring one.
+func TestPreviewStopsOldTrackBeforeStartingNextOnStartAtChange(t *testing.T) {
+	main := newFakePlayer()
+	pv, second := newPreviewHarness(t, main)
+
+	pv.configure(PreviewConfig{StartMs: 20000, LengthMs: 30000, Loop: true})
+	pv.play("/music/a.opus")
+	waitForPhase(t, pv, phaseSounding)
+
+	second.resetCalls()
+	pv.configure(PreviewConfig{StartMs: 40000, LengthMs: 30000, Loop: true})
+	waitForCall(t, second, "seek")
+
+	calls := second.callsSnapshot()
+	stopIdx, playIdx, seekIdx := -1, -1, -1
+	for i, c := range calls {
+		switch c {
+		case "stop":
+			if stopIdx < 0 {
+				stopIdx = i
+			}
+		case "play:/music/a.opus":
+			playIdx = i
+		case "seek":
+			seekIdx = i
+		}
+	}
+	if stopIdx < 0 || playIdx < 0 || seekIdx < 0 || !(stopIdx < playIdx && playIdx < seekIdx) {
+		t.Fatalf("calls order = %v, want stop before play before seek", calls)
+	}
+}
+
+// TestPreviewShortTrackAndFrameRoundedSeekStartAndAdvance verifies that a
+// track shorter than StartMs skips seeking past EOF and advances Position, and
+// frame-rounded seeks landing slightly before StartMs enter sounding without waiting.
+func TestPreviewShortTrackAndFrameRoundedSeekStartAndAdvance(t *testing.T) {
+	main := newFakePlayer()
+	pv, second := newPreviewHarness(t, main)
+
+	// Short track (30s) with StartMs 50s starts from 0 and advances Position.
+	second.mu.Lock()
+	second.duration = 30 * time.Second
+	second.mu.Unlock()
+	pv.configure(PreviewConfig{StartMs: 50000, LengthMs: 30000, Loop: true})
+	pv.play("/music/short.opus")
+	waitForPhase(t, pv, phaseSounding)
+
+	second.mu.Lock()
+	second.pos = 4 * time.Second
+	second.mu.Unlock()
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if st := pv.state(); st.Position >= 4000 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if st := pv.state(); st.Position != 4000 {
+		t.Fatalf("short track preview position = %d, want 4000", st.Position)
+	}
+
+	// Frame-rounded seek landing 100ms before 50s lands without waiting for timeout.
+	second.mu.Lock()
+	second.duration = 180 * time.Second
+	second.autoSeek = false
+	second.mu.Unlock()
+	pv.play("/music/long.opus")
+	waitForCall(t, second, "seek")
+
+	second.mu.Lock()
+	second.pos = 49900 * time.Millisecond
+	second.pendingSeek = 0
+	second.mu.Unlock()
+	waitForPhase(t, pv, phaseSounding)
 }
 
 // countCalls counts how many times a call was recorded.

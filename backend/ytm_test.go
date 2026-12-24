@@ -582,18 +582,32 @@ func TestSearchYTMSongsDetectsCardShelfVideoAndDefersSongLock(t *testing.T) {
 	}
 }
 
-// TestPreviewRefusesRemoteRefs pins the structural rule: the preview player is
-// built without providers, so a remote ref could never sound; refusing it keeps
-// the main track from being left paused for a session that produces nothing.
-func TestPreviewRefusesRemoteRefs(t *testing.T) {
+// TestPreviewAllowsYTMAndRefusesUnsupportedRemoteRefs pins the preview guard:
+// local and YouTube Music tracks can be auditioned, while unsupported remote
+// schemes and empty refs fail without pausing playback.
+func TestPreviewAllowsYTMAndRefusesUnsupportedRemoteRefs(t *testing.T) {
+	main := newFakePlayer()
+	second := newFakePlayer()
 	svc := newPlayerService()
+	defer svc.cancel()
+	svc.player = main
 
-	if err := svc.PreviewStart("ytm:abc123"); err == nil {
-		t.Fatal("PreviewStart on a remote ref must fail")
+	pv := newPreviewer(svc, second)
+	pv.fadeMs = 0
+	pv.start()
+	defer pv.close()
+	svc.preview = pv
+
+	if err := svc.PreviewStart("navidrome:lib:1"); err == nil {
+		t.Fatal("PreviewStart on an unsupported remote ref must fail")
 	}
 	if err := svc.PreviewStart(""); err == nil {
 		t.Fatal("PreviewStart with no path must fail")
 	}
+	if err := svc.PreviewStart("ytm:abc123"); err != nil {
+		t.Fatalf("PreviewStart on ytm ref failed: %v", err)
+	}
+	waitForCall(t, second, "play:ytm:abc123")
 }
 
 // TestYTMQueueCommandsQueueTheReference proves the two palette commands hand
@@ -968,6 +982,140 @@ func TestYTMProviderTrackCacheHitSkipsNetworkAndSeeks(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(cacheDir, "meta", "cached1.json")); !os.IsNotExist(err) {
 		t.Fatal("Clear left the pair behind")
+	}
+}
+
+func TestPreviewYTMUsesCacheAndSkipsPersistOnMiss(t *testing.T) {
+	data := fixtureBytes(t)
+	var httpHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		httpHits.Add(1)
+		w.Header().Set("Content-Type", "audio/webm")
+		_, _ = w.Write(data)
+	}))
+	t.Cleanup(srv.Close)
+
+	cacheDir := t.TempDir()
+	tc, err := trackcache.Open(cacheDir, int64(len(data)*8))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tc.Put("prev_hit", data); err != nil {
+		t.Fatal(err)
+	}
+
+	var resolveCalls atomic.Int32
+	index := newYTMIndex()
+	index.put(ytmTrack{ID: "prev_hit", Title: "Cached Preview", Artist: "Artist", DurationMs: 2000})
+	index.put(ytmTrack{ID: "prev_miss", Title: "Uncached Preview", Artist: "Artist", DurationMs: 2000})
+	p := &ytmProvider{
+		index:    index,
+		tracks:   tc,
+		http:     srv.Client(),
+		seamless: true,
+		resolve: func(context.Context, string) (*ytm.Streams, error) {
+			resolveCalls.Add(1)
+
+			return ytmStreams(srv.URL+"/media", time.Now().Add(time.Hour)), nil
+		},
+	}
+	previewProv := previewAudioProvider{inner: p}
+
+	// 1. Cache hit under preview reads directly from trackcache with zero network calls.
+	hitSrc, err := previewProv.Open(context.Background(), "ytm:prev_hit")
+	if err != nil {
+		t.Fatalf("preview cache hit Open: %v", err)
+	}
+	hitDec, err := hitSrc.Opener(nil)
+	if err != nil {
+		t.Fatalf("preview cache hit Opener: %v", err)
+	}
+	pcm := make([]float32, 512)
+	if n, rerr := hitDec.ReadFrames(pcm); rerr != nil || n == 0 {
+		t.Fatalf("preview cache hit ReadFrames = (%d, %v), want frames > 0", n, rerr)
+	}
+	_ = hitDec.Close()
+	if resolveCalls.Load() != 0 || httpHits.Load() != 0 {
+		t.Fatalf("preview cache hit touched network: resolve=%d http=%d", resolveCalls.Load(), httpHits.Load())
+	}
+
+	// 2. Cache miss under preview downloads and even completes Upgrade, yet does
+	//    not persist to trackcache and removes any temp file on Close.
+	missSrc, err := previewProv.Open(context.Background(), "ytm:prev_miss")
+	if err != nil {
+		t.Fatalf("preview cache miss Open: %v", err)
+	}
+	stop := make(chan struct{})
+	missOpenerDec, err := missSrc.Opener(stop)
+	if err != nil {
+		t.Fatalf("preview cache miss Opener: %v", err)
+	}
+	upFn, err := missSrc.Upgrade(context.Background())
+	if err != nil {
+		t.Fatalf("preview cache miss Upgrade: %v", err)
+	}
+	upDec, err := upFn(nil)
+	if err != nil {
+		t.Fatalf("preview cache miss upgrade opener: %v", err)
+	}
+	_ = missOpenerDec.Close()
+	_ = upDec.Close()
+	close(stop)
+	time.Sleep(50 * time.Millisecond)
+	if tc.Has("prev_miss") {
+		t.Fatal("preview stream was persisted to trackcache")
+	}
+	if left, _ := filepath.Glob(filepath.Join(cacheDir, "*.tmp*")); len(left) != 0 {
+		t.Fatalf("preview temp files left behind: %v", left)
+	}
+
+	// 3. Normal playback without Upgrade does not persist; with Upgrade it caches.
+	noUpSrc, err := p.Open(context.Background(), "ytm:prev_miss")
+	if err != nil {
+		t.Fatalf("normal no-upgrade Open: %v", err)
+	}
+	noUpStop := make(chan struct{})
+	noUpDec, err := noUpSrc.Opener(noUpStop)
+	if err != nil {
+		t.Fatalf("normal no-upgrade Opener: %v", err)
+	}
+	if n, rerr := noUpDec.ReadFrames(pcm); rerr != nil || n == 0 {
+		t.Fatalf("normal no-upgrade ReadFrames = (%d, %v)", n, rerr)
+	}
+	_ = noUpDec.Close()
+	close(noUpStop)
+	time.Sleep(50 * time.Millisecond)
+	if tc.Has("prev_miss") {
+		t.Fatal("un-upgraded normal playback persisted to trackcache")
+	}
+
+	fullSrc, err := p.Open(context.Background(), "ytm:prev_miss")
+	if err != nil {
+		t.Fatalf("normal full Open: %v", err)
+	}
+	fullStop := make(chan struct{})
+	fullDec, err := fullSrc.Opener(fullStop)
+	if err != nil {
+		t.Fatalf("normal full Opener: %v", err)
+	}
+	fullUpFn, err := fullSrc.Upgrade(context.Background())
+	if err != nil {
+		t.Fatalf("normal full Upgrade: %v", err)
+	}
+	fullUpDec, err := fullUpFn(nil)
+	if err != nil {
+		t.Fatalf("normal full upgrade opener: %v", err)
+	}
+	_ = fullDec.Close()
+	_ = fullUpDec.Close()
+	close(fullStop)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for !tc.Has("prev_miss") && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !tc.Has("prev_miss") {
+		t.Fatal("upgraded normal playback was not persisted to trackcache")
 	}
 }
 

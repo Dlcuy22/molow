@@ -104,6 +104,43 @@ func (r *audioRouter) Adapter(kind library.Kind) (SourceAdapter, bool) {
 
 func (r *audioRouter) Name() string { return "router" }
 
+type noCacheStreamKey struct{}
+
+func withNoCacheStream(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noCacheStreamKey{}, true)
+}
+
+func isNoCacheStream(ctx context.Context) bool {
+	v, _ := ctx.Value(noCacheStreamKey{}).(bool)
+	return v
+}
+
+// previewAudioProvider wraps the audio router for preview playback so cache
+// hits still read from disk while cache misses stream without persisting to trackcache.
+type previewAudioProvider struct {
+	inner provider.AudioProvider
+}
+
+func (p previewAudioProvider) Name() string {
+	if p.inner == nil {
+		return "preview"
+	}
+
+	return "preview:" + p.inner.Name()
+}
+
+func (p previewAudioProvider) Match(ref string) bool {
+	return p.inner != nil && p.inner.Match(ref)
+}
+
+func (p previewAudioProvider) Open(ctx context.Context, ref string) (provider.Source, error) {
+	if p.inner == nil {
+		return provider.Source{}, provider.ErrNoProvider
+	}
+
+	return p.inner.Open(withNoCacheStream(ctx), ref)
+}
+
 func (r *audioRouter) Match(ref string) bool {
 	return r.providerFor(ref) != nil
 }

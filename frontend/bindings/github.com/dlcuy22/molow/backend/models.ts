@@ -469,16 +469,13 @@ export interface PresetImportResult {
 
 /**
  * PreviewConfig is the preview window. StartMs and LengthMs are milliseconds
- * from the start of the track; a LengthMs of 0 means "to the end". FadeMs is
- * the ramp at each edge, Loop repeats the window until the selection changes,
- * and Volume is the preview's own level in [0, 1].
+ * from the start of the track; a LengthMs of 0 means "to the end". Loop
+ * repeats the window until the selection changes.
  */
 export interface PreviewConfig {
     "startMs": number;
     "lengthMs": number;
-    "fadeMs": number;
     "loop": boolean;
-    "volume": number;
 }
 
 /**
@@ -535,6 +532,7 @@ export interface SessionState {
     "defaultLibraryId": string;
     "translateLyrics": boolean;
     "autoMixDisabled": boolean;
+    "preview"?: PreviewConfig | null;
 
     /**
      * Decode effect stages separately so an incompatible plugin cannot reset other preferences.

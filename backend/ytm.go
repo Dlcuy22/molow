@@ -868,11 +868,14 @@ func (p *ytmProvider) Open(ctx context.Context, ref string) (provider.Source, er
 	if id == "" {
 		return provider.Source{}, fmt.Errorf("ytm: %q carries no track id", ref)
 	}
+	persist := !isNoCacheStream(ctx)
 
 	dlKey := downloadKeyFor(ref)
 	if p.downloads != nil && dlKey != "" {
 		if dlPath, ok := p.downloads.Path(dlKey); ok {
-			p.setOpenCached(ref, true)
+			if persist {
+				p.setOpenCached(ref, true)
+			}
 			tags := downloadtrack.ReadFileTags(dlPath)
 			track := p.trackFor(ref, nil)
 			track.Title = firstNonEmpty(track.Title, tags.Title)
@@ -916,7 +919,9 @@ func (p *ytmProvider) Open(ctx context.Context, ref string) (provider.Source, er
 	}
 
 	if p.tracks != nil && p.tracks.Has(id) {
-		p.setOpenCached(ref, true)
+		if persist {
+			p.setOpenCached(ref, true)
+		}
 		p.logger().Debug("trackcache: hit", "id", id)
 		track := p.hydrateTrackThumb(ctx, ref, p.trackFor(ref, nil))
 		// A cached track may have gained art or an album since it was stored,
@@ -947,7 +952,9 @@ func (p *ytmProvider) Open(ctx context.Context, ref string) (provider.Source, er
 		}
 		src.Opener = func(stop <-chan struct{}) (decode.Decoder, error) {
 			if rc, _, ok := p.tracks.Get(id); ok {
-				p.setOpenCached(ref, true)
+				if persist {
+					p.setOpenCached(ref, true)
+				}
 				dec, err := openSeekableContainer(rc)
 				if err != nil {
 					_ = rc.Close()
@@ -961,7 +968,9 @@ func (p *ytmProvider) Open(ctx context.Context, ref string) (provider.Source, er
 
 			// The file was evicted between Open and Opener; fall back to a
 			// fresh remote fetch.
-			p.setOpenCached(ref, false)
+			if persist {
+				p.setOpenCached(ref, false)
+			}
 			p.logger().Debug("trackcache: evicted before open, falling back to network", "id", id)
 
 			dec, err := p.fetchRemoteDecoder(ctx, stop, ref, id)
@@ -1001,7 +1010,9 @@ func (p *ytmProvider) Open(ctx context.Context, ref string) (provider.Source, er
 		return src, nil
 	}
 
-	p.setOpenCached(ref, false)
+	if persist {
+		p.setOpenCached(ref, false)
+	}
 	if p.tracks != nil {
 		p.logger().Debug("trackcache: miss", "id", id)
 	}
@@ -1064,8 +1075,11 @@ func (p *ytmProvider) Open(ctx context.Context, ref string) (provider.Source, er
 	}
 
 	buf := trackcache.NewStreamBuffer(id, p.tracks, p.logger())
+	buf.SetPersist(persist)
 	buf.SetMeta(ytmCacheMeta(ref, track))
-	p.streams.Track(ref, buf)
+	if persist {
+		p.streams.Track(ref, buf)
+	}
 	if contentLen > 0 {
 		buf.SetTotal(contentLen)
 	}
@@ -1127,7 +1141,6 @@ func (p *ytmProvider) Open(ctx context.Context, ref string) (provider.Source, er
 
 				return nil, err
 			}
-			buf.MarkVerified()
 
 			return wrapClosingDecoder(dec, r), nil
 		}
@@ -1224,6 +1237,7 @@ func (p *ytmProvider) fetchRemoteDecoder(ctx context.Context, stop <-chan struct
 		return nil, fmt.Errorf("ytm: no audio format for %s", id)
 	}
 	buf := trackcache.NewStreamBuffer(id, p.tracks, p.logger())
+	buf.SetPersist(!isNoCacheStream(ctx))
 	buf.SetMeta(ytmCacheMeta(ref, p.trackFor(ref, nil)))
 	if err := buf.InitFile(); err != nil {
 		buf.Finish(err)

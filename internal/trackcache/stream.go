@@ -102,6 +102,7 @@ type StreamBuffer struct {
 	done        bool
 	err         error
 	meta        *Meta
+	persist     bool
 	verified    bool
 	committed   bool
 	cleaned     bool
@@ -116,10 +117,11 @@ func NewStreamBuffer(id string, tracks *Store, log *slog.Logger) *StreamBuffer {
 		dir = tracks.Dir()
 	}
 	b := &StreamBuffer{
-		id:     id,
-		tracks: tracks,
-		log:    log,
-		dir:    dir,
+		id:      id,
+		tracks:  tracks,
+		log:     log,
+		dir:     dir,
+		persist: true,
 	}
 	b.cond = sync.NewCond(&b.mu)
 
@@ -198,6 +200,16 @@ func (b *StreamBuffer) MarkVerified() {
 	}
 	b.mu.Lock()
 	b.verified = true
+	b.mu.Unlock()
+}
+
+// SetPersist controls whether a finished, verified stream is promoted into [Store].
+func (b *StreamBuffer) SetPersist(persist bool) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.persist = persist
 	b.mu.Unlock()
 }
 
@@ -309,7 +321,7 @@ func (b *StreamBuffer) maybeFinalizeLocked() (bool, int64) {
 	if !b.done || b.readers > 0 || b.cleaned || b.committed || b.path == "" {
 		return false, 0
 	}
-	if b.err == nil && b.verified && b.tracks != nil && b.written > 0 {
+	if b.persist && b.err == nil && b.verified && b.tracks != nil && b.written > 0 {
 		var (
 			promoted bool
 			err      error
@@ -327,7 +339,7 @@ func (b *StreamBuffer) maybeFinalizeLocked() (bool, int64) {
 		}
 	}
 
-	if b.err != nil || b.hadSeekable {
+	if b.err != nil || b.hadSeekable || !b.persist {
 		_ = os.Remove(b.path)
 		b.cleaned = true
 		b.path = ""

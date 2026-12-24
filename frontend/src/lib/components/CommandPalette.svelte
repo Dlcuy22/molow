@@ -10,6 +10,7 @@
   import { matchQueue, hasTags, isPlaylistKind, playlistIDFromQuery, ytmKindLabel, ytmPlaylistResult, ytmResultRow, ytmSubtitle } from "../search";
   import { formatTime, isRemoteRef, subtitle } from "../format";
   import ScrollBar from "../ui/ScrollBar.svelte";
+  import Slider from "./settings/Slider.svelte";
   import type {
     PreviewConfig,
     PreviewState,
@@ -158,15 +159,18 @@
     return true;
   }
 
-  /** canPreview reports whether the audition can sound a row. It is local-only:
-   *  a YouTube Music track, whether a search hit or already queued, has no file
-   *  the preview player can open. */
+  /** canPreview reports whether the audition can sound a row. Local files and
+   *  playable YouTube Music tracks (queued or searched) are supported; albums,
+   *  playlists, artists, and other remote sources cannot be auditioned. */
   function canPreview(row: PaletteRow | undefined): boolean {
-    if (!row || row.ytm) {
+    if (!row || row.path === "") {
+      return false;
+    }
+    if (row.ytm && (!row.ytm.playable || isPlaylistKind(row.ytm))) {
       return false;
     }
 
-    return row.path !== "" && !isRemoteRef(row.path);
+    return !isRemoteRef(row.path) || row.path.startsWith("ytm:");
   }
 
   /** rowCoverSrc returns the Wails asset URL for a palette row's thumbnail. */
@@ -305,58 +309,30 @@
   // The timer outlives the effect by design, so it is cleared on unmount here.
   onDestroy(clearSearchTimer);
 
-  // Preview follows the highlight, but only while preview mode is on. A short
-  // debounce keeps a held arrow key from starting a preview for every row it
-  // passes through; only where the selection rests is auditioned.
-  //
+  // Preview follows the highlight immediately while preview mode is on.
   // The dedupe key is the last path *requested*, not the Go-reported preview
   // path: with looping off, a window ends and the preview goes inactive, and
   // comparing against that state would restart the same preview forever.
-  //
-  // The timer is deliberately NOT cleared from the effect's teardown. Snapshot
-  // pushes arrive 4x a second and rebuild the queue array, so this effect re-runs
-  // on every push even when the highlight has not moved; a teardown that cleared
-  // the timer would cancel a pending preview and never reschedule it, which made
-  // the preview lag behind or stick on an earlier row.
-  let previewTimer: ReturnType<typeof setTimeout> | null = null;
   let lastPreviewRequest = "";
-
-  function clearPreviewTimer() {
-    if (previewTimer !== null) {
-      clearTimeout(previewTimer);
-      previewTimer = null;
-    }
-  }
 
   $effect(() => {
     const row = matches[cursor];
     const path = row?.path ?? "";
 
-    // Preview is local-only. A remote row has no file the preview player can
-    // open, so attempting one would fail the audition and leave the main track
-    // paused for a session that never sounded.
+    // Only rows that can actually play audio (local files and YouTube Music
+    // tracks) can be auditioned; skipping non-playable rows avoids stalling the
+    // main track for a session that never sounds.
     if (!open || !previewMode || !canPreview(row)) {
-      clearPreviewTimer();
       lastPreviewRequest = "";
 
       return;
     }
     if (path === "" || path === lastPreviewRequest) {
-      // Same target: leave any pending timer alone so a snapshot push cannot
-      // cancel the preview that is about to start.
       return;
     }
     lastPreviewRequest = path;
-
-    clearPreviewTimer();
-    previewTimer = setTimeout(() => {
-      previewTimer = null;
-      commands.previewStart(path);
-    }, 180);
+    commands.previewStart(path);
   });
-
-  // The timer outlives the effect by design, so it is cleared on unmount here.
-  onDestroy(clearPreviewTimer);
 
   // Leaving preview mode, or closing the palette, stops the audition so the
   // main track resumes. The Go side ends the session the same way.
@@ -645,7 +621,7 @@
   >
     <div
       out:dialogOut
-      class="motion-dialog mt-[8vh] flex max-h-[70vh] w-full max-w-xl flex-col overflow-hidden rounded-[6px] border border-line bg-surface"
+      class="motion-dialog mt-[8vh] flex max-h-[70vh] w-full max-w-xl flex-col overflow-hidden rounded-[6px] border border-line bg-bg shadow-menu"
       role="dialog"
       aria-modal="true"
       aria-label={importMode
@@ -678,18 +654,18 @@
              the queue, a row that is itself remote cannot be auditioned either,
              so the control is disabled with the reason rather than accepting a
              click that cannot sound. -->
-        {#if !isYTM}
+        {#if !importMode}
           <button
             class="flex shrink-0 items-center gap-1.5 rounded-[4px] px-2 py-1 text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-40"
-            class:bg-accent={previewMode}
-            class:text-bg={previewMode}
+            class:bg-fg={previewMode}
+            class:text-bg-dark={previewMode}
             class:text-muted={!previewMode}
-            class:hover:bg-hover={!previewMode && previewAvailable}
+            class:hover:bg-row-hover={!previewMode && previewAvailable}
             aria-pressed={previewMode}
             disabled={!previewMode && !previewAvailable}
             title={previewAvailable || previewMode
               ? "Preview the highlighted track (Ctrl+Alt+P)"
-              : "Only local tracks can be previewed"}
+              : "Only local and YouTube Music tracks can be previewed"}
             onclick={() => {
               togglePreviewMode();
               refocus();
@@ -729,107 +705,28 @@
         </div>
       {/if}
 
-      {#if previewMode}
-        <!-- The mode is a session, so its state is stated once here rather than
-             on every row: what is auditioning, and whether it repeats. -->
-        <div class="flex items-center gap-3 border-b border-line bg-selected/40 px-3 py-1.5 text-[11px] text-muted">
-          <span class="flex items-center gap-1.5">
-            {previewingPath ? "Previewing the highlighted track" : "Move to preview a track"}
-          </span>
-          <!-- Say what happened to the real track while an audition sounds, so
-               a paused player is explained rather than looking broken. -->
-          {#if preview.active}
-            <span class="truncate">Main track paused</span>
-          {/if}
-          <button
-            class="ml-auto rounded-[4px] px-1.5 py-0.5 transition-colors hover:bg-hover hover:text-fg"
-            class:text-fg={$previewConfig.loop}
-            aria-pressed={$previewConfig.loop}
-            title="Loop the preview (Ctrl+Alt+L)"
-            onclick={() =>
-              commands.setPreviewConfig({ ...$previewConfig, loop: !$previewConfig.loop })}
-          >
-            {$previewConfig.loop ? "Loop on" : "Loop off"}
-          </button>
-        </div>
-      {/if}
-
       {#if settingsOpen}
         <!-- Settings are a small panel, not a modal: they are edited while the
              queue stays visible, because the effect of a change is audible. -->
-        <div class="grid grid-cols-2 gap-x-4 gap-y-3 border-b border-line bg-bg/40 px-3 py-3 text-[11px] text-muted">
-          <label class="flex flex-col gap-1">
-            <span class="flex justify-between">
-              <span>Preview length</span>
-              <span class="tabular-nums text-fg">{$previewConfig.lengthMs / 1000}s</span>
-            </span>
-            <input
-              class="range"
-              type="range"
-              min="5"
-              max="120"
-              step="5"
-              value={$previewConfig.lengthMs / 1000}
-              oninput={(e) => setPreviewMs("lengthMs", Number(e.currentTarget.value))}
-            />
-          </label>
-          <label class="flex flex-col gap-1">
-            <span class="flex justify-between">
-              <span>Start at</span>
-              <span class="tabular-nums text-fg">{$previewConfig.startMs / 1000}s</span>
-            </span>
-            <input
-              class="range"
-              type="range"
-              min="0"
-              max="300"
-              step="5"
-              value={$previewConfig.startMs / 1000}
-              oninput={(e) => setPreviewMs("startMs", Number(e.currentTarget.value))}
-            />
-          </label>
-          <label class="flex flex-col gap-1">
-            <span class="flex justify-between">
-              <span>Fade</span>
-              <span class="tabular-nums text-fg">{$previewConfig.fadeMs}ms</span>
-            </span>
-            <input
-              class="range"
-              type="range"
-              min="0"
-              max="2000"
-              step="50"
-              value={$previewConfig.fadeMs}
-              oninput={(e) =>
-                commands.setPreviewConfig({
-                  ...$previewConfig,
-                  fadeMs: Number(e.currentTarget.value),
-                })}
-            />
-          </label>
-          <label class="flex flex-col gap-1">
-            <span class="flex justify-between">
-              <span>Preview volume</span>
-              <span class="tabular-nums text-fg">{Math.round($previewConfig.volume * 100)}%</span>
-            </span>
-            <input
-              class="range"
-              type="range"
-              min="0"
-              max="100"
-              step="5"
-              value={$previewConfig.volume * 100}
-              oninput={(e) =>
-                commands.setPreviewConfig({
-                  ...$previewConfig,
-                  volume: Number(e.currentTarget.value) / 100,
-                })}
-            />
-          </label>
-          <p class="col-span-2 text-[11px] text-muted">
-            Previews play on a second output. The current track pauses for the session and
-            resumes when you leave preview mode.
-          </p>
+        <div class="grid grid-cols-2 gap-x-4 gap-y-3 border-b border-line bg-bg-dark/60 px-3 py-3">
+          <Slider
+            label="Preview length"
+            value={$previewConfig.lengthMs / 1000}
+            min={5}
+            max={120}
+            step={5}
+            unit="s"
+            onchange={(s) => setPreviewMs("lengthMs", s)}
+          />
+          <Slider
+            label="Start at"
+            value={$previewConfig.startMs / 1000}
+            min={0}
+            max={300}
+            step={5}
+            unit="s"
+            onchange={(s) => setPreviewMs("startMs", s)}
+          />
         </div>
       {/if}
 
@@ -866,7 +763,7 @@
         <ul
           bind:this={listEl}
           id="palette-results"
-          class="scroll-none min-h-0 flex-1 overflow-y-auto py-1"
+          class="scroll-none min-h-0 flex-1 overflow-y-auto py-1 pl-1.5 pr-5"
           role="listbox"
         >
           {#each matches as row, i (isYTM ? `ytm-${row.ytm?.videoId || i}` : `${row.path}-${row.index}`)}
@@ -880,7 +777,7 @@
               title={importMode && row.ytm?.kind === "Album"
                 ? "Albums can't be imported yet, pick a song or a playlist"
                 : undefined}
-              class="flex items-center gap-2 px-3 py-2"
+              class="flex items-center gap-2 rounded-[6px] px-2.5 py-2"
               class:cursor-pointer={isSelectable(row)}
               class:cursor-default={!isSelectable(row)}
               class:opacity-50={!isSelectable(row)}
@@ -953,7 +850,7 @@
               <!-- Row state is always a word, never colour alone. Preview
                    takes precedence over Playing: while an audition is
                    sounding, that is what the row is doing. -->
-              {#if previewMode && !row.ytm && isRemoteRef(row.path)}
+              {#if previewMode && !canPreview(row)}
                 <span class="shrink-0 text-[11px] text-muted">No preview</span>
               {:else if isPreviewing(row)}
                 <span class="flex shrink-0 items-center gap-1 text-[11px] text-fg">

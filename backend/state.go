@@ -41,8 +41,9 @@ type SessionState struct {
 	SidebarWidth    int     `json:"sidebarWidth"`
 	Pins            []Pin   `json:"pins"`
 	DefaultLibrary  string  `json:"defaultLibraryId"`
-	TranslateLyrics bool    `json:"translateLyrics"`
-	AutoMixDisabled bool    `json:"autoMixDisabled"`
+	TranslateLyrics bool           `json:"translateLyrics"`
+	AutoMixDisabled bool           `json:"autoMixDisabled"`
+	Preview         *PreviewConfig `json:"preview,omitempty"`
 	// Decode effect stages separately so an incompatible plugin cannot reset other preferences.
 	Effects json.RawMessage `json:"effects,omitempty"`
 	// AppliedPresets joins each stage ID to the preset last applied to it.
@@ -67,10 +68,13 @@ func statePath() (string, error) {
 // defaultSessionState is a fresh install's state: full volume, the rail at the
 // shipped width.
 func defaultSessionState() SessionState {
+	preview := defaultPreviewConfig()
+
 	return SessionState{
 		Version:      stateVersion,
 		Volume:       1,
 		SidebarWidth: defaultSidebarWidth,
+		Preview:      &preview,
 	}
 }
 
@@ -149,6 +153,14 @@ func normalizeSessionState(s SessionState) SessionState {
 		} else {
 			s.AppliedPresets = clean
 		}
+	}
+
+	if s.Preview == nil {
+		def := defaultPreviewConfig()
+		s.Preview = &def
+	} else {
+		norm := normalizePreviewConfig(*s.Preview)
+		s.Preview = &norm
 	}
 
 	// A check timestamp far in the future (hand edit, clock skew) would

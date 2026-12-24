@@ -104,11 +104,9 @@ export const overlaySupported = writable<boolean>(false);
 /** previewConfig is the preview window the Go side holds. The UI edits it
  *  through SetPreviewConfig and mirrors the accepted value here. */
 export const previewConfig = writable<PreviewConfig>({
-  startMs: 0,
+  startMs: 50000,
   lengthMs: 30000,
-  fadeMs: 300,
   loop: true,
-  volume: 1,
 });
 
 /** cover is the current track's artwork URL on the Wails asset server, or ""

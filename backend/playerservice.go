@@ -87,7 +87,8 @@ type PlayerService struct {
 	preview *previewer
 
 	// art owns canonical <= 512px cover storage, data URLs, and accent palettes.
-	art *artwork.Store
+	art           *artwork.Store
+	stockBackdrop []byte
 
 	// tracks owns the size-bounded on-disk LRU cache for streamed online tracks.
 	tracks *trackcache.Store
@@ -382,11 +383,21 @@ func (s *PlayerService) ServiceStartup(_ context.Context, _ application.ServiceO
 	if s.state.Volume > 0 {
 		s.player.SetVolume(s.state.Volume)
 	}
-	pp, err := molo.New()
+	pp, err := molo.New(
+		molo.WithProviders(
+			previewAudioProvider{inner: s.ensureSourceRouter()},
+			provider.NewNetworkProvider(nil),
+			provider.LocalAudio{},
+		),
+	)
 	if err != nil {
 		return fmt.Errorf("build preview player: %w", err)
 	}
 	s.preview = newPreviewer(s, pp)
+	if s.state.Preview != nil {
+		s.preview.configure(*s.state.Preview)
+	}
+	s.preview.setVolume(s.player.Snapshot().Volume)
 	s.preview.start()
 	// Drain engine events continuously so molo's event channel never backs up.
 	s.wg.Add(3)
@@ -1626,8 +1637,8 @@ func (s *PlayerService) PlayIndex(index int) error {
 	return s.command(func() error { return s.player.PlayIndex(index) })
 }
 
-// PreviewStart auditions a local queued track on the preview player while pausing the main track.
-// YouTube Music references are rejected because preview has no YTM provider.
+// PreviewStart auditions a local or YouTube Music track on the preview player
+// while pausing the main track.
 func (s *PlayerService) PreviewStart(path string) error {
 	if s.preview == nil {
 		return fmt.Errorf("preview is not available")
@@ -1635,8 +1646,8 @@ func (s *PlayerService) PreviewStart(path string) error {
 	if path == "" {
 		return fmt.Errorf("preview needs a path")
 	}
-	if isYTMRef(path) {
-		return fmt.Errorf("preview is for local tracks")
+	if kind, _, _, remote := library.ParseRemoteRef(path); remote && kind != library.KindYTM {
+		return fmt.Errorf("preview is for local and YouTube Music tracks")
 	}
 	s.preview.play(path)
 
@@ -1656,18 +1667,28 @@ func (s *PlayerService) PreviewStop() error {
 // PreviewConfig reads the preview window settings in force.
 func (s *PlayerService) PreviewConfig() PreviewConfig {
 	if s.preview == nil {
-		return normalizePreviewConfig(PreviewConfig{})
+		return defaultPreviewConfig()
 	}
 
 	return s.preview.config()
 }
 
-// SetPreviewConfig normalizes and updates the preview window settings.
+// SetPreviewConfig normalizes, applies, and persists the preview window settings.
 func (s *PlayerService) SetPreviewConfig(cfg PreviewConfig) error {
 	if s.preview == nil {
 		return fmt.Errorf("preview is not available")
 	}
+	cfg = normalizePreviewConfig(cfg)
 	s.preview.configure(cfg)
+	s.updateSessionState(false, func(st *SessionState) bool {
+		if st.Preview != nil && *st.Preview == cfg {
+			return false
+		}
+		next := cfg
+		st.Preview = &next
+
+		return true
+	})
 
 	return nil
 }
@@ -1737,16 +1758,20 @@ func (s *PlayerService) OpenFolder() error {
 	return s.LoadPaths([]string{dir})
 }
 
-// SetVolume sets the master gain in [0, 1].
+// SetVolume sets the master gain in [0, 1] and mirrors it to the preview player.
 func (s *PlayerService) SetVolume(v float64) error {
+	clamped := clamp01(v)
 	if err := s.command(func() error {
-		s.player.SetVolume(clamp01(v))
+		s.player.SetVolume(clamped)
+		if s.preview != nil {
+			s.preview.setVolume(clamped)
+		}
 
 		return nil
 	}); err != nil {
 		return err
 	}
-	s.recordVolume(clamp01(v))
+	s.recordVolume(clamped)
 
 	return nil
 }
@@ -2451,6 +2476,16 @@ func cloneQueueSnapshot(q QueueSnapshot) QueueSnapshot {
 	q.Queue = slices.Clone(q.Queue)
 	q.UpNext = slices.Clone(q.UpNext)
 	return q
+}
+
+func (s *PlayerService) emitPreviewSnapshot() {
+	if s == nil || s.player == nil {
+		return
+	}
+	if s.emitHook == nil && application.Get() == nil {
+		return
+	}
+	s.emitState(s.Snapshot())
 }
 
 func (s *PlayerService) emitState(snap Snapshot) {

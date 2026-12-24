@@ -46,6 +46,9 @@ type fakePlayer struct {
 	// the web UI forwarded it.
 	repeat molo.RepeatMode
 
+	// volume mirrors SetVolume so tests can inspect the player's current gain.
+	volume float64
+
 	// debugCh is the consumer side of the fake's debug stream. It is nil unless
 	// a test sets it, and a nil channel simply never yields, so the pump waits
 	// on shutdown instead of reading records.
@@ -57,7 +60,7 @@ type fakePlayer struct {
 var _ molo.Player = (*fakePlayer)(nil)
 
 func newFakePlayer() *fakePlayer {
-	return &fakePlayer{state: molo.Idle, autoActivate: true, autoSeek: true}
+	return &fakePlayer{state: molo.Idle, autoActivate: true, autoSeek: true, volume: 1}
 }
 
 func (f *fakePlayer) record(s string) {
@@ -122,7 +125,7 @@ func (f *fakePlayer) Snapshot() molo.Snapshot {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	return molo.Snapshot{State: f.state, Path: f.path, Position: f.pos, Duration: f.duration, Meta: f.meta}
+	return molo.Snapshot{State: f.state, Path: f.path, Position: f.pos, Duration: f.duration, Volume: f.volume, Meta: f.meta}
 }
 
 func (f *fakePlayer) Events() <-chan molo.Event { return nil }
@@ -353,7 +356,12 @@ func (f *fakePlayer) Seek(d time.Duration) error {
 	return nil
 }
 
-func (f *fakePlayer) SetVolume(v float64) { f.record("volume") }
+func (f *fakePlayer) SetVolume(v float64) {
+	f.record("volume")
+	f.mu.Lock()
+	f.volume = v
+	f.mu.Unlock()
+}
 
 func (f *fakePlayer) SwapDecoder(name string) error { return nil }
 
@@ -425,7 +433,7 @@ func newPreviewHarness(t *testing.T, main *fakePlayer) (*previewer, *fakePlayer)
 	svc := &PlayerService{player: main}
 	second := newFakePlayer()
 	pv := newPreviewer(svc, second)
-	pv.cfg.FadeMs = 0
+	pv.fadeMs = 0
 	pv.start()
 	t.Cleanup(pv.close)
 

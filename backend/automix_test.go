@@ -774,3 +774,26 @@ func TestAutoMixMoveUpNextAndMoveUpNextIndices(t *testing.T) {
 		t.Fatal("expected out-of-range error for destination past end")
 	}
 }
+
+func TestAutoMixSnapshotTrimsTopicArtist(t *testing.T) {
+	svc, _ := newAutoMixTestService(t, func(_ context.Context, _ string, _ *string, _ []ytm.RadioBuilderModifier) (*ytm.RadioData, error) {
+		return &ytm.RadioData{
+			Items: []ytm.Song{
+				{ID: "u0", Name: "Lover Girl", Artists: []ytm.Artist{{Name: "Laufey - Topic"}}},
+				{ID: "u1", Name: "we fell in love in october", Artists: []ytm.Artist{{Name: "girl in red - Topic"}}},
+			},
+		}, nil
+	})
+	if err := svc.PlayRefs([]string{"ytm:seed"}); err != nil {
+		t.Fatalf("PlayRefs: %v", err)
+	}
+	waitUntil(t, func() bool { return len(svc.Snapshot().UpNext) == 2 })
+
+	upNext := svc.Snapshot().UpNext
+	if upNext[0].Artist != "Laufey" {
+		t.Fatalf("UpNext[0].Artist = %q, want %q", upNext[0].Artist, "Laufey")
+	}
+	if upNext[1].Artist != "girl in red" {
+		t.Fatalf("UpNext[1].Artist = %q, want %q", upNext[1].Artist, "girl in red")
+	}
+}

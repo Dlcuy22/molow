@@ -127,6 +127,7 @@ func (a *autoMixState) snapshot() (rows []QueueRow, disabled bool, loading bool)
 	for i, it := range a.items {
 		row := it.row
 		row.Index = i
+		row.Artist = trimArtistTopic(row.Artist)
 		rows[i] = row
 	}
 

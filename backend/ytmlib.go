@@ -314,6 +314,13 @@ func (y *ytmSource) session() *ytmSession {
 	return y.svc.ytmManager().session(y.id)
 }
 
+func (y *ytmSource) isGuest() bool {
+	if y == nil || y.svc == nil {
+		return false
+	}
+	return y.svc.ytmManager().isGuestLibrary(y.id)
+}
+
 func (y *ytmSource) isExpired() bool {
 	sess := y.session()
 	return sess != nil && sess.authExpired.Load()
@@ -348,6 +355,8 @@ func (y *ytmSource) Describe(context.Context) (library.Library, error) {
 	switch {
 	case y.svc.isScanningLibrary(y.id):
 		lib.Status = library.StatusScanning
+	case y.isGuest():
+		lib.Status = library.StatusReady
 	case sess != nil && sess.authExpired.Load():
 		lib.Status = library.StatusExpired
 		lib.Message = "YouTube Music session expired. Sign in again to sync or edit."
@@ -571,19 +580,21 @@ func (y *ytmSource) SetLiked(ctx context.Context, ref string, liked bool) error 
 	if videoID == "" {
 		return fmt.Errorf("ytm: %q has no video id", ref)
 	}
-	ops, err := y.signedInOps()
-	if err != nil {
-		return err
-	}
-	status := ytm.SongLikedStatusNeutral
-	if liked {
-		status = ytm.SongLikedStatusLiked
-	}
-	if err := ops.setSongLiked(y.syncCtx(ctx), videoID, status); err != nil {
-		if errors.Is(err, ytm.ErrSessionExpired) {
-			y.markExpired()
+	if !y.isGuest() || y.svc.ytmOpsOverride != nil {
+		ops, err := y.signedInOps()
+		if err != nil {
+			return err
 		}
-		return err
+		status := ytm.SongLikedStatusNeutral
+		if liked {
+			status = ytm.SongLikedStatusLiked
+		}
+		if err := ops.setSongLiked(y.syncCtx(ctx), videoID, status); err != nil {
+			if errors.Is(err, ytm.ErrSessionExpired) {
+				y.markExpired()
+			}
+			return err
+		}
 	}
 	scopedRef := library.ScopedRemoteRef(library.KindYTM, y.id, videoID)
 	if liked && y.store != nil {
@@ -591,6 +602,9 @@ func (y *ytmSource) SetLiked(ctx context.Context, ref string, liked bool) error 
 			var meta ytmTrack
 			if y.svc != nil && y.svc.ytm != nil {
 				meta, _ = y.svc.ytm.lookup(scopedRef)
+				if meta.ID == "" {
+					meta, _ = y.svc.ytm.lookup(ref)
+				}
 			}
 			coverID := meta.CoverID
 			if coverID == "" && y.svc != nil {
@@ -614,7 +628,13 @@ func (y *ytmSource) SetLiked(ctx context.Context, ref string, liked bool) error 
 	if err := y.store.SetLiked(scopedRef, liked); err != nil {
 		return err
 	}
-	if lm, ok, err := y.store.PlaylistByRemoteID(y.id, ytmLikedPlaylistRemoteID); err == nil && ok {
+	lm, ok, err := y.store.PlaylistByRemoteID(y.id, ytmLikedPlaylistRemoteID)
+	if !ok && err == nil && liked && y.isGuest() {
+		if created, cerr := y.store.UpsertRemotePlaylist(y.id, "Liked Music", ytmLikedPlaylistRemoteID, false); cerr == nil {
+			lm, ok = created, true
+		}
+	}
+	if ok {
 		if liked {
 			_ = y.store.PrependToPlaylist(lm.ID, []string{scopedRef})
 		} else {
@@ -641,6 +661,9 @@ func (y *ytmSource) CreatePlaylist(ctx context.Context, name string) (library.Pl
 }
 
 func (y *ytmSource) CreatePlaylistWithPrivacy(ctx context.Context, name, privacy string) (library.Playlist, error) {
+	if y.isGuest() && y.svc.ytmOpsOverride == nil {
+		return y.store.CreatePlaylist(y.id, name)
+	}
 	ops, err := y.signedInOps()
 	if err != nil {
 		return library.Playlist{}, err
@@ -669,13 +692,6 @@ func (y *ytmSource) AddToPlaylist(ctx context.Context, playlistID string, refs [
 	if !pl.Owned {
 		return fmt.Errorf("ytm: this playlist belongs to another account")
 	}
-	if pl.RemoteID == "" {
-		return fmt.Errorf("ytm: playlist %q has no remote id", pl.Name)
-	}
-	ops, err := y.signedInOps()
-	if err != nil {
-		return err
-	}
 
 	videoIDs := make([]string, 0, len(refs))
 	for _, ref := range refs {
@@ -688,18 +704,26 @@ func (y *ytmSource) AddToPlaylist(ctx context.Context, playlistID string, refs [
 	if len(videoIDs) == 0 {
 		return nil
 	}
-	mode := ytm.DedupeAsk
-	if len(videoIDs) > 1 {
-		mode = ytm.DedupeDrop
-	}
-	if err := ops.addSongsToPlaylist(y.syncCtx(ctx), pl.RemoteID, videoIDs, mode); err != nil {
-		if errors.Is(err, ytm.ErrDuplicates) {
-			return fmt.Errorf("ytm: already in %q", pl.Name)
+
+	// Local-only playlists (remote_id == "") and guest mode stay strictly in SQLite.
+	if pl.RemoteID != "" && (!y.isGuest() || y.svc.ytmOpsOverride != nil) {
+		ops, err := y.signedInOps()
+		if err != nil {
+			return err
 		}
-		if errors.Is(err, ytm.ErrSessionExpired) {
-			y.markExpired()
+		mode := ytm.DedupeAsk
+		if len(videoIDs) > 1 {
+			mode = ytm.DedupeDrop
 		}
-		return err
+		if err := ops.addSongsToPlaylist(y.syncCtx(ctx), pl.RemoteID, videoIDs, mode); err != nil {
+			if errors.Is(err, ytm.ErrDuplicates) {
+				return fmt.Errorf("ytm: already in %q", pl.Name)
+			}
+			if errors.Is(err, ytm.ErrSessionExpired) {
+				y.markExpired()
+			}
+			return err
+		}
 	}
 
 	scopedRefs := make([]string, 0, len(refs))
@@ -784,13 +808,6 @@ func (y *ytmSource) RemoveFromPlaylist(ctx context.Context, playlistID string, r
 	if !pl.Owned {
 		return fmt.Errorf("ytm: this playlist belongs to another account")
 	}
-	if pl.RemoteID == "" {
-		return fmt.Errorf("ytm: playlist %q has no remote id", pl.Name)
-	}
-	ops, err := y.signedInOps()
-	if err != nil {
-		return err
-	}
 
 	wanted := make(map[string]bool, len(refs))
 	for _, ref := range refs {
@@ -802,30 +819,36 @@ func (y *ytmSource) RemoveFromPlaylist(ctx context.Context, playlistID string, r
 		return nil
 	}
 
-	remotePl, err := ops.loadPlaylistForEdit(y.syncCtx(ctx), pl.RemoteID)
-	if err != nil {
-		if errors.Is(err, ytm.ErrSessionExpired) {
-			y.markExpired()
+	if pl.RemoteID != "" && (!y.isGuest() || y.svc.ytmOpsOverride != nil) {
+		ops, err := y.signedInOps()
+		if err != nil {
+			return err
 		}
-		return err
-	}
-	var actions []ytm.PlaylistEditAction
-	for i, song := range remotePl.Items {
-		if !wanted[song.ID] || i >= len(remotePl.ItemSetIDs) {
-			continue
-		}
-		actions = append(actions, ytm.PlaylistEditAction{
-			Action:         ytm.PlaylistEditActionRemoveVideo,
-			RemovedVideoID: song.ID,
-			SetVideoID:     remotePl.ItemSetIDs[i],
-		})
-	}
-	if len(actions) > 0 {
-		if err := ops.editPlaylist(y.syncCtx(ctx), pl.RemoteID, actions); err != nil {
+		remotePl, err := ops.loadPlaylistForEdit(y.syncCtx(ctx), pl.RemoteID)
+		if err != nil {
 			if errors.Is(err, ytm.ErrSessionExpired) {
 				y.markExpired()
 			}
 			return err
+		}
+		var actions []ytm.PlaylistEditAction
+		for i, song := range remotePl.Items {
+			if !wanted[song.ID] || i >= len(remotePl.ItemSetIDs) {
+				continue
+			}
+			actions = append(actions, ytm.PlaylistEditAction{
+				Action:         ytm.PlaylistEditActionRemoveVideo,
+				RemovedVideoID: song.ID,
+				SetVideoID:     remotePl.ItemSetIDs[i],
+			})
+		}
+		if len(actions) > 0 {
+			if err := ops.editPlaylist(y.syncCtx(ctx), pl.RemoteID, actions); err != nil {
+				if errors.Is(err, ytm.ErrSessionExpired) {
+					y.markExpired()
+				}
+				return err
+			}
 		}
 	}
 	if err := y.store.RemoveFromPlaylist(playlistID, refs); err != nil {
@@ -846,12 +869,12 @@ func (y *ytmSource) RenamePlaylist(ctx context.Context, playlistID, name string)
 	if !pl.Owned {
 		return fmt.Errorf("ytm: this playlist belongs to another account")
 	}
-	ops, err := y.signedInOps()
-	if err != nil {
-		return err
-	}
-	if pl.RemoteID != "" {
-		err := ops.editPlaylist(y.syncCtx(ctx), pl.RemoteID, []ytm.PlaylistEditAction{{
+	if pl.RemoteID != "" && (!y.isGuest() || y.svc.ytmOpsOverride != nil) {
+		ops, err := y.signedInOps()
+		if err != nil {
+			return err
+		}
+		err = ops.editPlaylist(y.syncCtx(ctx), pl.RemoteID, []ytm.PlaylistEditAction{{
 			Action:       ytm.PlaylistEditActionSetName,
 			PlaylistName: name,
 		}})
@@ -873,11 +896,11 @@ func (y *ytmSource) DeletePlaylist(ctx context.Context, playlistID string) error
 	if isYTMBuiltInLikedID(pl.RemoteID) {
 		return fmt.Errorf("ytm: Liked Music cannot be deleted")
 	}
-	ops, err := y.signedInOps()
-	if err != nil {
-		return err
-	}
-	if pl.RemoteID != "" {
+	if pl.RemoteID != "" && (!y.isGuest() || y.svc.ytmOpsOverride != nil) {
+		ops, err := y.signedInOps()
+		if err != nil {
+			return err
+		}
 		if pl.Owned {
 			err = ops.deletePlaylist(y.syncCtx(ctx), pl.RemoteID)
 		} else {
@@ -1452,7 +1475,11 @@ func (y *ytmSource) ensurePlaylistHydrated(ctx context.Context, playlistID strin
 	if err == nil && at != 0 && time.Since(time.Unix(at, 0)) <= ytmOpenStaleAge {
 		return nil
 	}
-	if _, err := y.signedInOps(); err != nil {
+	if y.isGuest() && y.svc.ytmOpsOverride == nil {
+		if isYTMBuiltInLikedID(pl.RemoteID) {
+			return nil
+		}
+	} else if _, err := y.signedInOps(); err != nil {
 		return nil
 	}
 	cachedCount, countErr := y.store.PlaylistTrackCount(playlistID)
@@ -1652,15 +1679,28 @@ func (y *ytmSource) hydratePlaylist(ctx context.Context, pl library.Playlist) er
 		y.hydrateMu.Unlock()
 	}()
 
-	ops, err := y.signedInOps()
-	if err != nil {
-		return err
-	}
-	rows, remoteName, err := ops.loadPlaylist(ctx, pl.RemoteID)
-	if err != nil {
-		if errors.Is(err, ytm.ErrSessionExpired) {
+	var (
+		rows       []YTMResult
+		remoteName string
+		err        error
+	)
+	if y.isGuest() && y.svc.ytmOpsOverride == nil {
+		if isYTMBuiltInLikedID(pl.RemoteID) {
+			return nil
+		}
+		rows, remoteName, err = y.svc.accountOps(nil).loadPlaylist(ctx, pl.RemoteID)
+	} else {
+		var ops ytmAccountOps
+		ops, err = y.signedInOps()
+		if err != nil {
+			return err
+		}
+		rows, remoteName, err = ops.loadPlaylist(ctx, pl.RemoteID)
+		if err != nil && errors.Is(err, ytm.ErrSessionExpired) {
 			y.markExpired()
 		}
+	}
+	if err != nil {
 		return err
 	}
 	if remoteName = strings.TrimSpace(remoteName); remoteName != "" && remoteName != pl.Name && !isYTMBuiltInLikedID(pl.RemoteID) {
@@ -1730,31 +1770,34 @@ func (y *ytmSource) importPlaylist(ctx context.Context, hit YTMResult) (YTMImpor
 			State:     "error",
 		})
 	}
-	y.svc.emitActivity(ActivityEvent{
-		ID:        actID,
-		LibraryID: y.id,
-		Kind:      "import",
-		Title:     actTitle,
-		Detail:    "Saving to YouTube Music",
-		State:     "running",
-	})
+	guest := y.isGuest() && y.svc.ytmOpsOverride == nil
+	if !guest {
+		y.svc.emitActivity(ActivityEvent{
+			ID:        actID,
+			LibraryID: y.id,
+			Kind:      "import",
+			Title:     actTitle,
+			Detail:    "Saving to YouTube Music",
+			State:     "running",
+		})
 
-	ops, err := y.signedInOps()
-	if err != nil {
-		emitErr(err)
-		return YTMImport{}, err
-	}
-	if ops.setPlaylistSaved == nil {
-		err := fmt.Errorf("ytm: saving playlists is not available")
-		emitErr(err)
-		return YTMImport{}, err
-	}
-	if err := ops.setPlaylistSaved(y.syncCtx(ctx), rid, true); err != nil {
-		if errors.Is(err, ytm.ErrSessionExpired) {
-			y.markExpired()
+		ops, err := y.signedInOps()
+		if err != nil {
+			emitErr(err)
+			return YTMImport{}, err
 		}
-		emitErr(err)
-		return YTMImport{}, err
+		if ops.setPlaylistSaved == nil {
+			err := fmt.Errorf("ytm: saving playlists is not available")
+			emitErr(err)
+			return YTMImport{}, err
+		}
+		if err := ops.setPlaylistSaved(y.syncCtx(ctx), rid, true); err != nil {
+			if errors.Is(err, ytm.ErrSessionExpired) {
+				y.markExpired()
+			}
+			emitErr(err)
+			return YTMImport{}, err
+		}
 	}
 
 	y.svc.emitActivity(ActivityEvent{
@@ -1816,10 +1859,6 @@ func (s *PlayerService) YTMAddTargets(libraryID, videoID string) ([]YTMAddTarget
 	if vid == "" {
 		return nil, fmt.Errorf("ytm: video id is required")
 	}
-	ops, err := ytmSrc.signedInOps()
-	if err != nil {
-		return nil, err
-	}
 
 	localPls, err := s.libStore.Playlists(libraryID)
 	if err != nil {
@@ -1833,49 +1872,60 @@ func (s *PlayerService) YTMAddTargets(libraryID, videoID string) ([]YTMAddTarget
 	}
 	ref := library.ScopedRemoteRef(library.KindYTM, libraryID, vid)
 
-	var remoteTargets []ytm.AddToPlaylistTarget
-	var remoteErr error
-	if ops.getAddToPlaylistTargets != nil {
-		remoteTargets, remoteErr = ops.getAddToPlaylistTargets(ytmSrc.syncCtx(s.ctx), vid)
-		if errors.Is(remoteErr, ytm.ErrSessionExpired) {
-			ytmSrc.markExpired()
-			return nil, remoteErr
+	guest := ytmSrc.isGuest() && s.ytmOpsOverride == nil
+	if !guest {
+		ops, err := ytmSrc.signedInOps()
+		if err != nil {
+			return nil, err
 		}
-	}
 
-	if remoteErr == nil && len(remoteTargets) > 0 {
-		out := make([]YTMAddTarget, 0, len(remoteTargets))
-		for _, t := range remoteTargets {
-			rid := strings.TrimPrefix(strings.TrimSpace(t.PlaylistID), "VL")
-			if rid == "" || isYTMBuiltInLikedID(rid) || !ytm.IsEditablePlaylistID(rid) {
-				continue
+		var remoteTargets []ytm.AddToPlaylistTarget
+		var remoteErr error
+		if ops.getAddToPlaylistTargets != nil {
+			remoteTargets, remoteErr = ops.getAddToPlaylistTargets(ytmSrc.syncCtx(s.ctx), vid)
+			if errors.Is(remoteErr, ytm.ErrSessionExpired) {
+				ytmSrc.markExpired()
+				return nil, remoteErr
 			}
-			pl, ok := byRemote[rid]
-			if !ok {
-				up, err := s.libStore.UpsertRemotePlaylist(libraryID, firstNonEmpty(t.Title, "Untitled playlist"), rid, true)
-				if err == nil {
-					pl = up
-				}
-			}
-			hasVideo := false
-			if pl.ID != "" {
-				hasVideo, _ = s.libStore.PlaylistHasTrack(pl.ID, ref)
-			}
-			out = append(out, YTMAddTarget{
-				PlaylistID: firstNonEmpty(pl.ID, rid),
-				RemoteID:   rid,
-				Title:      t.Title,
-				Subtitle:   t.Subtitle,
-				Thumbnail:  t.Thumbnail,
-				HasVideo:   hasVideo,
-			})
 		}
-		return out, nil
+
+		if remoteErr == nil && len(remoteTargets) > 0 {
+			out := make([]YTMAddTarget, 0, len(remoteTargets))
+			for _, t := range remoteTargets {
+				rid := strings.TrimPrefix(strings.TrimSpace(t.PlaylistID), "VL")
+				if rid == "" || isYTMBuiltInLikedID(rid) || !ytm.IsEditablePlaylistID(rid) {
+					continue
+				}
+				pl, ok := byRemote[rid]
+				if !ok {
+					up, err := s.libStore.UpsertRemotePlaylist(libraryID, firstNonEmpty(t.Title, "Untitled playlist"), rid, true)
+					if err == nil {
+						pl = up
+					}
+				}
+				hasVideo := false
+				if pl.ID != "" {
+					hasVideo, _ = s.libStore.PlaylistHasTrack(pl.ID, ref)
+				}
+				out = append(out, YTMAddTarget{
+					PlaylistID: firstNonEmpty(pl.ID, rid),
+					RemoteID:   rid,
+					Title:      t.Title,
+					Subtitle:   t.Subtitle,
+					Thumbnail:  t.Thumbnail,
+					HasVideo:   hasVideo,
+				})
+			}
+			return out, nil
+		}
 	}
 
 	out := make([]YTMAddTarget, 0, len(localPls))
 	for _, pl := range localPls {
-		if !pl.Owned || pl.RemoteID == "" || isYTMBuiltInLikedID(pl.RemoteID) || !ytm.IsEditablePlaylistID(pl.RemoteID) {
+		if !pl.Owned || isYTMBuiltInLikedID(pl.RemoteID) {
+			continue
+		}
+		if !guest && (pl.RemoteID == "" || !ytm.IsEditablePlaylistID(pl.RemoteID)) {
 			continue
 		}
 		hasVideo, _ := s.libStore.PlaylistHasTrack(pl.ID, ref)
@@ -1954,22 +2004,32 @@ func (s *PlayerService) ImportYTMSong(libraryID string, hit YTMResult, to YTMSon
 		}
 	}
 
+	guest := ytmSrc.isGuest() && s.ytmOpsOverride == nil
+
 	switch {
 	case to.Liked:
-		ops, err := ytmSrc.signedInOps()
-		if err != nil {
-			emitSongErr(err)
-			return YTMImport{}, err
-		}
-		if err := ops.setSongLiked(ytmSrc.syncCtx(s.ctx), vid, ytm.SongLikedStatusLiked); err != nil {
-			if errors.Is(err, ytm.ErrSessionExpired) {
-				ytmSrc.markExpired()
+		if !guest {
+			ops, err := ytmSrc.signedInOps()
+			if err != nil {
+				emitSongErr(err)
+				return YTMImport{}, err
 			}
-			emitSongErr(err)
-			return YTMImport{}, err
+			if err := ops.setSongLiked(ytmSrc.syncCtx(s.ctx), vid, ytm.SongLikedStatusLiked); err != nil {
+				if errors.Is(err, ytm.ErrSessionExpired) {
+					ytmSrc.markExpired()
+				}
+				emitSongErr(err)
+				return YTMImport{}, err
+			}
 		}
 		var lmID string
-		if lm, ok, err := s.libStore.PlaylistByRemoteID(libraryID, ytmLikedPlaylistRemoteID); err == nil && ok {
+		lm, ok, err := s.libStore.PlaylistByRemoteID(libraryID, ytmLikedPlaylistRemoteID)
+		if !ok && err == nil && guest {
+			if created, cerr := s.libStore.UpsertRemotePlaylist(libraryID, "Liked Music", ytmLikedPlaylistRemoteID, false); cerr == nil {
+				lm, ok = created, true
+			}
+		}
+		if ok {
 			lmID = lm.ID
 		}
 		cacheTrack(lmID)
@@ -1988,24 +2048,33 @@ func (s *PlayerService) ImportYTMSong(libraryID string, hit YTMResult, to YTMSon
 
 	case strings.TrimSpace(to.NewPlaylist) != "":
 		title := strings.TrimSpace(to.NewPlaylist)
-		ops, err := ytmSrc.signedInOps()
-		if err != nil {
-			emitSongErr(err)
-			return YTMImport{}, err
-		}
-		remoteID, err := ops.createPlaylist(ytmSrc.syncCtx(s.ctx), ytm.CreatePlaylistOptions{
-			Title:    title,
-			Privacy:  parseYTMPlaylistPrivacy(to.Privacy),
-			VideoIDs: []string{vid},
-		})
-		if err != nil {
-			if errors.Is(err, ytm.ErrSessionExpired) {
-				ytmSrc.markExpired()
+		var (
+			pl  library.Playlist
+			err error
+		)
+		if guest {
+			pl, err = s.libStore.CreatePlaylist(libraryID, title)
+		} else {
+			ops, oerr := ytmSrc.signedInOps()
+			if oerr != nil {
+				emitSongErr(oerr)
+				return YTMImport{}, oerr
 			}
-			emitSongErr(err)
-			return YTMImport{}, err
+			var remoteID string
+			remoteID, err = ops.createPlaylist(ytmSrc.syncCtx(s.ctx), ytm.CreatePlaylistOptions{
+				Title:    title,
+				Privacy:  parseYTMPlaylistPrivacy(to.Privacy),
+				VideoIDs: []string{vid},
+			})
+			if err != nil {
+				if errors.Is(err, ytm.ErrSessionExpired) {
+					ytmSrc.markExpired()
+				}
+				emitSongErr(err)
+				return YTMImport{}, err
+			}
+			pl, err = s.libStore.UpsertRemotePlaylist(libraryID, title, remoteID, true)
 		}
-		pl, err := s.libStore.UpsertRemotePlaylist(libraryID, title, remoteID, true)
 		if err != nil {
 			emitSongErr(err)
 			return YTMImport{}, err
@@ -2034,31 +2103,35 @@ func (s *PlayerService) ImportYTMSong(libraryID string, hit YTMResult, to YTMSon
 			emitSongErr(err)
 			return YTMImport{}, err
 		}
-		if pl.RemoteID == "" {
-			err := fmt.Errorf("ytm: playlist %q has no remote id", pl.Name)
-			emitSongErr(err)
-			return YTMImport{}, err
-		}
-		ops, err := ytmSrc.signedInOps()
-		if err != nil {
-			emitSongErr(err)
-			return YTMImport{}, err
-		}
-		mode := ytm.DedupeAsk
-		if to.AllowDuplicate {
-			mode = ytm.DedupeAdd
-		}
-		err = ops.addSongsToPlaylist(ytmSrc.syncCtx(s.ctx), pl.RemoteID, []string{vid}, mode)
-		if errors.Is(err, ytm.ErrDuplicates) {
-			emitSongDone("Already in playlist", 0, 0)
-			return YTMImport{PlaylistID: pl.ID, Name: pl.Name, Duplicate: true}, nil
-		}
-		if err != nil {
-			if errors.Is(err, ytm.ErrSessionExpired) {
-				ytmSrc.markExpired()
+		if guest || pl.RemoteID == "" {
+			if !to.AllowDuplicate {
+				if has, herr := s.libStore.PlaylistHasTrack(pl.ID, ref); herr == nil && has {
+					emitSongDone("Already in playlist", 0, 0)
+					return YTMImport{PlaylistID: pl.ID, Name: pl.Name, Duplicate: true}, nil
+				}
 			}
-			emitSongErr(err)
-			return YTMImport{}, err
+		} else {
+			ops, err := ytmSrc.signedInOps()
+			if err != nil {
+				emitSongErr(err)
+				return YTMImport{}, err
+			}
+			mode := ytm.DedupeAsk
+			if to.AllowDuplicate {
+				mode = ytm.DedupeAdd
+			}
+			err = ops.addSongsToPlaylist(ytmSrc.syncCtx(s.ctx), pl.RemoteID, []string{vid}, mode)
+			if errors.Is(err, ytm.ErrDuplicates) {
+				emitSongDone("Already in playlist", 0, 0)
+				return YTMImport{PlaylistID: pl.ID, Name: pl.Name, Duplicate: true}, nil
+			}
+			if err != nil {
+				if errors.Is(err, ytm.ErrSessionExpired) {
+					ytmSrc.markExpired()
+				}
+				emitSongErr(err)
+				return YTMImport{}, err
+			}
 		}
 		cacheTrack(pl.ID)
 		_ = s.libStore.AddToPlaylist(pl.ID, []string{ref})

@@ -635,6 +635,30 @@ describe("menuItemsFor library", () => {
 
     expect(labels(items)).toEqual(["Open", "Edit", "Refresh library", "Make default", "Sign in", "Remove from Molow"]);
   });
+
+  it("offers Sign in on guest YTM libraries without Sign out", () => {
+    const signIn: string[] = [];
+    const items = menuItemsFor(
+      { kind: "library", id: "ytm_guest", label: "Guest YTM", libraryId: "ytm_guest" },
+      deps({
+        libraryKindFor: () => "ytm",
+        libraryStatusFor: () => ({
+          libraryId: "ytm_guest",
+          libraryName: "Guest YTM",
+          kind: "ytm" as NonNullable<ReturnType<NonNullable<MenuDeps["libraryStatusFor"]>>>["kind"],
+          signedIn: false,
+          expired: false,
+          guest: true,
+        }),
+        reSignInLibrary: (id) => signIn.push(id),
+        signOutLibrary: () => {},
+      }),
+    );
+
+    expect(labels(items)).toEqual(["Open", "Edit", "Refresh library", "Make default", "Sign in", "Remove from Molow"]);
+    items.find((i) => i.label === "Sign in")?.run?.();
+    expect(signIn).toEqual(["ytm_guest"]);
+  });
 });
 
 describe("queue and up next context menus", () => {

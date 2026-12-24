@@ -141,6 +141,25 @@ export async function createYTMLibraryWithBrowser(
   }
 }
 
+/** createYTMLibraryGuest creates a YouTube Music library without signing in. */
+export async function createYTMLibraryGuest(
+  name: string,
+  description: string,
+): Promise<LibraryInfo | null> {
+  authBusy.set(true);
+  authError.set("");
+
+  try {
+    const created = await PlayerService.CreateYTMLibraryGuest(name, description);
+    return await activateCreatedLibrary(created.id, created.name);
+  } catch (err) {
+    authError.set(errorText(err, "Could not create guest YouTube Music library"));
+    return null;
+  } finally {
+    authBusy.set(false);
+  }
+}
+
 /** reSignInWithWindow refreshes credentials for the target library using the login window. */
 export async function reSignInWithWindow(): Promise<boolean> {
   const target = get(authDialog);

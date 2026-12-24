@@ -45,6 +45,45 @@ func (s *ytmSession) isSignedIn() bool {
 	return s.signedIn
 }
 
+func (s *ytmSession) isGuest() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.config.Guest
+}
+
+func (m *ytmManager) isGuestLibrary(libraryID string) bool {
+	if m == nil || libraryID == "" {
+		return false
+	}
+	if sess := m.session(libraryID); sess != nil {
+		return sess.isGuest()
+	}
+	if m.svc != nil && m.svc.libStore != nil {
+		if row, err := m.svc.libStore.LibraryRow(libraryID); err == nil {
+			return decodeYTMConfig(row.Config).Guest
+		}
+	}
+	return false
+}
+
+func (m *ytmManager) anonymousClient() *ytm.Client {
+	if m == nil {
+		return ytmClient(slog.Default())
+	}
+	if p := m.activeProvider(); p != nil {
+		p.apiMu.RLock()
+		c := p.client
+		p.apiMu.RUnlock()
+		if c != nil {
+			return c
+		}
+	}
+	return ytmClient(m.log())
+}
+
 // ytmManager manages all YouTube Music library sessions and exposes SourceAdapter,
 // CoverFetcher, and LyricFetcher seams onto audioRouter.
 type ytmManager struct {
@@ -189,6 +228,9 @@ func (m *ytmManager) resolveDefaultClient() *ytm.Client {
 	}
 	if m.svc != nil {
 		if activeID := m.svc.activeLibrary(); activeID != "" {
+			if m.isGuestLibrary(activeID) {
+				return m.anonymousClient()
+			}
 			if sess := m.session(activeID); sess != nil && !sess.authExpired.Load() {
 				sess.mu.RLock()
 				c := sess.client
@@ -234,15 +276,7 @@ func (m *ytmManager) resolveDefaultClient() *ytm.Client {
 	}
 	m.mu.RUnlock()
 
-	if p := m.activeProvider(); p != nil {
-		p.apiMu.RLock()
-		c := p.client
-		p.apiMu.RUnlock()
-		if c != nil {
-			return c
-		}
-	}
-	return ytmClient(m.log())
+	return m.anonymousClient()
 }
 
 func (m *ytmManager) sharedBaseTransport() http.RoundTripper {
@@ -387,6 +421,9 @@ func (m *ytmManager) OnTrackEnd(ctx context.Context, ref string, playedMs int64)
 // unscoped YTM refs via active -> primary -> anonymous fallback.
 func (m *ytmManager) clientForRef(ref string) (*ytm.Client, error) {
 	if libID := ytmRefLibraryID(ref); libID != "" {
+		if m.isGuestLibrary(libID) {
+			return m.anonymousClient(), nil
+		}
 		return m.sessionClient(libID)
 	}
 	return m.resolveDefaultClient(), nil
@@ -435,6 +472,7 @@ func (m *ytmManager) installSessionCredentials(row sqlite.LibraryRow, creds *Cre
 		sess.client = nil
 		sess.signedIn = false
 		sess.sessionErr = ""
+		sess.config = cfg
 		sess.mu.Unlock()
 		return sess, nil, nil
 	}

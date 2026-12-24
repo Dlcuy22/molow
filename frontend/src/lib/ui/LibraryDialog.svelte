@@ -6,6 +6,7 @@
     authBusy,
     authError,
     checkKeyring,
+    createYTMLibraryGuest,
     createYTMLibraryWithBrowser,
     keyringError,
   } from "../auth";
@@ -115,7 +116,7 @@
         ? "Update this Navidrome library's metadata or server connection."
         : "Update this library's name or description."
       : kind === "ytm"
-        ? "Connect a YouTube Music account to mirror Liked Music and playlists."
+        ? "Connect a YouTube Music account or continue as a guest with local likes and playlists."
         : kind === "navidrome"
           ? "Connect a remote Navidrome / Subsonic server to stream and sync."
           : "Store and organize local albums and watched folders.",
@@ -218,6 +219,20 @@
     }
   }
 
+  async function submitYTMGuest() {
+    if (effectiveBusy) {
+      return;
+    }
+    const created = await createYTMLibraryGuest(trimmedName, trimmedDesc);
+    if (created) {
+      if (oncreated) {
+        oncreated(created);
+      } else {
+        oncancel();
+      }
+    }
+  }
+
   function submitPrimary() {
     if (!canSubmit) {
       return;
@@ -302,7 +317,7 @@
           class="h-8 rounded-[6px] border border-line bg-bg px-2.5 text-[12px] font-normal text-fg placeholder:text-muted/70 transition-colors hover:border-muted focus:border-muted focus:outline-none"
           type="text"
           placeholder={mode === "create" && kind === "ytm"
-            ? "Uses YouTube account name if blank"
+            ? "Defaults to YouTube Music or account name"
             : "Library name"}
           autocomplete="off"
           spellcheck="false"
@@ -448,6 +463,16 @@
         >
           Cancel
         </button>
+        {#if mode === "create" && kind === "ytm"}
+          <button
+            type="button"
+            class="h-8 rounded-[6px] border border-line bg-bg px-3 text-[12px] font-medium text-fg transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-40"
+            disabled={effectiveBusy}
+            onclick={() => void submitYTMGuest()}
+          >
+            Continue as guest
+          </button>
+        {/if}
         <button
           type="submit"
           class="h-8 rounded-[6px] bg-fg px-3 text-[12px] font-medium text-bg-dark transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-40"

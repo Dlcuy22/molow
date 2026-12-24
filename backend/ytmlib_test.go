@@ -1281,3 +1281,227 @@ func TestYTMLikedMusicCoversResolveOnOpen(t *testing.T) {
 		t.Fatalf("cover fetches after second open = %d, want still 2", hits.Load())
 	}
 }
+
+func TestGuestYTMLibraryLifecycleAndLocalOperations(t *testing.T) {
+	svc, store := newYTMTestService(t)
+	ks := &memKeyStore{}
+	setKeyStoreForTest(t, ks)
+	cs, err := defaultCredentialStore()
+	if err != nil {
+		t.Fatalf("defaultCredentialStore: %v", err)
+	}
+	svc.credStore = cs
+
+	// Create a signed-in library first to confirm an active guest library stays isolated
+	// on the anonymous client rather than borrowing another account's session.
+	signedInID, err := svc.ensureYTMLibrary(&Credentials{
+		CookieHeader: "SAPISID=acc1; SID=s1",
+		ChannelID:    "UCother",
+		Name:         "Signed In YTM",
+		Email:        "other@example.com",
+	})
+	if err != nil {
+		t.Fatalf("ensureYTMLibrary: %v", err)
+	}
+
+	// Guest library creation must succeed even when the system keyring is unavailable.
+	ks.probeErr = errors.New("org.freedesktop.secrets unavailable")
+	guestLib, err := svc.CreateYTMLibraryGuest("", "Guest browse")
+	if err != nil {
+		t.Fatalf("CreateYTMLibraryGuest: %v", err)
+	}
+	if guestLib.Name != "YouTube Music" || guestLib.Status != library.StatusReady {
+		t.Fatalf("guestLib = %+v, want ready YouTube Music", guestLib)
+	}
+
+	var guestStatus *LibraryAuthStatus
+	for _, st := range svc.ConnectedLibraries() {
+		if st.LibraryID == guestLib.ID {
+			copySt := st
+			guestStatus = &copySt
+			break
+		}
+	}
+	if guestStatus == nil || !guestStatus.Guest || guestStatus.SignedIn || guestStatus.Expired {
+		t.Fatalf("guest status = %+v, want Guest=true, SignedIn=false, Expired=false", guestStatus)
+	}
+
+	// Active guest library must resolve scoped and default clients anonymously.
+	svc.SetActiveLibrary(guestLib.ID)
+	scopedRef := library.ScopedRemoteRef(library.KindYTM, guestLib.ID, "vidGuest1")
+	cScoped, err := svc.ytmMgr.clientForRef(scopedRef)
+	if err != nil || cScoped == nil || cScoped.Auth() != nil {
+		t.Fatalf("guest clientForRef = (%v, %v), want non-nil anonymous client (Auth()==nil)", cScoped, err)
+	}
+	cDefault := svc.ytmMgr.resolveDefaultClient()
+	if cDefault == nil || cDefault.Auth() != nil {
+		t.Fatalf("guest resolveDefaultClient = %v, want anonymous client (Auth()==nil)", cDefault)
+	}
+	svc.SetActiveLibrary(signedInID)
+	if cSigned := svc.ytmMgr.resolveDefaultClient(); cSigned == nil || cSigned.Auth() == nil {
+		t.Fatalf("signed-in resolveDefaultClient = %v, want signed-in client (Auth()!=nil)", cSigned)
+	}
+	svc.SetActiveLibrary(guestLib.ID)
+
+	// Likes stay local in SQLite and populate Liked Music.
+	svc.ytm.put(ytmTrack{
+		ID:         "vidGuest1",
+		Title:      "Guest Song",
+		Artist:     "Guest Artist",
+		Album:      "Guest Album",
+		DurationMs: 180000,
+		ArtistID:   "UCguestartist",
+	})
+	liked, err := svc.ToggleLike(scopedRef)
+	if err != nil || !liked {
+		t.Fatalf("ToggleLike(+) = (%v, %v), want (true, nil)", liked, err)
+	}
+	if got, err := svc.Liked(scopedRef); err != nil || !got {
+		t.Fatalf("Liked = (%v, %v), want (true, nil)", got, err)
+	}
+	lm, ok, err := store.PlaylistByRemoteID(guestLib.ID, ytmLikedPlaylistRemoteID)
+	if err != nil || !ok {
+		t.Fatalf("Liked Music playlist missing after guest like: (%+v, %v, %v)", lm, ok, err)
+	}
+
+	// Local playlists, YTMAddTargets, ImportYTMSong, and RescanLibrary work offline from Google.
+	pl, err := svc.CreatePlaylist(guestLib.ID, "Roadtrip", "public")
+	if err != nil || pl.RemoteID != "" || !pl.Owned {
+		t.Fatalf("CreatePlaylist = (%+v, %v), want local owned playlist", pl, err)
+	}
+	targets, err := svc.YTMAddTargets(guestLib.ID, "vidGuest1")
+	if err != nil || len(targets) != 1 || targets[0].PlaylistID != pl.ID || targets[0].HasVideo {
+		t.Fatalf("YTMAddTargets = (%+v, %v)", targets, err)
+	}
+	imp, err := svc.ImportYTMSong(guestLib.ID, YTMResult{VideoID: "vidGuest1", Title: "Guest Song"}, YTMSongTarget{PlaylistID: pl.ID})
+	if err != nil || imp.Tracks != 1 {
+		t.Fatalf("ImportYTMSong = (%+v, %v)", imp, err)
+	}
+	dup, err := svc.ImportYTMSong(guestLib.ID, YTMResult{VideoID: "vidGuest1", Title: "Guest Song"}, YTMSongTarget{PlaylistID: pl.ID})
+	if err != nil || !dup.Duplicate {
+		t.Fatalf("duplicate ImportYTMSong = (%+v, %v), want Duplicate=true", dup, err)
+	}
+	if err := svc.RenamePlaylist(guestLib.ID, pl.ID, "Night Drive"); err != nil {
+		t.Fatalf("RenamePlaylist: %v", err)
+	}
+	if err := svc.RemoveFromPlaylist(guestLib.ID, pl.ID, []string{scopedRef}); err != nil {
+		t.Fatalf("RemoveFromPlaylist: %v", err)
+	}
+	if err := svc.RescanLibrary(guestLib.ID); err != nil {
+		t.Fatalf("RescanLibrary(guest): %v", err)
+	}
+
+	// Local play history feeds the local recommendation algorithm in guest mode.
+	now := time.Now()
+	for i := 0; i < 3; i++ {
+		if _, err := store.RecordPlay(sqlite.PlayEvent{
+			LibraryID:  guestLib.ID,
+			Ref:        scopedRef,
+			Title:      "Guest Song",
+			Artist:     "Guest Artist",
+			Album:      "Guest Album",
+			DurationMs: 180000,
+			StartedAt:  now.Add(-time.Duration(i+1) * time.Minute).Unix(),
+			PlayedMs:   180000,
+			Completed:  true,
+		}); err != nil {
+			t.Fatalf("RecordPlay: %v", err)
+		}
+	}
+	guestSrc := svc.libs[guestLib.ID].(*ytmSource)
+	var sawAuthed bool
+	guestSrc.homeDeps = &ytmHomeDeps{
+		getBrowsePage: func(_ context.Context, _ string, _ *string, _ *string, authed bool) (*ytm.FeedLoadResult, error) {
+			sawAuthed = authed
+			return &ytm.FeedLoadResult{
+				Layouts: []ytm.MediaItemLayout{{
+					Type:  ytm.LayoutTypeGridAlt,
+					Items: []ytm.MediaItem{&ytm.Song{ID: "vidRec1", Name: "Anon Pick", Artists: []ytm.Artist{{Name: "Rec Artist"}}}},
+				}},
+			}, nil
+		},
+		getSongRelated: func(_ context.Context, songID string) ([]ytm.RelatedGroup, error) {
+			if songID != "vidGuest1" {
+				return nil, nil
+			}
+			return []ytm.RelatedGroup{{
+				Items: []ytm.MediaItem{
+					&ytm.Song{ID: "vidRel1", Name: "Related 1", Artists: []ytm.Artist{{Name: "Art 1"}}},
+					&ytm.Song{ID: "vidRel2", Name: "Related 2", Artists: []ytm.Artist{{Name: "Art 2"}}},
+					&ytm.Song{ID: "vidRel3", Name: "Related 3", Artists: []ytm.Artist{{Name: "Art 3"}}},
+					&ytm.Song{ID: "vidRel4", Name: "Related 4", Artists: []ytm.Artist{{Name: "Art 4"}}},
+				},
+			}}, nil
+		},
+	}
+	page, err := guestSrc.homePage(context.Background(), 20)
+	if err != nil {
+		t.Fatalf("guest homePage: %v", err)
+	}
+	if sawAuthed {
+		t.Fatal("guest homePage used authed=true, want authed=false")
+	}
+	hasBecause := false
+	for _, sh := range page.Shelves {
+		if strings.HasPrefix(sh.Title, "Because you like ") {
+			hasBecause = true
+		}
+	}
+	if !hasBecause {
+		t.Fatalf("guest homePage shelves = %+v, want 'Because you like ...' from local taste", page.Shelves)
+	}
+
+	// Upgrading the guest library clears guest mode, preserves local guest playlists,
+	// and syncs Liked Music from the newly linked Google account (option A).
+	ks.probeErr = nil
+	svc.ytmMgr.validateCredsFn = func(_ context.Context, c *Credentials) error {
+		c.ChannelID = "UCupgraded"
+		c.Name = "Upgraded Account"
+		c.Email = "upgraded@example.com"
+		return nil
+	}
+	var syncDone = make(chan struct{})
+	var syncOnce sync.Once
+	svc.ytmOpsOverride = func(ops *ytmAccountOps) {
+		ops.loadLikedPlaylist = nil
+		ops.getAccounts = func(context.Context) ([]ytm.Account, error) { return nil, nil }
+		ops.getLikedSongs = func(context.Context) ([]ytm.Song, *ytm.BuiltInContinuation, error) {
+			return []ytm.Song{{ID: "vidAcct1", Name: "Account Liked"}}, nil, nil
+		}
+		ops.getLibraryPlaylists = func(context.Context) ([]ytm.Playlist, *ytm.BuiltInContinuation, error) {
+			syncOnce.Do(func() { close(syncDone) })
+			return nil, nil, nil
+		}
+	}
+	row, err := store.LibraryRow(guestLib.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.applyReSignIn(row, &Credentials{CookieHeader: "SAPISID=up; SID=up"}); err != nil {
+		t.Fatalf("applyReSignIn(guest): %v", err)
+	}
+	<-syncDone
+	deadline := time.Now().Add(2 * time.Second)
+	for svc.isScanningLibrary(guestLib.ID) && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+
+	var upgradedStatus *LibraryAuthStatus
+	for _, st := range svc.ConnectedLibraries() {
+		if st.LibraryID == guestLib.ID {
+			copySt := st
+			upgradedStatus = &copySt
+			break
+		}
+	}
+	if upgradedStatus == nil || upgradedStatus.Guest || !upgradedStatus.SignedIn {
+		t.Fatalf("upgraded status = %+v, want Guest=false, SignedIn=true", upgradedStatus)
+	}
+	// Pre-upgrade local guest playlist remains intact and editable locally.
+	if err := svc.AddToPlaylist(guestLib.ID, pl.ID, []string{"ytm:vidAcct1"}); err != nil {
+		t.Fatalf("AddToPlaylist on pre-upgrade local playlist after sign-in: %v", err)
+	}
+	if err := svc.DeletePlaylist(guestLib.ID, pl.ID); err != nil {
+		t.Fatalf("DeletePlaylist on pre-upgrade local playlist after sign-in: %v", err)
+	}
+}

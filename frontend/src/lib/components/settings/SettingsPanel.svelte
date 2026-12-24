@@ -99,6 +99,9 @@
     if (lib.expired) {
       return "Session expired. Re-sign in to restore sync and playback.";
     }
+    if (lib.guest) {
+      return "Guest mode (likes and playlists saved locally)";
+    }
     if (!lib.signedIn) {
       return "Signed out. Cached library kept locally.";
     }

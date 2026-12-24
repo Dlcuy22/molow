@@ -39,11 +39,33 @@ describe("Sidebar", () => {
     expect(body).toContain("Main Archive");
     expect(body).toContain("42 songs");
     expect(body).toContain("rounded-full");
+    expect(body).toContain("<svg");
     expect(body).toContain('aria-haspopup="menu"');
     expect(body).toContain("Playlists");
     expect(body).toContain("Late Night");
     expect(body).toContain("Coding Mix");
     expect(body).toContain("rounded-[4px]");
+  });
+
+  it("renders Cover instead of the UserIcon fallback when coverId is populated", () => {
+    const withCover = render(Sidebar, {
+      props: {
+        libraries: [{ ...makeLibrary("lib-1", "Populated YTM", 12), coverId: "avatar-1" }],
+        activeLibrary: "lib-1",
+        playlists: [],
+      },
+    });
+    expect(withCover.body).toContain("/art/avatar-1");
+
+    const withoutCover = render(Sidebar, {
+      props: {
+        libraries: [makeLibrary("lib-2", "Empty Local", 0)],
+        activeLibrary: "lib-2",
+        playlists: [],
+      },
+    });
+    expect(withoutCover.body).not.toContain("/art/");
+    expect(withoutCover.body).toContain("bg-surface text-muted");
   });
 
   it("moves active page highlight from top nav to the open playlist", () => {

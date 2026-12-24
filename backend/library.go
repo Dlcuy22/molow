@@ -606,7 +606,19 @@ func (s *PlayerService) RescanLibrary(id string) error {
 	if !ok {
 		return fmt.Errorf("library: unknown id %q", id)
 	}
-	if _, isYTM := src.(*ytmSource); isYTM {
+	if ytmSrc, isYTM := src.(*ytmSource); isYTM {
+		if ytmSrc.isGuest() {
+			ytmSrc.invalidateHomeCache()
+			if playlists, err := ytmSrc.store.Playlists(id); err == nil {
+				for _, pl := range playlists {
+					if pl.RemoteID != "" && !isYTMBuiltInLikedID(pl.RemoteID) {
+						ytmSrc.refreshPlaylistAsync(pl)
+					}
+				}
+			}
+			s.emit(eventLibrary, LibraryProgress{LibraryID: id, State: "ready"})
+			return nil
+		}
 		if _, err := s.ytmManager().sessionClient(id); err != nil {
 			switch {
 			case errors.Is(err, ytm.ErrSessionExpired):

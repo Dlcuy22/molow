@@ -255,6 +255,7 @@ export interface LibraryAuthStatus {
     "kind": library$0.Kind;
     "signedIn": boolean;
     "expired"?: boolean;
+    "guest"?: boolean;
     "accountName"?: string;
     "accountSubtext"?: string;
     "error"?: string;

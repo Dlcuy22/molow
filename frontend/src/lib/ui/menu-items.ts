@@ -373,14 +373,14 @@ function libraryItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
   ];
 
   if (isYTM && auth) {
-    if ((auth.expired || !auth.signedIn) && deps.reSignInLibrary) {
+    if ((auth.guest || auth.expired || !auth.signedIn) && deps.reSignInLibrary) {
       items.push({
         kind: "item",
         label: auth.expired ? "Re-sign in" : "Sign in",
         run: () => deps.reSignInLibrary?.(id),
       });
     }
-    if ((auth.signedIn || auth.expired) && deps.signOutLibrary) {
+    if (!auth.guest && (auth.signedIn || auth.expired) && deps.signOutLibrary) {
       items.push({
         kind: "item",
         label: "Sign out",

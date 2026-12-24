@@ -6,9 +6,11 @@
     authDialog,
     authError,
     closeAuthDialog,
+    connectedLibraries,
     keyringError,
     reSignInWithCookieHeader,
     reSignInWithWindow,
+    statusForLibrary,
   } from "../auth";
   import { dialogOut, scrimOut } from "../motion";
 
@@ -20,6 +22,8 @@
   });
 
   const target = $derived($authDialog);
+  const targetStatus = $derived(target ? statusForLibrary($connectedLibraries, target.libraryId) : undefined);
+  const isGuestTarget = $derived(Boolean(targetStatus?.guest));
   const blockedByKeyring = $derived($keyringError !== "");
 
   function handleKeydown(e: KeyboardEvent) {
@@ -55,11 +59,12 @@
       onkeydown={handleKeydown}
     >
       <h2 id="ytm-auth-title" class="font-display text-[20px] font-bold leading-tight text-fg">
-        Reconnect {target.libraryName}
+        {isGuestTarget ? `Sign in to ${target.libraryName}` : `Reconnect ${target.libraryName}`}
       </h2>
       <p id="ytm-auth-subtitle" class="mt-2 text-[12px] leading-relaxed text-muted">
-        Sign in with the same YouTube account linked to this library. Session cookies are encrypted
-        locally using your system keyring.
+        {isGuestTarget
+          ? "Connect a YouTube account to sync Liked Music and playlists with this library. Session cookies are encrypted locally using your system keyring."
+          : "Sign in with the same YouTube account linked to this library. Session cookies are encrypted locally using your system keyring."}
       </p>
 
       {#if blockedByKeyring}

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const checkKeyringCall = vi.fn();
 const connectedLibrariesCall = vi.fn();
 const createBrowserCall = vi.fn();
+const createGuestCall = vi.fn();
 const reSignInCall = vi.fn();
 const reSignInCookieCall = vi.fn();
 const refreshLibraryAuthCall = vi.fn();
@@ -16,6 +17,7 @@ vi.mock("../../bindings/github.com/dlcuy22/molow/backend", () => ({
     CheckKeyring: () => checkKeyringCall(),
     ConnectedLibraries: () => connectedLibrariesCall(),
     CreateYTMLibraryWithBrowser: (name: string, desc: string) => createBrowserCall(name, desc),
+    CreateYTMLibraryGuest: (name: string, desc: string) => createGuestCall(name, desc),
     ReSignInLibrary: (id: string) => reSignInCall(id),
     ReSignInLibraryWithCookie: (id: string, header: string) => reSignInCookieCall(id, header),
     RefreshLibraryAuth: (id: string) => refreshLibraryAuthCall(id),
@@ -39,6 +41,7 @@ import {
   authDialog,
   authError,
   connectedLibraries,
+  createYTMLibraryGuest,
   createYTMLibraryWithBrowser,
   keyringError,
   openReauthDialog,
@@ -99,6 +102,25 @@ describe("per-library ytm auth store", () => {
     expect(get(connectedLibraries)).toHaveLength(1);
     expect(selectLibraryCall).toHaveBeenCalledWith("ytm_a1b2");
     expect(get(authError)).toBe("");
+  });
+
+  it("creates a guest YouTube Music library without checking keyring", async () => {
+    createGuestCall.mockResolvedValue({ id: "ytm_g1", kind: "ytm", name: "YouTube Music" });
+    connectedLibrariesCall.mockResolvedValue([
+      { libraryId: "ytm_g1", libraryName: "YouTube Music", kind: "ytm", signedIn: false, guest: true },
+    ]);
+    refreshLibrariesCall.mockImplementation(async () => {
+      (mockLibraries as unknown as { set: (v: { id: string; kind: string; name: string }[]) => void }).set(
+        [{ id: "ytm_g1", kind: "ytm", name: "YouTube Music" }],
+      );
+    });
+
+    const created = await createYTMLibraryGuest("", "Guest");
+
+    expect(checkKeyringCall).not.toHaveBeenCalled();
+    expect(createGuestCall).toHaveBeenCalledWith("", "Guest");
+    expect(created).toMatchObject({ id: "ytm_g1", name: "YouTube Music" });
+    expect(selectLibraryCall).toHaveBeenCalledWith("ytm_g1");
   });
 
   it("re-signs in for an existing library via browser or cookie and closes authDialog", async () => {

@@ -207,6 +207,15 @@ export function CreatePlaylist(libraryID: string, name: string, privacy: string)
 }
 
 /**
+ * CreateYTMLibraryGuest creates a YouTube Music library without Google account
+ * credentials. Home feeds, search, and playback run anonymously, while likes
+ * and playlists stay local in SQLite until the user signs in.
+ */
+export function CreateYTMLibraryGuest(name: string, description: string): $CancellablePromise<library$0.Library> {
+    return $Call.ByID(1491344530, name, description);
+}
+
+/**
  * CreateYTMLibraryWithBrowser opens an isolated login window, validates the
  * captured cookies, rejects duplicate Google accounts, stores encrypted
  * credentials, and registers the new YouTube Music library.

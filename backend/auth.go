@@ -31,6 +31,7 @@ type LibraryAuthStatus struct {
 	Kind           library.Kind `json:"kind"`
 	SignedIn       bool         `json:"signedIn"`
 	Expired        bool         `json:"expired,omitempty"`
+	Guest          bool         `json:"guest,omitempty"`
 	AccountName    string       `json:"accountName,omitempty"`
 	AccountSubtext string       `json:"accountSubtext,omitempty"`
 	Error          string       `json:"error,omitempty"`
@@ -62,6 +63,64 @@ func (s *PlayerService) CreateYTMLibraryWithBrowser(name, description string) (l
 		return library.Library{}, err
 	}
 	return s.createYTMLibraryFromCreds(name, description, creds)
+}
+
+// CreateYTMLibraryGuest creates a YouTube Music library without Google account
+// credentials. Home feeds, search, and playback run anonymously, while likes
+// and playlists stay local in SQLite until the user signs in.
+func (s *PlayerService) CreateYTMLibraryGuest(name, description string) (library.Library, error) {
+	authMu <- struct{}{}
+	defer func() { <-authMu }()
+
+	description = strings.TrimSpace(description)
+	if utf8.RuneCountInString(description) > maxLibraryDescRunes {
+		return library.Library{}, fmt.Errorf("library: description must be %d characters or fewer", maxLibraryDescRunes)
+	}
+	name = strings.TrimSpace(name)
+	if utf8.RuneCountInString(name) > maxLibraryNameRunes {
+		return library.Library{}, fmt.Errorf("library: name must be %d characters or fewer", maxLibraryNameRunes)
+	}
+	if name == "" {
+		name = "YouTube Music"
+	}
+
+	s.libMu.Lock()
+	store := s.libStore
+	s.libMu.Unlock()
+	if store == nil {
+		return library.Library{}, fmt.Errorf("library: store is not available")
+	}
+
+	libID, err := newRemoteLibraryID(library.KindYTM)
+	if err != nil {
+		return library.Library{}, fmt.Errorf("library: generate id: %w", err)
+	}
+
+	row, err := store.AddLibraryRow(sqlite.LibraryRow{
+		Library: library.Library{
+			ID:          libID,
+			Kind:        library.KindYTM,
+			Name:        name,
+			Description: description,
+			Status:      library.StatusReady,
+		},
+		Config: encodeYTMGuestConfig(),
+	})
+	if err != nil {
+		return library.Library{}, err
+	}
+
+	if _, _, err := s.ytmManager().installSessionCredentials(row, nil); err != nil {
+		_ = store.RemoveLibrary(row.ID)
+		return library.Library{}, err
+	}
+	src := s.registerYTM(row.Library)
+	s.emit(eventLibrary, LibraryProgress{LibraryID: row.ID, State: "ready"})
+
+	if described, err := src.Describe(s.ctx); err == nil {
+		return described, nil
+	}
+	return row.Library, nil
 }
 
 // CreateYTMLibraryWithCookie validates a pasted Cookie header, rejects duplicate
@@ -259,6 +318,9 @@ func (s *PlayerService) SignOutLibrary(libraryID string, deleteLibrary bool) err
 	if row.Kind == library.KindLocal {
 		return fmt.Errorf("auth: %q is not a remote library", libraryID)
 	}
+	if decodeYTMConfig(row.Config).Guest {
+		return fmt.Errorf("auth: guest library is not signed in")
+	}
 
 	if row.CredentialID != "" {
 		cs, err := s.credentials()
@@ -281,6 +343,7 @@ func (s *PlayerService) statusForRow(row sqlite.LibraryRow, overrideErr string) 
 		LibraryID:      row.ID,
 		LibraryName:    row.Name,
 		Kind:           row.Kind,
+		Guest:          cfg.Guest,
 		AccountName:    cfg.AccountName,
 		AccountSubtext: cfg.Email,
 	}
@@ -289,6 +352,7 @@ func (s *PlayerService) statusForRow(row sqlite.LibraryRow, overrideErr string) 
 	if sess != nil {
 		sess.mu.RLock()
 		st.SignedIn = sess.signedIn
+		st.Guest = sess.config.Guest
 		if sess.config.AccountName != "" {
 			st.AccountName = sess.config.AccountName
 		}
@@ -436,12 +500,14 @@ func (s *PlayerService) applyReSignIn(row sqlite.LibraryRow, creds *Credentials)
 		return fmt.Errorf("auth: this YouTube Music account is already connected to library %q", dup.Name)
 	}
 	recorded := decodeYTMConfig(row.Config)
-	recordedChannel := recordedYTMChannelID(row)
-	if recorded.Email != "" && creds.Email != "" && !strings.EqualFold(recorded.Email, creds.Email) {
-		return fmt.Errorf("auth: signed-in account does not match library %q", row.Name)
-	}
-	if recordedChannel != "" && creds.ChannelID != "" && recordedChannel != creds.ChannelID {
-		return fmt.Errorf("auth: signed-in channel does not match library %q", row.Name)
+	if !recorded.Guest {
+		recordedChannel := recordedYTMChannelID(row)
+		if recorded.Email != "" && creds.Email != "" && !strings.EqualFold(recorded.Email, creds.Email) {
+			return fmt.Errorf("auth: signed-in account does not match library %q", row.Name)
+		}
+		if recordedChannel != "" && creds.ChannelID != "" && recordedChannel != creds.ChannelID {
+			return fmt.Errorf("auth: signed-in channel does not match library %q", row.Name)
+		}
 	}
 
 	credID := row.CredentialID

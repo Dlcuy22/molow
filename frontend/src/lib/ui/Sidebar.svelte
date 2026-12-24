@@ -9,6 +9,7 @@
   import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
   import MusicNotes from "phosphor-svelte/lib/MusicNotes";
   import Plus from "phosphor-svelte/lib/Plus";
+  import UserIcon from "phosphor-svelte/lib/UserIcon";
   import type { Playlist } from "../types";
   import Cover from "./Cover.svelte";
   import ScrollBar from "./ScrollBar.svelte";
@@ -20,6 +21,7 @@
     name: string;
     description?: string;
     status?: string;
+    guest?: boolean;
     capabilities?: string[];
     coverId: string;
     trackCount?: number;
@@ -83,21 +85,6 @@
     { id: "library" as const, label: "Library", icon: Books },
   ];
 
-  // The empty library's avatar art is a gradient seeded by the id, so it is the
-  // same colour on every launch and differs between libraries. The saturation
-  // stays low so it sits in the dark chrome rather than shouting over it.
-  function gradientFor(id: string): string {
-    let h = 0x811c9dc5;
-    for (let i = 0; i < id.length; i++) {
-      h ^= id.charCodeAt(i);
-      h = Math.imul(h, 0x01000193) >>> 0;
-    }
-    const hue = h % 360;
-    const hue2 = (hue + 42) % 360;
-
-    return `linear-gradient(135deg, hsl(${hue} 22% 27%), hsl(${hue2} 24% 16%))`;
-  }
-
   function librarySubtitle(lib: LibraryCard): string {
     if (lib.status === "scanning") {
       return "Syncing...";
@@ -110,6 +97,12 @@
     }
     if (lib.description) {
       return lib.description;
+    }
+    if (lib.guest) {
+      if (typeof lib.trackCount === "number" && lib.trackCount > 0) {
+        return lib.trackCount === 1 ? "Guest · 1 song" : `Guest · ${lib.trackCount} songs`;
+      }
+      return "Guest";
     }
     if (typeof lib.trackCount === "number") {
       if (lib.trackCount === 0) {
@@ -353,9 +346,11 @@
             />
           {:else}
             <span
-              class="absolute inset-0 rounded-full"
-              style="background:{gradientFor(currentLibrary.id)}"
-            ></span>
+              class="grid size-full place-items-center rounded-full border border-line/60 bg-surface text-muted"
+              aria-hidden="true"
+            >
+              <UserIcon size={collapsed ? 14 : 15} />
+            </span>
           {/if}
         </span>
         {#if !collapsed}
@@ -623,8 +618,12 @@
             {#if lib.coverId}
               <Cover id={lib.coverId} size={24} radius={999} class="absolute inset-0" />
             {:else}
-              <span class="absolute inset-0 rounded-full" style="background:{gradientFor(lib.id)}"
-              ></span>
+              <span
+                class="grid size-full place-items-center rounded-full border border-line/60 bg-bg text-muted"
+                aria-hidden="true"
+              >
+                <UserIcon size="13" />
+              </span>
             {/if}
           </span>
           <span class="min-w-0 flex-1 truncate">{lib.name}</span>

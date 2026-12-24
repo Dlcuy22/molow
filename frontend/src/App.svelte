@@ -1337,6 +1337,7 @@
         name: l.name,
         description: l.description,
         status: l.status,
+        guest: statusForLibrary($connectedLibraries, l.id)?.guest ?? false,
         capabilities: l.capabilities,
         coverId: l.coverId || l.logoCovers[0] || "",
         trackCount: l.trackCount,
@@ -1761,7 +1762,7 @@
   <QueuePlaylistDialog
     playlists={editablePlaylists}
     trackCount={creatingPlaylist.refs.length}
-    privacyOptions={activeLibraryInfo?.kind === "ytm"
+    privacyOptions={activeLibraryInfo?.kind === "ytm" && !activeLibraryAuth?.guest
       ? [
           { value: "private", label: "Private" },
           { value: "unlisted", label: "Unlisted" },
@@ -1790,7 +1791,7 @@
     label="Playlist name"
     value=""
     confirmLabel="Create"
-    privacyOptions={activeLibraryInfo?.kind === "ytm"
+    privacyOptions={activeLibraryInfo?.kind === "ytm" && !activeLibraryAuth?.guest
       ? [
           { value: "private", label: "Private" },
           { value: "unlisted", label: "Unlisted" },

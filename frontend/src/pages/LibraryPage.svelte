@@ -174,6 +174,9 @@
       return "";
     }
     if (library.kind === "ytm") {
+      if (authStatus?.guest) {
+        return "";
+      }
       if (authStatus?.expired) {
         return "Session expired. Re-sign in to refresh this library.";
       }
@@ -1256,6 +1259,20 @@
           {library.description}
         </p>
       {/if}
+      {#if library?.kind === "ytm" && authStatus?.guest}
+        <div class="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-muted">
+          <span>Guest mode (likes and playlists saved locally)</span>
+          {#if onresignin}
+            <button
+              type="button"
+              class="cursor-pointer font-medium text-fg underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+              onclick={onresignin}
+            >
+              Sign in
+            </button>
+          {/if}
+        </div>
+      {/if}
     </div>
     {#if library}
       <div class="mt-1.5 flex shrink-0 items-center">
@@ -1294,7 +1311,7 @@
       </button>
     </div>
   {:else}
-  {#if library.kind === "ytm" && (authStatus?.expired || library.status === "signedOut" || (authStatus && !authStatus.signedIn))}
+  {#if library.kind === "ytm" && !authStatus?.guest && (authStatus?.expired || library.status === "signedOut" || (authStatus && !authStatus.signedIn))}
     <div
       class="mx-6 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface px-3.5 py-2.5 text-[12px]"
       role="status"

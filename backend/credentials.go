@@ -57,6 +57,15 @@ type ytmLibraryConfig struct {
 	AccountName string `json:"accountName,omitempty"`
 	Email       string `json:"email,omitempty"`
 	ChannelID   string `json:"channelId,omitempty"`
+	Guest       bool   `json:"guest,omitempty"`
+}
+
+func encodeYTMGuestConfig() string {
+	raw, err := json.Marshal(ytmLibraryConfig{Guest: true})
+	if err != nil {
+		return ""
+	}
+	return string(raw)
 }
 
 func encodeYTMConfig(creds *Credentials) string {

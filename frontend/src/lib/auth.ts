@@ -141,36 +141,6 @@ export async function createYTMLibraryWithBrowser(
   }
 }
 
-/** createYTMLibraryWithCookie validates a pasted Cookie header and creates a YouTube Music library. */
-export async function createYTMLibraryWithCookie(
-  name: string,
-  description: string,
-  header: string,
-): Promise<LibraryInfo | null> {
-  const trimmed = header.trim();
-  if (trimmed === "") {
-    authError.set("Paste a full Cookie header from music.youtube.com first.");
-    return null;
-  }
-
-  authBusy.set(true);
-  authError.set("");
-  if (!(await checkKeyring())) {
-    authBusy.set(false);
-    return null;
-  }
-
-  try {
-    const created = await PlayerService.CreateYTMLibraryWithCookie(name, description, trimmed);
-    return await activateCreatedLibrary(created.id, created.name);
-  } catch (err) {
-    authError.set(errorText(err, "Could not verify the pasted Cookie header"));
-    return null;
-  } finally {
-    authBusy.set(false);
-  }
-}
-
 /** reSignInWithWindow refreshes credentials for the target library using the login window. */
 export async function reSignInWithWindow(): Promise<boolean> {
   const target = get(authDialog);

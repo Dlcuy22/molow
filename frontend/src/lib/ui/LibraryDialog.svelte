@@ -7,7 +7,6 @@
     authError,
     checkKeyring,
     createYTMLibraryWithBrowser,
-    createYTMLibraryWithCookie,
     keyringError,
   } from "../auth";
   import type { LibraryInfo } from "../types";
@@ -60,7 +59,6 @@
   let kind = $state<LibraryKindOption>("local");
   let name = $state("");
   let description = $state("");
-  let cookieInput = $state("");
   let serverUrl = $state("");
   let username = $state("");
   let password = $state("");
@@ -211,20 +209,6 @@
       return;
     }
     const created = await createYTMLibraryWithBrowser(trimmedName, trimmedDesc);
-    if (created) {
-      if (oncreated) {
-        oncreated(created);
-      } else {
-        oncancel();
-      }
-    }
-  }
-
-  async function submitYTMCookie() {
-    if (effectiveBusy || blockedByKeyring || cookieInput.trim() === "") {
-      return;
-    }
-    const created = await createYTMLibraryWithCookie(trimmedName, trimmedDesc, cookieInput);
     if (created) {
       if (oncreated) {
         oncreated(created);
@@ -453,36 +437,6 @@
           <WarningCircle size="16" class="mt-0.5 shrink-0 text-danger" aria-hidden="true" />
           <span>{displayError}</span>
         </div>
-      {/if}
-
-      {#if mode === "create" && kind === "ytm"}
-        <details class="rounded-[6px] border border-line/70 bg-bg/60">
-          <summary
-            class="cursor-pointer select-none px-3 py-2 text-[12px] text-muted transition-colors hover:text-fg focus:text-fg focus:outline-none"
-          >
-            Having trouble? Paste cookie header
-          </summary>
-          <div class="flex flex-col gap-2.5 border-t border-line/70 p-3">
-            <textarea
-              bind:value={cookieInput}
-              rows="3"
-              class="resize-none rounded-[6px] border border-line bg-surface px-2.5 py-2 text-[11px] font-normal text-fg placeholder:text-muted/70 transition-colors hover:border-muted focus:border-muted focus:outline-none"
-              placeholder="SAPISID=...; SID=...; __Secure-3PSID=..."
-              spellcheck="false"
-              disabled={effectiveBusy || blockedByKeyring}
-            ></textarea>
-            <div class="flex justify-end">
-              <button
-                type="button"
-                class="h-8 rounded-[6px] border border-line bg-surface px-3 text-[12px] text-fg transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-40"
-                disabled={effectiveBusy || blockedByKeyring || cookieInput.trim() === ""}
-                onclick={() => void submitYTMCookie()}
-              >
-                {$authBusy ? "Verifying..." : "Create with cookie"}
-              </button>
-            </div>
-          </div>
-        </details>
       {/if}
 
       <div class="mt-1 flex justify-end gap-2">

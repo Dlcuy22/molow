@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const checkKeyringCall = vi.fn();
 const connectedLibrariesCall = vi.fn();
 const createBrowserCall = vi.fn();
-const createCookieCall = vi.fn();
 const reSignInCall = vi.fn();
 const reSignInCookieCall = vi.fn();
 const refreshLibraryAuthCall = vi.fn();
@@ -17,8 +16,6 @@ vi.mock("../../bindings/github.com/dlcuy22/molow/backend", () => ({
     CheckKeyring: () => checkKeyringCall(),
     ConnectedLibraries: () => connectedLibrariesCall(),
     CreateYTMLibraryWithBrowser: (name: string, desc: string) => createBrowserCall(name, desc),
-    CreateYTMLibraryWithCookie: (name: string, desc: string, header: string) =>
-      createCookieCall(name, desc, header),
     ReSignInLibrary: (id: string) => reSignInCall(id),
     ReSignInLibraryWithCookie: (id: string, header: string) => reSignInCookieCall(id, header),
     RefreshLibraryAuth: (id: string) => refreshLibraryAuthCall(id),
@@ -43,7 +40,6 @@ import {
   authError,
   connectedLibraries,
   createYTMLibraryWithBrowser,
-  createYTMLibraryWithCookie,
   keyringError,
   openReauthDialog,
   openSignOutDialog,
@@ -103,33 +99,6 @@ describe("per-library ytm auth store", () => {
     expect(get(connectedLibraries)).toHaveLength(1);
     expect(selectLibraryCall).toHaveBeenCalledWith("ytm_a1b2");
     expect(get(authError)).toBe("");
-  });
-
-  it("rejects empty pasted cookie header without calling backend", async () => {
-    const created = await createYTMLibraryWithCookie("Personal", "", "   ");
-
-    expect(created).toBeNull();
-    expect(checkKeyringCall).not.toHaveBeenCalled();
-    expect(createCookieCall).not.toHaveBeenCalled();
-    expect(get(authError)).toContain("Cookie header");
-  });
-
-  it("creates a YouTube Music library from cookie header", async () => {
-    checkKeyringCall.mockResolvedValue(undefined);
-    createCookieCall.mockResolvedValue({ id: "ytm_c3d4", kind: "ytm", name: "Cookie YTM" });
-    connectedLibrariesCall.mockResolvedValue([
-      { libraryId: "ytm_c3d4", libraryName: "Cookie YTM", kind: "ytm", signedIn: true },
-    ]);
-    refreshLibrariesCall.mockImplementation(async () => {
-      (mockLibraries as unknown as { set: (v: { id: string; kind: string; name: string }[]) => void }).set(
-        [{ id: "ytm_c3d4", kind: "ytm", name: "Cookie YTM" }],
-      );
-    });
-
-    const created = await createYTMLibraryWithCookie("Cookie YTM", "", "SAPISID=a; SID=b");
-
-    expect(createCookieCall).toHaveBeenCalledWith("Cookie YTM", "", "SAPISID=a; SID=b");
-    expect(created).toMatchObject({ id: "ytm_c3d4" });
   });
 
   it("re-signs in for an existing library via browser or cookie and closes authDialog", async () => {

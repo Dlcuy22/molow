@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { appSettings, commands, discordStatus, overlaySupported, spectrumConfig, spectrumSchema } from "../../store";
+  import { tick } from "svelte";
+  import { appSettings, commands, discordStatus, overlaySupported, player, spectrumConfig, spectrumSchema } from "../../store";
   import { get } from "svelte/store";
   import { Browser, Events } from "@wailsio/runtime";
   import {
@@ -15,7 +16,25 @@
   import { clearToast, showToast, toasts } from "../../toast";
   import { showOverlayToast } from "../../overlay";
   import Check from "phosphor-svelte/lib/Check";
+  import Database from "phosphor-svelte/lib/Database";
+  import Disc from "phosphor-svelte/lib/Disc";
+  import Flask from "phosphor-svelte/lib/Flask";
+  import HardDrives from "phosphor-svelte/lib/HardDrives";
+  import Info from "phosphor-svelte/lib/Info";
+  import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
+  import Monitor from "phosphor-svelte/lib/Monitor";
+  import MusicNotes from "phosphor-svelte/lib/MusicNotes";
+  import Palette from "phosphor-svelte/lib/Palette";
+  import Play from "phosphor-svelte/lib/Play";
+  import Plug from "phosphor-svelte/lib/Plug";
+  import Quotes from "phosphor-svelte/lib/Quotes";
+  import Rows from "phosphor-svelte/lib/Rows";
+  import Sliders from "phosphor-svelte/lib/Sliders";
+  import SpeakerHigh from "phosphor-svelte/lib/SpeakerHigh";
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
+  import WaveSine from "phosphor-svelte/lib/WaveSine";
+  import Waveform from "phosphor-svelte/lib/Waveform";
+  import X from "phosphor-svelte/lib/X";
   import { PlayerService } from "../../../../bindings/github.com/dlcuy22/molow/backend";
   import type {
     CrossfadeSettings,
@@ -26,9 +45,19 @@
   } from "../../../../bindings/github.com/dlcuy22/molow/backend/models";
   import type { Param } from "../../../../bindings/github.com/dlcuy22/molow/internal/spectrum/models";
   import { fftLabel } from "../../spectrum-fft";
-  import { clearLyricsProbeCache, resolveLyricsProviderPreset } from "../../library";
+  import { displayTitle } from "../../format";
+  import {
+    activePlaylistTracks,
+    cachedAccents,
+    clearLyricsProbeCache,
+    homePage,
+    libraryPage,
+    loadAccents,
+    resolveLyricsProviderPreset,
+  } from "../../library";
   import { visualizerBars } from "../../visualizer";
   import DiscordCard from "../DiscordCard.svelte";
+  import { dialogOut, scrimOut } from "../../motion";
   import ScrollBar from "../../ui/ScrollBar.svelte";
   import Switch from "./Switch.svelte";
   import Slider from "./Slider.svelte";
@@ -37,10 +66,28 @@
   import SettingRow from "./SettingRow.svelte";
   import TextField from "./TextField.svelte";
   import Button from "./Button.svelte";
+  import VisualOptionCards from "./VisualOptionCards.svelte";
+  import OverlayPreviewCard from "./OverlayPreviewCard.svelte";
+  import {
+    backgroundPreview,
+    dockStylePreview,
+    playPausePreview,
+    transitionPreview,
+    visualizerPreview,
+  } from "./SettingPreviews.svelte";
+  import {
+    normalizeSettingsTab,
+    searchSettings,
+    SETTINGS_NAV_GROUPS,
+    TAB_LABELS,
+    type SettingsSearchEntry,
+    type SettingsTab,
+  } from "./settings-search";
 
-  // The settings panel: a modal overlay opened with Ctrl+I, with a tab per
-  // category. livePreview enables the slider scrub fade-out when the album
-  // player is open behind the panel.
+  // SettingsPanel: two-column modal with category sidebar, live search, and
+  // grouped visual cards. Layout and visual transition pattern inspired by
+  // Mochy-Desktop (https://github.com/ryukeicii/Mochy-Desktop), adapted to
+  // MoLow's DESIGN.md palette and live scrub-to-preview behavior.
   let {
     open,
     livePreview = false,
@@ -50,30 +97,38 @@
   }: {
     open: boolean;
     livePreview?: boolean;
-    initialTab?: Tab;
+    initialTab?: SettingsTab | "integration";
     onclose: () => void;
     onaddlibrary?: (kind?: "local" | "ytm") => void;
   } = $props();
 
-  type Tab = "general" | "playback" | "integration" | "stream" | "about";
-  let tab = $state<Tab>("general");
+  const TAB_ICONS = {
+    general: Sliders,
+    appearance: Palette,
+    playback: Play,
+    lyrics: Quotes,
+    integrations: Plug,
+    stream: Database,
+    experimental: Flask,
+    about: Info,
+  } as const;
+
+  let tab = $state<SettingsTab>("general");
+  let searchQuery = $state("");
   let scrollEl = $state<HTMLDivElement | null>(null);
+  let sidebarScrollEl = $state<HTMLDivElement | null>(null);
   let panelEl = $state<HTMLDivElement | null>(null);
 
+  const searchHits = $derived(searchSettings(searchQuery));
   const crossfade = $derived($appSettings.playback.crossfade);
-  // The visualizer switch reads the persisted flag, not the live pump's flag,
-  // so the two cannot disagree after a reload: the pump is rebuilt from this
-  // value on startup.
   const visualizerOn = $derived($appSettings.general.visualizerEnabled);
-  // Off is not a stored style: the panel shows Off when the switch is off, and
-  // the chosen layout stays ready for the next turn-on, including the v key.
   const visualizerStyle = $derived($appSettings.general.visualizerStyle ?? "minimal");
   const visualizerStyleValue = $derived(visualizerOn ? visualizerStyle : "off");
   const dynamicScale = $derived(($spectrumConfig.scale ?? "dynamic") !== "fixed");
   const logFile = $derived($appSettings.general.logFile);
+  const overlayEnabled = $derived($appSettings.general.overlayEnabled ?? false);
+  const overlayOpacity = $derived($appSettings.general.overlayOpacity ?? 20);
 
-  // The Discord status line and toggle read the store the same way the panel
-  // read them when they lived in the main window's right column.
   const discordStatusLine = $derived(
     !$discordStatus.enabled
       ? "Off"
@@ -87,7 +142,7 @@
   }
 
   $effect(() => {
-    if (open && tab === "integration") {
+    if (open && tab === "integrations") {
       void loadConnectedLibraries();
     }
     if (open && tab === "about") {
@@ -103,7 +158,7 @@
       return "Guest mode (likes and playlists saved locally)";
     }
     if (!lib.signedIn) {
-      return "Signed out. Cached library kept locally.";
+      return "Signed out.";
     }
     if (lib.accountSubtext) {
       return `${lib.accountName || "Signed in"} (${lib.accountSubtext})`;
@@ -116,8 +171,6 @@
     await loadConnectedLibraries();
   }
 
-  // spectrumValue reads one visualizer knob. The panel is built from the schema
-  // the engine reports, so a new knob is one Go entry and no frontend change.
   function spectrumValue(p: Param): number {
     const cfg = $spectrumConfig;
     if (p.key === "bars") return cfg.bars;
@@ -129,19 +182,12 @@
     return p.default;
   }
 
-  // The spectrum setters are optimistic like the crossfade ones: the store
-  // drives the control, and the engine confirms on the next snapshot tick.
-  // These knobs cannot fail server-side (low cut tops out below high cut's
-  // floor, and the transform size falls back to the default if it is not on
-  // the list), so there is no rollback path to maintain.
   function setSpectrum(patch: Partial<SpectrumConfig>) {
     const next = { ...$spectrumConfig, ...patch };
     spectrumConfig.set(next);
     commands.configureSpectrum(next);
   }
 
-  // onSpectrumParam writes one schema knob back. A knob the engine adds needs a
-  // matching line here, the same as spectrumValue above.
   function onSpectrumParam(p: Param, value: number) {
     const patch: Partial<SpectrumConfig> = {};
     if (p.key === "bars") patch.bars = value;
@@ -152,11 +198,6 @@
     setSpectrum(patch);
   }
 
-  // setVisualizerDelay persists the compensating delay in the document. Go
-  // reads the delay from the document on every runner rebuild and the save
-  // reconfigures the spectrum (the same path the crossfade uses), so no second
-  // call is needed; the shape payload does not carry the field, so the knob
-  // cannot be erased by echoing the shape back.
   function setVisualizerDelay(ms: number) {
     commands.setAppSettings({
       ...$appSettings,
@@ -164,9 +205,6 @@
     });
   }
 
-  // The log file rows persist in the document; the backend arms or disarms
-  // the sink on the save path, so no second call is needed. An empty location
-  // keeps the default molow.log in the config folder.
   function setLogFileEnabled(enabled: boolean) {
     commands.setAppSettings({
       ...$appSettings,
@@ -181,9 +219,6 @@
     });
   }
 
-  // browseLogFileFolder opens the native picker and stores the choice with
-  // the default file name; a custom name is typed instead. Cancelling
-  // changes nothing.
   async function browseLogFileFolder() {
     try {
       const path = await PlayerService.PickLogFileFolder();
@@ -195,8 +230,6 @@
     }
   }
 
-  // The level moves the console and the log file together on the save path,
-  // so a Debug choice reads like a MOLOW_DEBUG run without the env.
   function setLogLevel(level: string) {
     commands.setAppSettings({
       ...$appSettings,
@@ -234,9 +267,6 @@
     });
   }
 
-  // The clear empties the file in place, so it never goes away. The freed
-  // size answers like the lyrics cache clear does. Each press is its own
-  // answer, so it gets its own card.
   async function clearLogFile() {
     try {
       const { files, bytes } = await PlayerService.ClearLogFile();
@@ -261,20 +291,16 @@
     }
   }
 
-  // Reset to the default tab each time the panel opens, so it does not reopen
-  // on a tab the user left it on.
   let wasOpen = false;
   $effect(() => {
     if (open && !wasOpen) {
-      tab = initialTab;
+      tab = normalizeSettingsTab(initialTab);
+      searchQuery = "";
       panelEl?.focus();
     }
     wasOpen = open;
   });
 
-  // setCrossfade writes the whole settings document back with one field
-  // changed. The panel holds no draft state: the store is the one place a
-  // setting lives, and the Go side persists what it is given.
   function setCrossfade(patch: Partial<CrossfadeSettings>) {
     commands.setAppSettings({
       ...$appSettings,
@@ -285,8 +311,6 @@
     });
   }
 
-  // setPlayPauseStyle writes which play/pause control the dock draws: the
-  // inverted disc it shipped with, or the album player's bare glyph.
   function setPlayPauseStyle(style: string) {
     commands.setAppSettings({
       ...$appSettings,
@@ -433,8 +457,6 @@
     });
   }
 
-  // setLyrics updates one field of the lyric-provider group: a toggle, the
-  // save location, or the YouTube Music cache folder.
   function setLyrics(patch: Partial<LyricsSettings>) {
     commands.setAppSettings({
       ...$appSettings,
@@ -475,8 +497,6 @@
     });
   }
 
-  // browseLyricsFolder opens the native picker and stores the choice.
-  // Cancelling changes nothing.
   async function browseLyricsFolder() {
     try {
       const path = await PlayerService.PickLyricsFolder();
@@ -488,8 +508,6 @@
     }
   }
 
-  // The result goes to a toast, so the row description stays fixed. Each press
-  // is its own answer, so it gets its own card.
   async function clearLyricsCache() {
     try {
       const { files, bytes } = await PlayerService.ClearLyricsCache();
@@ -775,6 +793,115 @@
   );
   const bgShader = $derived($appSettings.general.bgShader ?? false);
 
+  let fallbackBackdropId = $state("");
+  let previewStops = $state<string[]>([]);
+  const previewCoverId = $derived($player.coverId || fallbackBackdropId || "stock");
+  const previewMeta = $derived.by(() => {
+    if ($player.path !== "" || $player.title !== "") {
+      return {
+        title: displayTitle($player.title, $player.path),
+        artist: $player.artist,
+        progress:
+          $player.duration > 0
+            ? Math.min(1, Math.max(0, $player.position / $player.duration))
+            : 0.58,
+        playing: $player.state === "playing",
+      };
+    }
+    const cid = previewCoverId;
+    if (cid !== "" && cid !== "stock") {
+      const tracks = [
+        ...$activePlaylistTracks,
+        ...$homePage.shelves.flatMap((s) => s.items),
+        ...$libraryPage.shelves.flatMap((s) => s.items),
+      ];
+      const hit = tracks.find((t) => t.coverId === cid && t.title !== "");
+      if (hit) {
+        return { title: hit.title, artist: hit.artist, progress: 0.58, playing: false };
+      }
+      const albums = [
+        ...$homePage.shelves.flatMap((s) => s.albums),
+        ...$libraryPage.shelves.flatMap((s) => s.albums),
+      ];
+      const albumHit = albums.find((a) => a.coverId === cid && a.name !== "");
+      if (albumHit) {
+        return { title: albumHit.name, artist: albumHit.artist, progress: 0.58, playing: false };
+      }
+    }
+    return { title: "", artist: "", progress: 0.58, playing: false };
+  });
+
+  const overlayNext = $derived.by(() => {
+    const q = $player.queue;
+    const idx = $player.queueIdx;
+    let row = undefined;
+    if (q.length > 0 && idx >= 0 && idx < q.length) {
+      if ($player.repeat === "one") {
+        row = q[idx];
+      } else if (idx + 1 < q.length) {
+        row = q[idx + 1];
+      } else if ($player.repeat === "all") {
+        row = q[0];
+      }
+    }
+    if (row) {
+      return {
+        coverId: row.coverId,
+        path: row.path,
+        title: displayTitle(row.title || row.name, row.path),
+        artist: row.artist,
+      };
+    }
+    return { coverId: "", path: "", title: "", artist: "" };
+  });
+
+  $effect(() => {
+    if (!open || tab !== "appearance") {
+      return;
+    }
+    if ($player.coverId !== "" || fallbackBackdropId !== "") {
+      return;
+    }
+    let cancelled = false;
+    void PlayerService.RandomCachedBackdropID()
+      .then((id) => {
+        if (!cancelled) {
+          fallbackBackdropId = id || "stock";
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          fallbackBackdropId = "stock";
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  $effect(() => {
+    if (!open) {
+      fallbackBackdropId = "";
+    }
+  });
+
+  $effect(() => {
+    if (!open || tab !== "appearance") {
+      return;
+    }
+    const id = previewCoverId;
+    previewStops = cachedAccents(id) ?? [];
+    let cancelled = false;
+    void loadAccents(id).then((stops) => {
+      if (!cancelled && previewCoverId === id) {
+        previewStops = stops;
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+
   function setBgGenerator(mode: string) {
     commands.setAppSettings({
       ...$appSettings,
@@ -799,10 +926,6 @@
     return ms > 0 ? `+${ms} ms` : `${ms} ms`;
   }
 
-  // setVisualizerStyle persists the chosen layout and pokes the running pump
-  // at once. Off is the same switch the v key flips, and the layout is kept so
-  // turning the visualizer back on restores it. The point count follows the
-  // layout, so switching to full fills the wider sheet.
   function setVisualizerStyle(style: string) {
     const enabled = style !== "off";
     commands.setAppSettings({
@@ -819,8 +942,18 @@
     });
   }
 
-  // Live-preview scrub: grabbing a lyric or visualizer slider fades out the
-  // rest of the settings window so the user can see the live effect underneath.
+  async function jumpToHit(hit: SettingsSearchEntry) {
+    tab = hit.tab;
+    searchQuery = "";
+    await tick();
+    scrollEl?.querySelector<HTMLElement>(`#${hit.sectionId}`)?.scrollIntoView({ block: "start" });
+  }
+
+  function selectTab(next: SettingsTab) {
+    tab = next;
+    scrollEl?.scrollTo({ top: 0 });
+  }
+
   let scrubTarget = $state<string | null>(null);
   const scrubbing = $derived(scrubTarget !== null);
   let backdropPress = false;
@@ -846,8 +979,6 @@
   function onKeydown(e: KeyboardEvent) {
     if (e.key === "Escape") {
       e.preventDefault();
-      // The panel sits over the album player, which also closes on Escape.
-      // Stopping here keeps the press from reaching that handler.
       e.stopPropagation();
       onclose();
     }
@@ -855,12 +986,9 @@
 </script>
 
 {#if open}
-  <!-- The gutter grows with the window: a narrow window keeps a tight margin,
-       a wide one gives the panel room to sit in. All of it is padding on this
-       flex container, so the panel's max-h-full counts the gutter and can never
-       overflow the viewport. -->
   <div
-    class="settings-backdrop fixed inset-0 z-50 flex justify-center px-[clamp(0.75rem,2vw,1.5rem)] pb-[clamp(0.75rem,2vw,1.5rem)] pt-[clamp(1rem,6vh,3.5rem)] {scrubbing ? 'bg-black/0' : 'bg-black/50'}"
+    out:scrimOut
+    class="motion-scrim settings-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 {scrubbing ? 'bg-black/0' : 'bg-black/55'}"
     role="presentation"
     onpointerdown={(e) => {
       backdropPress = e.target === e.currentTarget;
@@ -872,128 +1000,452 @@
   >
     <div
       bind:this={panelEl}
-      class="settings-panel flex max-h-full w-full max-w-[clamp(28rem,56vw,52rem)] flex-col overflow-hidden border {scrubbing ? 'scrubbing border-transparent bg-transparent' : 'border-line bg-surface'}"
+      out:dialogOut
+      class="motion-dialog settings-panel flex h-[min(680px,calc(100vh-32px))] w-[min(920px,calc(100vw-32px))] flex-col overflow-hidden rounded-2xl border md:flex-row {scrubbing
+        ? 'scrubbing border-transparent bg-transparent shadow-none'
+        : 'border-line bg-bg shadow-menu'}"
       role="dialog"
       aria-modal="true"
       aria-label="Settings"
       tabindex="-1"
       onkeydown={onKeydown}
     >
-      <!-- Tabs across the top -->
-      <div
-        class="scrub-chrome flex shrink-0 items-center gap-1 border-b border-line px-[clamp(0.5rem,1.6vw,1.25rem)] py-[clamp(0.375rem,1vh,0.75rem)]"
-        role="tablist"
-        aria-label="Settings categories"
+      <!-- Left sidebar: title, search, grouped category tabs -->
+      <aside
+        class="scrub-chrome flex shrink-0 flex-col border-b border-line/70 bg-bg md:w-[236px] md:border-b-0 md:border-r"
       >
-        {#each [["general", "General"], ["playback", "Playback"], ["integration", "Integration"], ["stream", "Stream"], ["about", "About"]] as const as [id, label] (id)}
+        <div class="flex items-center justify-between px-4 pb-3 pt-4">
+          <h1 class="font-display text-[20px] font-bold tracking-tight text-fg">Settings</h1>
           <button
-            class="rounded-[4px] px-2.5 py-1 text-xs transition-colors"
-            class:bg-selected={tab === id}
-            class:text-fg={tab === id}
-            class:text-muted={tab !== id}
-            role="tab"
-            aria-selected={tab === id}
-            aria-controls="settings-panel-body"
-            onclick={() => (tab = id)}
+            type="button"
+            class="grid size-7 cursor-pointer place-items-center rounded-md text-muted transition-[background-color,color,transform] duration-120 hover:bg-hover hover:text-fg active:scale-[0.95] md:hidden"
+            aria-label="Close settings"
+            onclick={onclose}
           >
-            {label}
+            <X size="15" weight="bold" aria-hidden="true" />
           </button>
-        {/each}
-      </div>
+        </div>
 
-      <div class="relative flex min-h-0 flex-1 flex-col">
-      <div
-        id="settings-panel-body"
-        bind:this={scrollEl}
-        class="scroll-none min-h-0 flex-1 overflow-y-auto px-[clamp(0.5rem,1.6vw,1.25rem)] py-[clamp(0.5rem,1.2vh,1rem)]"
-        role="tabpanel"
-      >
-        {#if tab === "playback"}
-          <div class="scrub-groups divide-y divide-line">
-            <SettingGroup label="Crossfade" description={null}>
-              <!-- One feature's rows: the switch, the length it runs for, and
-                   the case it leaves alone. -->
-              <div class="divide-y divide-line">
+        <div class="px-3 pb-3">
+          <div class="flex h-8 items-center gap-2 rounded-lg border border-line/70 bg-bg-dark px-2.5 transition-colors focus-within:border-muted">
+            <MagnifyingGlass size="14" class="shrink-0 text-muted" aria-hidden="true" />
+            <input
+              bind:value={searchQuery}
+              type="text"
+              placeholder="Search settings"
+              aria-label="Search settings"
+              autocomplete="off"
+              spellcheck="false"
+              class="min-w-0 flex-1 bg-transparent text-[12px] text-fg placeholder:text-muted/65 focus:outline-none"
+            />
+            {#if searchQuery !== ""}
+              <button
+                type="button"
+                class="grid size-4 shrink-0 cursor-pointer place-items-center rounded text-muted transition-colors hover:text-fg"
+                aria-label="Clear search"
+                onclick={() => (searchQuery = "")}
+              >
+                <X size="12" weight="bold" aria-hidden="true" />
+              </button>
+            {/if}
+          </div>
+        </div>
+
+        {#if searchQuery.trim() !== ""}
+          <div class="relative flex min-h-0 flex-1 flex-col">
+            <div
+              bind:this={sidebarScrollEl}
+              class="scroll-none flex max-h-44 flex-col gap-1 overflow-y-auto px-3 pb-3 md:max-h-none md:flex-1"
+            >
+              {#if searchHits.length === 0}
+                <p class="px-2 py-3 text-[12px] text-muted">No settings match that.</p>
+              {:else}
+                {#each searchHits as hit (hit.sectionId + ":" + hit.title)}
+                  <button
+                    type="button"
+                    class="flex w-full cursor-pointer flex-col rounded-lg px-2.5 py-2 text-left transition-[background-color,transform] duration-120 hover:bg-hover active:scale-[0.98]"
+                    onclick={() => void jumpToHit(hit)}
+                  >
+                    <span class="truncate text-[12px] font-medium text-fg">{hit.title}</span>
+                    <span class="mt-0.5 truncate text-[10px] text-muted">
+                      {TAB_LABELS[hit.tab]} · {hit.sectionLabel}
+                    </span>
+                  </button>
+                {/each}
+              {/if}
+            </div>
+          </div>
+        {:else}
+          <div class="relative flex min-h-0 flex-1 flex-col">
+            <div
+              bind:this={sidebarScrollEl}
+              class="scroll-none flex gap-1 overflow-x-auto px-3 pb-3 md:flex-1 md:flex-col md:overflow-x-visible md:overflow-y-auto"
+              role="tablist"
+              aria-label="Settings categories"
+            >
+              {#each SETTINGS_NAV_GROUPS as group, gi (group.label)}
+                <p
+                  class="hidden px-2.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-muted/75 md:block {gi === 0 ? 'pt-1 pb-1' : 'pt-3 pb-1'}"
+                >
+                  {group.label}
+                </p>
+                {#each group.items as item (item.id)}
+                  {@const Icon = TAB_ICONS[item.id]}
+                  {@const selected = tab === item.id}
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    aria-controls="settings-panel-body"
+                    class="flex shrink-0 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] transition-[background-color,color,transform] duration-120 active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {selected
+                      ? 'bg-selected font-medium text-fg'
+                      : 'text-muted hover:bg-row-hover hover:text-fg'}"
+                    onclick={() => selectTab(item.id)}
+                  >
+                    <Icon
+                      size="16"
+                      weight={selected ? "fill" : "regular"}
+                      class="shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span class="truncate">{item.label}</span>
+                  </button>
+                {/each}
+              {/each}
+            </div>
+          </div>
+        {/if}
+
+        <div class="hidden items-center justify-between border-t border-line/60 px-4 py-2.5 text-[10px] text-muted md:flex">
+          <span>Applies immediately</span>
+          <span><kbd class="font-sans text-fg">Esc</kbd> close</span>
+        </div>
+      </aside>
+
+      <!-- Right content pane -->
+      <div class="relative flex min-h-0 flex-1 flex-col {scrubbing ? 'bg-transparent' : 'bg-bg-dark/70'}">
+        <div class="scrub-chrome flex shrink-0 items-center justify-between px-6 pb-3 pt-4">
+          <h2 class="font-display text-[20px] font-bold tracking-tight text-fg">
+            {TAB_LABELS[tab]}
+          </h2>
+          <button
+            type="button"
+            class="hidden size-8 cursor-pointer place-items-center rounded-lg border border-line/60 bg-surface text-muted transition-[background-color,color,transform] duration-120 hover:bg-hover hover:text-fg active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus md:grid"
+            aria-label="Close settings"
+            onclick={onclose}
+          >
+            <X size="15" weight="bold" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div class="relative flex min-h-0 flex-1 flex-col">
+          <div
+            id="settings-panel-body"
+            bind:this={scrollEl}
+            class="scroll-none min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-1"
+            role="tabpanel"
+          >
+          {#if tab === "general"}
+            <div class="scrub-groups flex flex-col gap-5">
+              <SettingGroup id="sec-window" label="Window" icon={Monitor}>
                 <SettingRow
-                  label="Crossfade"
-                  description="Fade the end of a track into the start of the next."
+                  label="When closing window"
+                  description="Choose whether closing the window hides to the system tray or quits MoLow."
+                >
+                  {#snippet control()}
+                    <Picker
+                      label={null}
+                      ariaLabel="When closing window"
+                      value={$appSettings.general.closeAction || "tray"}
+                      options={[
+                        { value: "tray", label: "Minimize to tray" },
+                        { value: "exit", label: "Exit app" },
+                      ]}
+                      onchange={setCloseAction}
+                    />
+                  {/snippet}
+                </SettingRow>
+              </SettingGroup>
+
+              <SettingGroup id="sec-ytm-behavior" label="YouTube Music" icon={MusicNotes}>
+                <SettingRow
+                  label="When choosing a track from YouTube Music"
+                  description="Add to next leaves the current track playing; Play immediately skips to it while keeping the queue; Clear queue and play replaces the queue."
+                >
+                  {#snippet control()}
+                    <Picker
+                      label={null}
+                      ariaLabel="When choosing a track from YouTube Music"
+                      value={$appSettings.general.ytmTrackAction || "play"}
+                      options={[
+                        { value: "next", label: "Add to next" },
+                        { value: "play", label: "Play immediately" },
+                        { value: "clear", label: "Clear queue and play" },
+                      ]}
+                      onchange={setYtmTrackAction}
+                    />
+                  {/snippet}
+                </SettingRow>
+              </SettingGroup>
+
+              <SettingGroup id="sec-logging" label="Logging" icon={HardDrives}>
+                <SettingRow
+                  label="Enable log file"
+                  description="Write diagnostic logs to disk."
                 >
                   {#snippet control()}
                     <Switch
-                      checked={crossfade.enabled}
-                      label="Crossfade"
-                      onchange={(enabled) => setCrossfade({ enabled })}
+                      checked={$appSettings.general.logFileEnabled}
+                      label="Enable log file"
+                      onchange={setLogFileEnabled}
                     />
                   {/snippet}
                 </SettingRow>
 
-                <div class="py-2.5" class:opacity-40={!crossfade.enabled}>
-                  <Slider
-                    label="Duration"
-                    value={crossfade.durationMs / 1000}
-                    min={1}
-                    max={12}
-                    step={1}
-                    unit="s"
-                    disabled={!crossfade.enabled}
-                    format={(v) => `${v} s`}
-                    onchange={(seconds) => setCrossfade({ durationMs: Math.round(seconds) * 1000 })}
-                  />
+                <SettingRow label="Log level" description={null}>
+                  {#snippet control()}
+                    <Picker
+                      label={null}
+                      ariaLabel="Log level"
+                      value={$appSettings.general.logLevel}
+                      options={[
+                        { value: "info", label: "Info" },
+                        { value: "debug", label: "Debug" },
+                      ]}
+                      onchange={setLogLevel}
+                    />
+                  {/snippet}
+                </SettingRow>
+
+                <div class:opacity-40={!$appSettings.general.logFileEnabled}>
+                  <SettingRow
+                    label="Log file location"
+                    description="Where log file is written. Default is inside app config."
+                  >
+                    {#snippet control()}
+                      <div class="flex items-end gap-1.5">
+                        <TextField
+                          label={null}
+                          ariaLabel="Log file location"
+                          value={logFile}
+                          placeholder="Default"
+                          disabled={!$appSettings.general.logFileEnabled}
+                          onchange={setLogFile}
+                        />
+                        <Button
+                          label="Browse"
+                          disabled={!$appSettings.general.logFileEnabled}
+                          onclick={browseLogFileFolder}
+                        />
+                      </div>
+                    {/snippet}
+                  </SettingRow>
                 </div>
 
                 <SettingRow
-                  label="Skip for consecutive album tracks"
-                  description="Leave tracks from the same album unblended"
+                  label="Clear log file"
+                  description="Empty the log file on disk."
+                >
+                  {#snippet control()}
+                    <Button
+                      label="Clear"
+                      busyLabel="Clearing"
+                      disabled={!$appSettings.general.logFileEnabled}
+                      onclick={clearLogFile}
+                    />
+                  {/snippet}
+                </SettingRow>
+              </SettingGroup>
+            </div>
+          {:else if tab === "appearance"}
+            <div class="scrub-groups flex flex-col gap-5">
+              <SettingGroup id="sec-album-player" label="Album player" icon={Disc}>
+                <VisualOptionCards
+                  ariaLabel="Album player background"
+                  value={bgGenerator}
+                  options={[
+                    {
+                      value: "gradient",
+                      label: "Gradient",
+                      description: "Two-stop cover colour wash",
+                    },
+                    {
+                      value: "image",
+                      label: "Image",
+                      description: "Blurred cover backdrop",
+                    },
+                  ]}
+                  onchange={setBgGenerator}
+                >
+                  {#snippet preview(opt, selected)}
+                    {@render backgroundPreview(
+                      opt.value,
+                      selected,
+                      bgShader,
+                      previewCoverId,
+                      previewStops,
+                      open && tab === "appearance",
+                    )}
+                  {/snippet}
+                </VisualOptionCards>
+
+                {#if bgGenerator === "image"}
+                  <SettingRow
+                    label="Use shader"
+                    description="Animate the blurred cover with a warp shader. Turn off to use a static image."
+                  >
+                    {#snippet control()}
+                      <Switch
+                        checked={bgShader}
+                        label="Use shader"
+                        onchange={setBgShader}
+                      />
+                    {/snippet}
+                  </SettingRow>
+                {/if}
+              </SettingGroup>
+
+              <SettingGroup id="sec-visualizer" label="Visualizer" icon={Waveform}>
+                <VisualOptionCards
+                  ariaLabel="Album player visualizer"
+                  columns={3}
+                  value={visualizerStyleValue}
+                  options={[
+                    { value: "full", label: "Full", description: "Wide bars" },
+                    { value: "minimal", label: "Minimal", description: "Compact bars" },
+                    { value: "off", label: "Off", description: "Disabled" },
+                  ]}
+                  onchange={setVisualizerStyle}
+                >
+                  {#snippet preview(opt, selected)}
+                    {@render visualizerPreview(opt.value, selected)}
+                  {/snippet}
+                </VisualOptionCards>
+
+                <div data-scrub-keep={scrubTarget === "visualizer-delay" ? "" : undefined}>
+                  <SettingRow
+                    label="Visualizer delay"
+                    description="Adjust if the visualizer runs ahead of the beat vice versa"
+                  >
+                    {#snippet control()}
+                      <div class="w-48 self-center">
+                        <Slider
+                          label={null}
+                          ariaLabel="Visualizer delay"
+                          value={$appSettings.general.visualizerDelayMs}
+                          min={0}
+                          max={500}
+                          step={5}
+                          unit="ms"
+                          format={(v) => `${v} ms`}
+                          onchange={setVisualizerDelay}
+                          onscrubstart={() => startScrub("visualizer-delay")}
+                          onscrubend={() => endScrub("visualizer-delay")}
+                        />
+                      </div>
+                    {/snippet}
+                  </SettingRow>
+                </div>
+
+                <SettingRow
+                  label="Dynamic scale"
+                  description="When enabled the bars become more 'Punchy'"
                 >
                   {#snippet control()}
                     <Switch
-                      checked={crossfade.skipSameAlbum}
-                      label="Skip for consecutive album tracks"
-                      onchange={(skipSameAlbum) => setCrossfade({ skipSameAlbum })}
-                    />
-                  {/snippet}
-                </SettingRow>
-              </div>
-            </SettingGroup>
-
-            <SettingGroup label="Controls" description={null}>
-              <!-- How the main control is drawn. Repeat lives on the dock's own
-                   button and the l/L keys, so the panel does not repeat it. -->
-              <div class="divide-y divide-line">
-                <SettingRow
-                  label="Play/Pause control style"
-                  description={null}
-                >
-                  {#snippet control()}
-                    <Picker
-                      label={null}
-                      value={$appSettings.playback.playPauseStyle}
-                      options={[
-                        { value: "default", label: "Default" },
-                        { value: "simple", label: "Simple" },
-                      ]}
-                      onchange={(v) => setPlayPauseStyle(v)}
+                      checked={dynamicScale}
+                      label="Dynamic scale"
+                      onchange={(on) => setSpectrum({ scale: on ? "dynamic" : "fixed" })}
                     />
                   {/snippet}
                 </SettingRow>
 
-                <SettingRow
-                  label="Dock Style"
-                  description={null}
+                <div class="px-4 py-3.5">
+                  <div
+                    class="scrub-grid grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2"
+                    class:opacity-40={!$spectrumConfig.enabled}
+                  >
+                    {#each $spectrumSchema as p (p.key)}
+                      {@const scrubId = `visualizer:${p.key}`}
+                      <div data-scrub-keep={scrubTarget === scrubId ? "" : undefined}>
+                        {#if p.kind === "choice"}
+                          <Picker
+                            label={p.label}
+                            value={String(spectrumValue(p))}
+                            disabled={!$spectrumConfig.enabled}
+                            options={(p.choices ?? []).map((c) => ({ value: String(c), label: fftLabel(c) }))}
+                            onchange={(v) => onSpectrumParam(p, Number(v))}
+                          />
+                        {:else if p.kind === "steps"}
+                          <Slider
+                            label={p.label}
+                            value={Math.max(0, (p.choices ?? []).indexOf(spectrumValue(p)))}
+                            min={0}
+                            max={(p.choices ?? []).length - 1}
+                            step={1}
+                            disabled={!$spectrumConfig.enabled}
+                            format={(i) => `${(p.choices ?? [])[i] ?? p.default} Hz`}
+                            onchange={(i) => onSpectrumParam(p, (p.choices ?? [])[i] ?? p.default)}
+                            onscrubstart={() => startScrub(scrubId)}
+                            onscrubend={() => endScrub(scrubId)}
+                          />
+                        {:else}
+                          <Slider
+                            label={p.label}
+                            value={spectrumValue(p)}
+                            min={p.min}
+                            max={p.max}
+                            step={p.step}
+                            disabled={!$spectrumConfig.enabled}
+                            format={(v) => (p.key === "minHz" || p.key === "maxHz" ? `${v} Hz` : String(v))}
+                            onchange={(v) => onSpectrumParam(p, v)}
+                            onscrubstart={() => startScrub(scrubId)}
+                            onscrubend={() => endScrub(scrubId)}
+                          />
+                        {/if}
+                      </div>
+                    {/each}
+                  </div>
+                </div>
+              </SettingGroup>
+
+              <SettingGroup id="sec-dock" label="Dock & Controls" icon={Rows}>
+                <VisualOptionCards
+                  ariaLabel="Play/Pause control style"
+                  value={$appSettings.playback.playPauseStyle}
+                  options={[
+                    { value: "default", label: "Default", description: null },
+                    { value: "simple", label: "Simple", description: null },
+                  ]}
+                  onchange={setPlayPauseStyle}
                 >
-                  {#snippet control()}
-                    <Picker
-                      label={null}
-                      ariaLabel="Dock Style"
-                      value={$appSettings.playback.dockStyle ?? "large"}
-                      options={[
-                        { value: "large", label: "Large" },
-                        { value: "slim", label: "Slim" },
-                      ]}
-                      onchange={(v) => setDockStyle(v)}
-                    />
+                  {#snippet preview(opt, selected)}
+                    {@render playPausePreview(opt.value, selected)}
                   {/snippet}
-                </SettingRow>
+                </VisualOptionCards>
+
+                <VisualOptionCards
+                  ariaLabel="Dock style"
+                  value={$appSettings.playback.dockStyle ?? "large"}
+                  options={[
+                    { value: "large", label: "Large", description: null },
+                    { value: "slim", label: "Slim", description: null },
+                  ]}
+                  onchange={setDockStyle}
+                >
+                  {#snippet preview(opt, selected)}
+                    {@render dockStylePreview(
+                      opt.value,
+                      selected,
+                      previewCoverId,
+                      previewMeta.title,
+                      previewMeta.artist,
+                      previewMeta.progress,
+                      $appSettings.playback.playPauseStyle,
+                      previewMeta.playing,
+                    )}
+                  {/snippet}
+                </VisualOptionCards>
 
                 <SettingRow
                   label="Dock's progressbar animation"
@@ -1008,60 +1460,13 @@
                         { value: "step", label: "Step" },
                         { value: "smooth", label: "Smooth" },
                       ]}
-                      onchange={(v) => setDockProgressAnimation(v)}
+                      onchange={setDockProgressAnimation}
                     />
                   {/snippet}
                 </SettingRow>
+              </SettingGroup>
 
-                <SettingRow label="Volume step" description={null}>
-                  {#snippet control()}
-                    <div class="w-48 self-center">
-                      <Slider
-                        label={null}
-                        value={volumeStep}
-                        min={1}
-                        max={100}
-                        step={1}
-                        unit="%"
-                        onchange={setVolumeStep}
-                      />
-                    </div>
-                  {/snippet}
-                </SettingRow>
-
-                <SettingRow label="Volume step acceleration" description={null}>
-                  {#snippet control()}
-                    <Switch
-                      checked={volumeStepAcceleration}
-                      label="Volume step acceleration"
-                      onchange={(on) => setVolumeStepAcceleration(on)}
-                    />
-                  {/snippet}
-                </SettingRow>
-
-                {#if volumeStepAcceleration}
-                  <SettingRow label="Accel ramp" description={null}>
-                    {#snippet control()}
-                      <div class="w-48 self-center">
-                        <Slider
-                          label={null}
-                          value={volumeAccelRampMs}
-                          min={500}
-                          max={5000}
-                          step={100}
-                          unit="ms"
-                          format={(v) => `${v} ms`}
-                          onchange={setVolumeAccelRampMs}
-                        />
-                      </div>
-                    {/snippet}
-                  </SettingRow>
-                {/if}
-              </div>
-            </SettingGroup>
-
-            <SettingGroup label="Fullscreen player" description={null}>
-              <div class="divide-y divide-line">
+              <SettingGroup id="sec-fullscreen" label="Fullscreen player" icon={Monitor}>
                 <SettingRow
                   label="Player behaviour when there's no lyric"
                   description={null}
@@ -1074,15 +1479,12 @@
                         { value: "stay", label: "Stay in place" },
                         { value: "center", label: "Center" },
                       ]}
-                      onchange={(v) => setNoLyricsBehaviour(v)}
+                      onchange={setNoLyricsBehaviour}
                     />
                   {/snippet}
                 </SettingRow>
 
-                <SettingRow
-                  label="Player tools visibility"
-                  description={null}
-                >
+                <SettingRow label="Player tools visibility" description={null}>
                   {#snippet control()}
                     <Picker
                       label={null}
@@ -1092,7 +1494,7 @@
                         { value: "stay", label: "Stay in place" },
                         { value: "hover", label: "Appear on hover" },
                       ]}
-                      onchange={(v) => setPlayerToolsVisibility(v)}
+                      onchange={setPlayerToolsVisibility}
                     />
                   {/snippet}
                 </SettingRow>
@@ -1113,33 +1515,17 @@
                         { value: "720p", label: "720p" },
                         { value: "1080p", label: "1080p" },
                       ]}
-                      onchange={(v) => setVideoQuality(v)}
+                      onchange={setVideoQuality}
                     />
                   {/snippet}
                 </SettingRow>
 
-                <SettingRow
-                  label="Draw bars on top of cover in queue"
-                  description={null}
-                >
+                <SettingRow label="Draw bars on top of cover in queue" description={null}>
                   {#snippet control()}
                     <Switch
                       checked={queueCoverBars}
                       label="Draw bars on top of cover in queue"
-                      onchange={(on) => setQueueCoverBars(on)}
-                    />
-                  {/snippet}
-                </SettingRow>
-
-                <SettingRow
-                  label="Pause listening history"
-                  description="Stops recording plays and importing YouTube Music history on this device."
-                >
-                  {#snippet control()}
-                    <Switch
-                      checked={$appSettings.playback.pauseListenHistory ?? false}
-                      label="Pause listening history"
-                      onchange={(on) => setPauseListenHistory(on)}
+                      onchange={setQueueCoverBars}
                     />
                   {/snippet}
                 </SettingRow>
@@ -1147,7 +1533,7 @@
                 <div class:opacity-40={!queueCoverBars}>
                   <SettingRow
                     label="Queue current playing bars accuracy"
-                    description="Partial follows the audio only while the visualizer is on and animates randomly when off. Accurate always taps the audio stream."
+                    description="Partial follows the audio only while the visualizer is on and animates randomly when off. Accurate is self-explanatory."
                   >
                     {#snippet control()}
                       <Picker
@@ -1159,39 +1545,201 @@
                           { value: "partial", label: "Partial" },
                           { value: "accurate", label: "Accurate" },
                         ]}
-                        onchange={(v) => setQueueCoverBarsAccuracy(v)}
+                        onchange={setQueueCoverBarsAccuracy}
                       />
                     {/snippet}
                   </SettingRow>
                 </div>
-              </div>
-            </SettingGroup>
+              </SettingGroup>
 
-            <SettingGroup label="Effects" description={null}>
-              <div class="divide-y divide-line">
-                <SettingRow
-                  label="Disable level meter in Effects window"
-                  description={null}
+              {#if $overlaySupported}
+                <SettingGroup id="sec-overlay" label="Now Playing Overlay" icon={Monitor}>
+                  <SettingRow
+                    label="Now Playing Overlay"
+                    description="Show the current and next track in the top-right corner of the active monitor. Press Ctrl+Alt+O to toggle."
+                  >
+                    {#snippet control()}
+                      <Switch
+                        checked={overlayEnabled}
+                        label="Now Playing Overlay"
+                        onchange={setOverlayEnabled}
+                      />
+                    {/snippet}
+                  </SettingRow>
+
+                  <OverlayPreviewCard
+                    enabled={overlayEnabled}
+                    opacity={overlayOpacity}
+                    coverId={previewCoverId}
+                    path={$player.path}
+                    title={previewMeta.title}
+                    artist={previewMeta.artist}
+                    nextCoverId={overlayNext.coverId}
+                    nextPath={overlayNext.path}
+                    nextTitle={overlayNext.title}
+                    nextArtist={overlayNext.artist}
+                  />
+
+                  <div data-scrub-keep={scrubTarget === "overlay-opacity" ? "" : undefined}>
+                    <SettingRow
+                      label="Opacity"
+                      description="Background opacity of the overlay card."
+                    >
+                      {#snippet control()}
+                        <div class="w-48 self-center">
+                          <Slider
+                            label={null}
+                            ariaLabel="Overlay opacity"
+                            value={overlayOpacity}
+                            min={0}
+                            max={100}
+                            step={5}
+                            unit="%"
+                            format={(v) => `${v}%`}
+                            onchange={setOverlayOpacity}
+                            onscrubstart={() => {
+                              if (overlayEnabled) startScrub("overlay-opacity");
+                            }}
+                            onscrubend={() => endScrub("overlay-opacity")}
+                          />
+                        </div>
+                      {/snippet}
+                    </SettingRow>
+                  </div>
+                </SettingGroup>
+              {/if}
+            </div>
+          {:else if tab === "playback"}
+            <div class="scrub-groups flex flex-col gap-5">
+              <SettingGroup id="sec-crossfade" label="Transition" icon={WaveSine}>
+                <VisualOptionCards
+                  ariaLabel="Track transition"
+                  value={crossfade.enabled ? "crossfade" : "gapless"}
+                  options={[
+                    {
+                      value: "gapless",
+                      label: "Gapless",
+                      description: "Switch cleanly at track end",
+                    },
+                    {
+                      value: "crossfade",
+                      label: "Crossfade",
+                      description: "Blend tracks smoothly together",
+                    },
+                  ]}
+                  onchange={(mode) => setCrossfade({ enabled: mode === "crossfade" })}
                 >
+                  {#snippet preview(opt, selected)}
+                    {@render transitionPreview(opt.value, selected, crossfade.durationMs / 1000)}
+                  {/snippet}
+                </VisualOptionCards>
+
+                <div class="px-4 py-3" class:opacity-40={!crossfade.enabled}>
+                  <Slider
+                    label="Duration"
+                    value={crossfade.durationMs / 1000}
+                    min={1}
+                    max={12}
+                    step={1}
+                    unit="s"
+                    disabled={!crossfade.enabled}
+                    format={(v) => `${v} s`}
+                    onchange={(seconds) => setCrossfade({ durationMs: Math.round(seconds) * 1000 })}
+                  />
+                </div>
+
+                <SettingRow
+                  label="Skip for consecutive album tracks"
+                  description="Leave tracks from the same album unblended."
+                >
+                  {#snippet control()}
+                    <Switch
+                      checked={crossfade.skipSameAlbum}
+                      label="Skip for consecutive album tracks"
+                      onchange={(skipSameAlbum) => setCrossfade({ skipSameAlbum })}
+                    />
+                  {/snippet}
+                </SettingRow>
+              </SettingGroup>
+
+              <SettingGroup id="sec-volume" label="Volume" icon={SpeakerHigh}>
+                <SettingRow label="Volume step" description={null}>
+                  {#snippet control()}
+                    <div class="w-48 self-center">
+                      <Slider
+                        label={null}
+                        ariaLabel="Volume step"
+                        value={volumeStep}
+                        min={1}
+                        max={100}
+                        step={1}
+                        unit="%"
+                        onchange={setVolumeStep}
+                      />
+                    </div>
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow label="Volume step acceleration" description={null}>
+                  {#snippet control()}
+                    <Switch
+                      checked={volumeStepAcceleration}
+                      label="Volume step acceleration"
+                      onchange={setVolumeStepAcceleration}
+                    />
+                  {/snippet}
+                </SettingRow>
+
+                {#if volumeStepAcceleration}
+                  <SettingRow label="Accel ramp" description={null}>
+                    {#snippet control()}
+                      <div class="w-48 self-center">
+                        <Slider
+                          label={null}
+                          ariaLabel="Accel ramp"
+                          value={volumeAccelRampMs}
+                          min={500}
+                          max={5000}
+                          step={100}
+                          unit="ms"
+                          format={(v) => `${v} ms`}
+                          onchange={setVolumeAccelRampMs}
+                        />
+                      </div>
+                    {/snippet}
+                  </SettingRow>
+                {/if}
+              </SettingGroup>
+
+              <SettingGroup id="sec-history-effects" label="History & Effects" icon={Sliders}>
+                <SettingRow
+                  label="Pause listening history"
+                  description="Stops recording plays and importing YouTube Music history on this device."
+                >
+                  {#snippet control()}
+                    <Switch
+                      checked={$appSettings.playback.pauseListenHistory ?? false}
+                      label="Pause listening history"
+                      onchange={setPauseListenHistory}
+                    />
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow label="Disable level meter in Effects window" description={null}>
                   {#snippet control()}
                     <Switch
                       checked={$appSettings.playback.disableEffectsLevelMeter}
                       label="Disable level meter in Effects window"
-                      onchange={(on) => setDisableEffectsLevelMeter(on)}
+                      onchange={setDisableEffectsLevelMeter}
                     />
                   {/snippet}
                 </SettingRow>
-              </div>
-            </SettingGroup>
-
-            <SettingGroup label="Lyrics" description={null}>
-              <!-- Where a sheet comes from, and where the app keeps what it
-                   fetched: the providers first, then storage. -->
-              <div class="scrub-rows divide-y divide-line">
-                <SettingRow
-                  label="Lyrics provider preset"
-                  description={null}
-                >
+              </SettingGroup>
+            </div>
+          {:else if tab === "lyrics"}
+            <div class="scrub-groups flex flex-col gap-5">
+              <SettingGroup id="sec-lyrics-presets" label="Presets & Selection" icon={Quotes}>
+                <SettingRow label="Lyrics provider preset" description={null}>
                   {#snippet control()}
                     <div class="max-w-[300px]">
                       <Picker
@@ -1199,21 +1747,18 @@
                         ariaLabel="Lyrics provider preset"
                         value={providerPreset}
                         options={[
-                          { value: "wide", label: "Widest coverange but timings can be off" },
-                          { value: "balanced", label: "Better quality and timings but lower coverange" },
+                          { value: "wide", label: "Widest coverage but timings can be off" },
+                          { value: "balanced", label: "Better quality and timings but lower coverage" },
                           { value: "quality", label: "Good quality with lowest coverage" },
                           ...(providerPreset === "custom" ? [{ value: "custom", label: "Custom" }] : []),
                         ]}
-                        onchange={(v) => selectProviderPreset(v)}
+                        onchange={selectProviderPreset}
                       />
                     </div>
                   {/snippet}
                 </SettingRow>
 
-                <SettingRow
-                  label="When you select a provider in switch lyrics"
-                  description={null}
-                >
+                <SettingRow label="When you select a provider in switch lyrics" description={null}>
                   {#snippet control()}
                     <div class="max-w-[300px]">
                       <Picker
@@ -1229,38 +1774,28 @@
                     </div>
                   {/snippet}
                 </SettingRow>
+              </SettingGroup>
 
-                <SettingRow
-                  label="Unison"
-                  description="Syllable-synced, multi-agent"
-                >
+              <SettingGroup id="sec-lyrics-providers" label="Providers" icon={MusicNotes}>
+                <SettingRow label="Unison" description="Syllable-synced, multi-agent">
                   {#snippet control()}
                     <Switch checked={providers.unison ?? true} label="Unison" onchange={(on) => toggleProvider("unison", on)} />
                   {/snippet}
                 </SettingRow>
 
-                <SettingRow
-                  label="BetterLyrics"
-                  description="Word or line timing from a YouTube-anchored search."
-                >
+                <SettingRow label="BetterLyrics" description="Word or line timing from a YouTube-anchored search.">
                   {#snippet control()}
                     <Switch checked={providers.betterlyrics ?? true} label="BetterLyrics" onchange={(on) => toggleProvider("betterlyrics", on)} />
                   {/snippet}
                 </SettingRow>
 
-                <SettingRow
-                  label="LyricsPlus"
-                  description="Word or line synced"
-                >
+                <SettingRow label="LyricsPlus" description="Word or line synced">
                   {#snippet control()}
                     <Switch checked={providers.lyricsplus ?? true} label="LyricsPlus" onchange={(on) => toggleProvider("lyricsplus", on)} />
                   {/snippet}
                 </SettingRow>
 
-                <SettingRow
-                  label="PetitLyrics"
-                  description="Word-synced"
-                >
+                <SettingRow label="PetitLyrics" description="Word-synced">
                   {#snippet control()}
                     <Switch checked={petitLyricsOn} label="PetitLyrics" onchange={(on) => toggleProvider("petitlyrics", on)} />
                   {/snippet}
@@ -1277,7 +1812,8 @@
                     {#snippet control()}
                       <div class="w-48 self-center">
                         <Slider
-                          label="Delay"
+                          label={null}
+                          ariaLabel="PetitLyrics delay"
                           value={petitLyricsDelayMs}
                           min={-10000}
                           max={10000}
@@ -1294,33 +1830,26 @@
                   </SettingRow>
                 </div>
 
-                <SettingRow
-                  label="KuGou"
-                  description="Line-synced"
-                >
+                <SettingRow label="KuGou" description="Line-synced">
                   {#snippet control()}
                     <Switch checked={providers.kugou ?? true} label="KuGou" onchange={(on) => toggleProvider("kugou", on)} />
                   {/snippet}
                 </SettingRow>
 
-                <SettingRow
-                  label="LrcLib"
-                  description="Line-synced"
-                >
+                <SettingRow label="LrcLib" description="Line-synced">
                   {#snippet control()}
                     <Switch checked={providers.lrclib ?? true} label="LrcLib" onchange={(on) => toggleProvider("lrclib", on)} />
                   {/snippet}
                 </SettingRow>
 
-                <SettingRow
-                  label="Native"
-                  description="Lyrics returned by source like YTM and Navidrome"
-                >
+                <SettingRow label="Native" description="Lyrics returned by source like YTM and Navidrome">
                   {#snippet control()}
                     <Switch checked={providers.native ?? true} label="Native" onchange={(on) => toggleProvider("native", on)} />
                   {/snippet}
                 </SettingRow>
+              </SettingGroup>
 
+              <SettingGroup id="sec-lyrics-storage" label="Storage" icon={HardDrives}>
                 <SettingRow
                   label="Save fetched lyrics"
                   description={
@@ -1362,17 +1891,16 @@
 
                 <SettingRow
                   label="Clear lyrics cache"
-                  description="Clear Fetched YouTube Music Lyric cache"
+                  description="Clear fetched YouTube Music lyric cache."
                 >
                   {#snippet control()}
                     <Button label="Clear" busyLabel="Clearing" onclick={clearLyricsCache} />
                   {/snippet}
                 </SettingRow>
+              </SettingGroup>
 
-                <SettingRow
-                  label="Auto romanization"
-                  description="Show romaji line under the lyric line"
-                >
+              <SettingGroup id="sec-lyrics-display" label="Display & Translation" icon={Sliders}>
+                <SettingRow label="Auto romanization" description="Show romaji line under the lyric line.">
                   {#snippet control()}
                     <Switch
                       checked={autoRomanization}
@@ -1382,7 +1910,6 @@
                   {/snippet}
                 </SettingRow>
 
-                <!-- JP is the only engine today; more options land here later. -->
                 <div class:opacity-40={!autoRomanization}>
                   <SettingRow label="Language" description={null}>
                     {#snippet control()}
@@ -1455,7 +1982,7 @@
 
                 <SettingRow
                   label="Translation language"
-                  description="Target language for translated lyrics"
+                  description="Target language for translated lyrics."
                 >
                   {#snippet control()}
                     <Picker
@@ -1499,134 +2026,39 @@
                     />
                   {/snippet}
                 </SettingRow>
-              </div>
-            </SettingGroup>
-
-            <SettingGroup label="Experimental" description={null}>
-              <div class="divide-y divide-line">
-                <SettingRow label="Search MV for a Youtube Music track" description={null}>
-                  {#snippet control()}
-                    <Switch
-                      checked={$appSettings.playback.searchMusicVideo ?? false}
-                      label="Search MV for a Youtube Music track"
-                      onchange={(on) => setSearchMusicVideo(on)}
-                    />
-                  {/snippet}
-                </SettingRow>
-
-                <SettingRow
-                  label="Immersive theater MV"
-                  description="Experimental feature, it's HEAVY and is GPU bound."
-                >
-                  {#snippet control()}
-                    <Switch
-                      checked={$appSettings.playback.immersiveTheaterMv ?? false}
-                      label="Immersive theater mv"
-                      onchange={(on) => setImmersiveTheaterMv(on)}
-                    />
-                  {/snippet}
-                </SettingRow>
-
-                <SettingRow
-                  label="Immersive Backdrop blur style"
-                  description="Glass version is HEAVIER than normal"
-                >
-                  {#snippet control()}
-                    <Picker
-                      label={null}
-                      ariaLabel="Immersive blur style"
-                      value={$appSettings.playback.immersiveBackdropBlurStyle === "glass" ? "glass" : "normal"}
-                      options={[
-                        { value: "normal", label: "Normal" },
-                        { value: "glass", label: "Glass" },
-                      ]}
-                      onchange={(v) => setImmersiveBackdropBlurStyle(v)}
-                    />
-                  {/snippet}
-                </SettingRow>
-
-                <SettingRow label="Immersive Backdrop resolution" description={null}>
-                  {#snippet control()}
-                    <Picker
-                      label={null}
-                      ariaLabel="Immersive Backdrop resolution"
-                      value={["16", "32", "64", "128", "256", "source"].includes(
-                        $appSettings.playback.immersiveBackdropResolution,
-                      )
-                        ? $appSettings.playback.immersiveBackdropResolution
-                        : "64"}
-                      options={[
-                        { value: "16", label: "16" },
-                        { value: "32", label: "32" },
-                        { value: "64", label: "64" },
-                        { value: "128", label: "128" },
-                        { value: "256", label: "256" },
-                        { value: "source", label: "Source" },
-                      ]}
-                      onchange={(v) => setImmersiveBackdropResolution(v)}
-                    />
-                  {/snippet}
-                </SettingRow>
-
-                <SettingRow label="Immersive Backdrop frame rate" description={null}>
-                  {#snippet control()}
-                    <Picker
-                      label={null}
-                      ariaLabel="Immersive Backdrop frame rate"
-                      value={["4", "8", "16", "30", "source"].includes(
-                        $appSettings.playback.immersiveBackdropFrameRate,
-                      )
-                        ? $appSettings.playback.immersiveBackdropFrameRate
-                        : "30"}
-                      options={[
-                        { value: "4", label: "4" },
-                        { value: "8", label: "8" },
-                        { value: "16", label: "16" },
-                        { value: "30", label: "30" },
-                        { value: "source", label: "Source" },
-                      ]}
-                      onchange={(v) => setImmersiveBackdropFrameRate(v)}
-                    />
-                  {/snippet}
-                </SettingRow>
-              </div>
-            </SettingGroup>
-          </div>
-        {:else if tab === "integration"}
-          <div class="scrub-groups divide-y divide-line">
-            <div>
-              <SettingRow
-                label="Discord Rich Presence"
-                description={discordStatusLine}
-              >
-                {#snippet control()}
-                  <Switch
-                    checked={$discordStatus.enabled}
-                    label="Discord Rich Presence"
-                    onchange={toggleDiscord}
-                  />
-                {/snippet}
-              </SettingRow>
-
-              <div class="py-2.5">
-                <DiscordCard />
-              </div>
+              </SettingGroup>
             </div>
-
-            <SettingGroup label="Connected Libraries" description={null}>
-              {#if $connectedLibraries.length === 0}
-                <SettingRow
-                  label="Remote sources"
-                  description="No connected remote libraries yet."
-                >
+          {:else if tab === "integrations"}
+            <div class="scrub-groups flex flex-col gap-5">
+              <SettingGroup id="sec-discord" label="Discord" icon={Plug}>
+                <SettingRow label="Discord Rich Presence" description={discordStatusLine}>
                   {#snippet control()}
-                    {#if onaddlibrary}
-                      <Button label="Add library" onclick={() => onaddlibrary?.("ytm")} />
-                    {/if}
+                    <Switch
+                      checked={$discordStatus.enabled}
+                      label="Discord Rich Presence"
+                      onchange={toggleDiscord}
+                    />
                   {/snippet}
                 </SettingRow>
-              {:else}
-                <div class="divide-y divide-line">
+
+                <div class="px-4 pb-3.5 pt-1">
+                  <DiscordCard />
+                </div>
+              </SettingGroup>
+
+              <SettingGroup id="sec-connected-libraries" label="Connected Libraries" icon={MusicNotes}>
+                {#if $connectedLibraries.length === 0}
+                  <SettingRow
+                    label="Remote sources"
+                    description="No connected remote libraries yet."
+                  >
+                    {#snippet control()}
+                      {#if onaddlibrary}
+                        <Button label="Add library" onclick={() => onaddlibrary?.("ytm")} />
+                      {/if}
+                    {/snippet}
+                  </SettingRow>
+                {:else}
                   {#each $connectedLibraries as lib (lib.libraryId)}
                     <SettingRow label={lib.libraryName} description={connectedStatusLine(lib)}>
                       {#snippet control()}
@@ -1679,19 +2111,17 @@
                       {/snippet}
                     </SettingRow>
                   {/each}
-                </div>
-                {#if onaddlibrary}
-                  <div class="mt-2 flex justify-end">
-                    <Button label="Add library" onclick={() => onaddlibrary?.("ytm")} />
-                  </div>
+                  {#if onaddlibrary}
+                    <div class="flex justify-end px-4 py-3">
+                      <Button label="Add library" onclick={() => onaddlibrary?.("ytm")} />
+                    </div>
+                  {/if}
                 {/if}
-              {/if}
-            </SettingGroup>
-          </div>
-        {:else if tab === "stream"}
-          <div class="scrub-groups divide-y divide-line">
-            <SettingGroup label="Cache" description={null}>
-              <div class="divide-y divide-line">
+              </SettingGroup>
+            </div>
+          {:else if tab === "stream"}
+            <div class="scrub-groups flex flex-col gap-5">
+              <SettingGroup id="sec-cache" label="Cache" icon={Database}>
                 <SettingRow
                   label="Track cache limit"
                   description={cacheUsage || "Limit automatic cache only."}
@@ -1734,7 +2164,9 @@
                     />
                   {/snippet}
                 </SettingRow>
+              </SettingGroup>
 
+              <SettingGroup id="sec-ytm-stream" label="YouTube Music" icon={MusicNotes}>
                 <SettingRow
                   label="Search YouTube Music anonymously"
                   description="Run Ctrl+F YouTube Music searches without your signed-in account. Turn off to search with your account."
@@ -1756,17 +2188,105 @@
                     <Switch
                       checked={$appSettings.playback.shareHistoryToYTM ?? false}
                       label="Share plays with YouTube Music"
-                      onchange={(on) => setShareHistoryToYTM(on)}
+                      onchange={setShareHistoryToYTM}
                     />
                   {/snippet}
                 </SettingRow>
-              </div>
-            </SettingGroup>
-          </div>
-        {:else if tab === "about"}
-          <div class="scrub-groups divide-y divide-line">
-            <SettingGroup label="MoLow" description={null}>
-              <div class="divide-y divide-line">
+              </SettingGroup>
+            </div>
+          {:else if tab === "experimental"}
+            <div class="scrub-groups flex flex-col gap-5">
+              <SettingGroup id="sec-experimental" label="Experimental" icon={Flask}>
+                <SettingRow label="Search MV for a Youtube Music track" description={null}>
+                  {#snippet control()}
+                    <Switch
+                      checked={$appSettings.playback.searchMusicVideo ?? false}
+                      label="Search MV for a Youtube Music track"
+                      onchange={setSearchMusicVideo}
+                    />
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow
+                  label="Immersive theater MV"
+                  description="Experimental feature, it's HEAVY and is GPU bound."
+                >
+                  {#snippet control()}
+                    <Switch
+                      checked={$appSettings.playback.immersiveTheaterMv ?? false}
+                      label="Immersive theater mv"
+                      onchange={setImmersiveTheaterMv}
+                    />
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow
+                  label="Immersive Backdrop blur style"
+                  description="Glass version is HEAVIER than normal."
+                >
+                  {#snippet control()}
+                    <Picker
+                      label={null}
+                      ariaLabel="Immersive blur style"
+                      value={$appSettings.playback.immersiveBackdropBlurStyle === "glass" ? "glass" : "normal"}
+                      options={[
+                        { value: "normal", label: "Normal" },
+                        { value: "glass", label: "Glass" },
+                      ]}
+                      onchange={setImmersiveBackdropBlurStyle}
+                    />
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow label="Immersive Backdrop resolution" description={null}>
+                  {#snippet control()}
+                    <Picker
+                      label={null}
+                      ariaLabel="Immersive Backdrop resolution"
+                      value={["16", "32", "64", "128", "256", "source"].includes(
+                        $appSettings.playback.immersiveBackdropResolution,
+                      )
+                        ? $appSettings.playback.immersiveBackdropResolution
+                        : "64"}
+                      options={[
+                        { value: "16", label: "16" },
+                        { value: "32", label: "32" },
+                        { value: "64", label: "64" },
+                        { value: "128", label: "128" },
+                        { value: "256", label: "256" },
+                        { value: "source", label: "Source" },
+                      ]}
+                      onchange={setImmersiveBackdropResolution}
+                    />
+                  {/snippet}
+                </SettingRow>
+
+                <SettingRow label="Immersive Backdrop frame rate" description={null}>
+                  {#snippet control()}
+                    <Picker
+                      label={null}
+                      ariaLabel="Immersive Backdrop frame rate"
+                      value={["4", "8", "16", "30", "source"].includes(
+                        $appSettings.playback.immersiveBackdropFrameRate,
+                      )
+                        ? $appSettings.playback.immersiveBackdropFrameRate
+                        : "30"}
+                      options={[
+                        { value: "4", label: "4" },
+                        { value: "8", label: "8" },
+                        { value: "16", label: "16" },
+                        { value: "30", label: "30" },
+                        { value: "source", label: "Source" },
+                      ]}
+                      onchange={setImmersiveBackdropFrameRate}
+                    />
+                  {/snippet}
+                </SettingRow>
+              </SettingGroup>
+            </div>
+          {:else if tab === "about"}
+            <div class="scrub-groups flex flex-col gap-5">
+              <SettingGroup id="sec-about" label="MoLow" icon={Info}>
                 <SettingRow label="Version" description={versionInfo?.version ?? "Loading…"}>
                   {#snippet control()}
                     {#if commitUrl}
@@ -1814,343 +2334,17 @@
                     />
                   {/snippet}
                 </SettingRow>
-              </div>
-            </SettingGroup>
-          </div>
-        {:else}
-          <div class="scrub-groups divide-y divide-line">
-            <SettingGroup label="Album player" description={null}>
-              <div class="divide-y divide-line">
-                <SettingRow
-                  label="Background"
-                  description="Choose between a two-stop colour gradient or a blurred cover backdrop."
-                >
-                  {#snippet control()}
-                    <Picker
-                      label={null}
-                      ariaLabel="Album player background"
-                      value={bgGenerator}
-                      options={[
-                        { value: "gradient", label: "Gradient" },
-                        { value: "image", label: "Image" },
-                      ]}
-                      onchange={setBgGenerator}
-                    />
-                  {/snippet}
-                </SettingRow>
-
-                {#if bgGenerator === "image"}
-                  <SettingRow
-                    label="Use shader"
-                    description="Animate the blurred cover with a warp shader. Turn off to use a static image."
-                  >
-                    {#snippet control()}
-                      <Switch
-                        checked={bgShader}
-                        label="Use shader"
-                        onchange={setBgShader}
-                      />
-                    {/snippet}
-                  </SettingRow>
-                {/if}
-              </div>
-            </SettingGroup>
-
-            <SettingGroup label="Visualizer" description={null}>
-              <!-- The rows keep their own labels and dividers inside the
-                   group; the shell only names the block, so a later knob is
-                   one more row here rather than a new section. -->
-              <div class="scrub-rows divide-y divide-line">
-                <SettingRow
-                  label="Album player visualizer"
-                  description="Album player's Visualizer width. Turn this off if you are having a performance issue."
-                >
-                  {#snippet control()}
-                    <Picker
-                      label={null}
-                      value={visualizerStyleValue}
-                      options={[
-                        { value: "full", label: "Full" },
-                        { value: "minimal", label: "Minimal" },
-                        { value: "off", label: "Off" },
-                      ]}
-                      onchange={setVisualizerStyle}
-                    />
-                  {/snippet}
-                </SettingRow>
-
-                <div data-scrub-keep={scrubTarget === "visualizer-delay" ? "" : undefined}>
-                  <SettingRow
-                    label="Visualizer delay"
-                    description="Adjust if the visualizer runs ahead of the beat vice versa"
-                  >
-                    {#snippet control()}
-                      <div class="w-48 self-center">
-                        <Slider
-                          label="Delay"
-                          value={$appSettings.general.visualizerDelayMs}
-                          min={0}
-                          max={500}
-                          step={5}
-                          unit="ms"
-                          format={(v) => `${v} ms`}
-                          onchange={setVisualizerDelay}
-                          onscrubstart={() => startScrub("visualizer-delay")}
-                          onscrubend={() => endScrub("visualizer-delay")}
-                        />
-                      </div>
-                    {/snippet}
-                  </SettingRow>
-                </div>
-
-                <SettingRow
-                  label="Dynamic scale"
-                  description="When enabled the bars become more 'Punchy'"
-                >
-                  {#snippet control()}
-                    <Switch
-                      checked={dynamicScale}
-                      label="Dynamic scale"
-                      onchange={(on) => setSpectrum({ scale: on ? "dynamic" : "fixed" })}
-                    />
-                  {/snippet}
-                </SettingRow>
-
-                <div class="py-2.5">
-                  <!-- The knobs dim together when the visualizer is off,
-                       because none of them changes anything the user can see
-                       while it is hidden. -->
-                  <div
-                    class="scrub-grid grid grid-cols-2 gap-x-4 gap-y-3"
-                    class:opacity-40={!$spectrumConfig.enabled}
-                  >
-                    {#each $spectrumSchema as p (p.key)}
-                      {@const scrubId = `visualizer:${p.key}`}
-                      <div data-scrub-keep={scrubTarget === scrubId ? "" : undefined}>
-                        {#if p.kind === "choice"}
-                          <!-- A choice has no continuous range, so the set the
-                               schema names is rendered instead of a slider over a
-                               span it cannot take. -->
-                          <Picker
-                            label={p.label}
-                            value={String(spectrumValue(p))}
-                            disabled={!$spectrumConfig.enabled}
-                            options={(p.choices ?? []).map((c) => ({ value: String(c), label: fftLabel(c) }))}
-                            onchange={(v) => onSpectrumParam(p, Number(v))}
-                          />
-                        {:else if p.kind === "steps"}
-                          <!-- Steps are deliberate non-uniform stops (the rate
-                               dial: 30, 60, 120, 180), so the slider runs over
-                               list indexes and the index picks the value the
-                               engine gets. -->
-                          <Slider
-                            label={p.label}
-                            value={Math.max(0, (p.choices ?? []).indexOf(spectrumValue(p)))}
-                            min={0}
-                            max={(p.choices ?? []).length - 1}
-                            step={1}
-                            disabled={!$spectrumConfig.enabled}
-                            format={(i) => `${(p.choices ?? [])[i] ?? p.default} Hz`}
-                            onchange={(i) => onSpectrumParam(p, (p.choices ?? [])[i] ?? p.default)}
-                            onscrubstart={() => startScrub(scrubId)}
-                            onscrubend={() => endScrub(scrubId)}
-                          />
-                        {:else}
-                          <Slider
-                            label={p.label}
-                            value={spectrumValue(p)}
-                            min={p.min}
-                            max={p.max}
-                            step={p.step}
-                            disabled={!$spectrumConfig.enabled}
-                            format={(v) => (p.key === "minHz" || p.key === "maxHz" ? `${v} Hz` : String(v))}
-                            onchange={(v) => onSpectrumParam(p, v)}
-                            onscrubstart={() => startScrub(scrubId)}
-                            onscrubend={() => endScrub(scrubId)}
-                          />
-                        {/if}
-                      </div>
-                    {/each}
-                  </div>
-                </div>
-              </div>
-            </SettingGroup>
-
-            {#if $overlaySupported}
-              <SettingGroup label="Overlay" description={null}>
-                <div class="divide-y divide-line">
-                  <SettingRow
-                    label="Now Playing Overlay"
-                    description="Show the current and next track in the top-right corner of the active monitor. Press Ctrl+Alt+O to toggle."
-                  >
-                    {#snippet control()}
-                      <Switch
-                        checked={$appSettings.general.overlayEnabled ?? false}
-                        label="Now Playing Overlay"
-                        onchange={setOverlayEnabled}
-                      />
-                    {/snippet}
-                  </SettingRow>
-
-                  <div data-scrub-keep={scrubTarget === "overlay-opacity" ? "" : undefined}>
-                    <SettingRow
-                      label="Opacity"
-                      description="Background opacity of the overlay card."
-                    >
-                      {#snippet control()}
-                        <div class="w-48 self-center">
-                          <Slider
-                            label="Overlay opacity"
-                            value={$appSettings.general.overlayOpacity ?? 20}
-                            min={0}
-                            max={100}
-                            step={5}
-                            unit="%"
-                            format={(v) => `${v}%`}
-                            onchange={setOverlayOpacity}
-                            onscrubstart={() => startScrub("overlay-opacity")}
-                            onscrubend={() => endScrub("overlay-opacity")}
-                          />
-                        </div>
-                      {/snippet}
-                    </SettingRow>
-                  </div>
-                </div>
               </SettingGroup>
-            {/if}
-
-            <SettingGroup label="Window" description={null}>
-              <div class="divide-y divide-line">
-                <SettingRow
-                  label="When closing window"
-                  description={null}
-                >
-                  {#snippet control()}
-                    <Picker
-                      label={null}
-                      ariaLabel="When closing window"
-                      value={$appSettings.general.closeAction || "tray"}
-                      options={[
-                        { value: "tray", label: "Minimize to tray" },
-                        { value: "exit", label: "Exit app" },
-                      ]}
-                      onchange={setCloseAction}
-                    />
-                  {/snippet}
-                </SettingRow>
-              </div>
-            </SettingGroup>
-
-            <SettingGroup label="Misc" description={null}>
-              <div class="divide-y divide-line">
-                <SettingRow
-                  label="Enable log file"
-                  description={null}
-                >
-                  {#snippet control()}
-                    <Switch
-                      checked={$appSettings.general.logFileEnabled}
-                      label="Enable log file"
-                      onchange={setLogFileEnabled}
-                    />
-                  {/snippet}
-                </SettingRow>
-
-                <SettingRow
-                  label="Log level"
-                  description={null}
-                >
-                  {#snippet control()}
-                    <Picker
-                      label={null}
-                      ariaLabel="Log level"
-                      value={$appSettings.general.logLevel}
-                      options={[
-                        { value: "info", label: "Info" },
-                        { value: "debug", label: "Debug" },
-                      ]}
-                      onchange={setLogLevel}
-                    />
-                  {/snippet}
-                </SettingRow>
-
-                <div class:opacity-40={!$appSettings.general.logFileEnabled}>
-                  <SettingRow
-                    label="Log file location"
-                    description="Where log file is written, Default is in app config"
-                  >
-                    {#snippet control()}
-                      <div class="flex items-end gap-1.5">
-                        <TextField
-                          label={null}
-                          ariaLabel="Log file location"
-                          value={logFile}
-                          placeholder="Default"
-                          disabled={!$appSettings.general.logFileEnabled}
-                          onchange={setLogFile}
-                        />
-                        <Button
-                          label="Browse"
-                          disabled={!$appSettings.general.logFileEnabled}
-                          onclick={browseLogFileFolder}
-                        />
-                      </div>
-                    {/snippet}
-                  </SettingRow>
-                </div>
-
-                <SettingRow
-                  label="Clear log file"
-                  description="Empty the log file on disk"
-                >
-                  {#snippet control()}
-                    <Button
-                      label="Clear"
-                      busyLabel="Clearing"
-                      disabled={!$appSettings.general.logFileEnabled}
-                      onclick={clearLogFile}
-                    />
-                  {/snippet}
-                </SettingRow>
-              </div>
-            </SettingGroup>
-
-            <SettingGroup label="YouTube Music" description={null}>
-              <div class="divide-y divide-line">
-                <SettingRow
-                  label="When choosing a track from YouTube Music"
-                  description="Add to next leaves the current track playing; Play immediately skips to it while keeping the queue; Clear queue and play replaces the queue."
-                >
-                  {#snippet control()}
-                    <Picker
-                      label={null}
-                      ariaLabel="When choosing a track from YouTube Music"
-                      value={$appSettings.general.ytmTrackAction || "play"}
-                      options={[
-                        { value: "next", label: "Add to next" },
-                        { value: "play", label: "Play immediately" },
-                        { value: "clear", label: "Clear queue and play" },
-                      ]}
-                      onchange={setYtmTrackAction}
-                    />
-                  {/snippet}
-                </SettingRow>
-              </div>
-            </SettingGroup>
+            </div>
+          {/if}
           </div>
-        {/if}
-      </div>
-      <ScrollBar
-        target={scrollEl ?? undefined}
-        controlsId="settings-panel-body"
-        label="Settings scroll"
-        contentKey={tab}
-      />
-      </div>
-
-      <div class="scrub-chrome flex shrink-0 items-center gap-3 border-t border-line px-[clamp(0.5rem,1.6vw,1.25rem)] py-[clamp(0.375rem,1vh,0.75rem)] text-[11px] text-muted">
-        <span>Settings apply as you change them.</span>
-        <span class="ml-auto"><kbd class="font-sans text-fg">Esc</kbd> to close</span>
+          <ScrollBar
+            target={scrollEl ?? undefined}
+            controlsId="settings-panel-body"
+            label="Settings scroll"
+            contentKey={tab}
+          />
+        </div>
       </div>
     </div>
   </div>
@@ -2163,19 +2357,21 @@
 
   .settings-panel {
     transition:
-      background-color 180ms var(--ease-panel),
-      border-color 180ms var(--ease-panel);
+      background-color 250ms var(--ease-panel),
+      border-color 250ms var(--ease-panel);
   }
 
   .settings-panel .scrub-chrome,
   .settings-panel :global(.scrub-group),
+  .settings-panel :global(.scrub-group-head),
+  .settings-panel :global(.scrub-card),
   .settings-panel :global(.scrub-group > p),
-  .settings-panel :global(.scrub-group > .scrub-rule),
   .settings-panel :global(.scrub-rows > *),
   .settings-panel :global(.scrub-grid > *) {
     transition:
       opacity 180ms var(--ease-panel),
-      border-color 180ms var(--ease-panel);
+      border-color 180ms var(--ease-panel),
+      background-color 180ms var(--ease-panel);
   }
 
   .settings-panel.scrubbing .scrub-chrome {
@@ -2191,14 +2387,20 @@
     background-color: transparent;
   }
 
+  .settings-panel.scrubbing :global(.scrub-card) {
+    overflow: visible;
+    border-color: transparent;
+    background-color: transparent;
+  }
+
   .settings-panel.scrubbing :global(.scrub-groups > *),
   .settings-panel.scrubbing :global(.scrub-rows > *) {
     border-color: transparent;
   }
 
   .settings-panel.scrubbing :global(.scrub-group:not(:has([data-scrub-keep]))),
+  .settings-panel.scrubbing :global(.scrub-group:has([data-scrub-keep]) > .scrub-group-head),
   .settings-panel.scrubbing :global(.scrub-group:has([data-scrub-keep]) > p),
-  .settings-panel.scrubbing :global(.scrub-group:has([data-scrub-keep]) > .scrub-rule),
   .settings-panel.scrubbing :global(.scrub-rows > :not([data-scrub-keep]):not(:has([data-scrub-keep]))),
   .settings-panel.scrubbing :global(.scrub-grid > :not([data-scrub-keep])) {
     opacity: 0;
@@ -2242,8 +2444,9 @@
     .settings-panel,
     .settings-panel .scrub-chrome,
     .settings-panel :global(.scrub-group),
+    .settings-panel :global(.scrub-group-head),
+    .settings-panel :global(.scrub-card),
     .settings-panel :global(.scrub-group > p),
-    .settings-panel :global(.scrub-group > .scrub-rule),
     .settings-panel :global(.scrub-rows > *),
     .settings-panel :global(.scrub-grid > *) {
       transition: none;

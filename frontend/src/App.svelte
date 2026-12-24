@@ -157,6 +157,7 @@
   } from "./lib/ytm-artist";
   import CommandPalette from "./lib/components/CommandPalette.svelte";
   import SettingsPanel from "./lib/components/settings/SettingsPanel.svelte";
+  import type { SettingsTab } from "./lib/components/settings/settings-search";
   import Toaster from "./lib/components/Toaster.svelte";
 
   // One subscription to the Go push stream; connect returns its teardown.
@@ -212,7 +213,7 @@
   let filter = $state("all");
   let searchOpen = $state(false);
   let addOpen = $state(false);
-  let settingsInitialTab = $state<"general" | "playback" | "integration" | "stream">("general");
+  let settingsInitialTab = $state<SettingsTab>("general");
   let queueOpen = $state(false);
   let playerOpen = $state(false);
   // Mounted stays true through the closing transition, so the sheet can

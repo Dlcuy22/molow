@@ -28,7 +28,7 @@
     <span class="truncate">{label}</span>
   {/if}
   <input
-    class="rounded-[4px] border border-line bg-surface px-2.5 py-1.5 text-xs text-fg transition-colors hover:bg-hover disabled:text-disabled"
+    class="rounded-[6px] border border-line/80 bg-surface/75 px-2.5 py-1.5 text-xs text-fg placeholder:text-muted/65 transition-colors hover:border-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:text-disabled disabled:hover:border-line/80"
     type="text"
     {value}
     {placeholder}

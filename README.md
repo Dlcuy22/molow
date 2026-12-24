@@ -140,7 +140,7 @@ Done.
 - [ytm-rs](https://github.com/grapedjuice/ytm-rs): animated album-art backdrop shader and blurred cover pipeline.
 - [Better Lyrics](https://github.com/better-lyrics): creators of Kawarp, the effect ytm-rs's shader is based on.
 - [tphakala](https://github.com/tphakala): pure Go audio codec implementations.
-- [Mochy Desktop](https://github.com/ryukeicii/Mochy-Desktop): design reference for the personalized local feed builder.
+- [Mochy Desktop](https://github.com/ryukeicii/Mochy-Desktop): design reference for the personalized local feed builder and the two-column settings UI.
 
 Full component, license, and source-file details are in [NOTICE](NOTICE).
 

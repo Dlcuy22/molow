@@ -150,6 +150,8 @@ are modeled after Mochy Desktop (https://github.com/ryukeicii/Mochy-Desktop):
   monthly most played, forgotten favorites, and shelf interleaving.
 - `internal/library/sqlite/taste.go`: time-decayed play scoring, like boosts,
   early-skip avoidance, and local genre/artist queries.
+- `frontend/src/lib/components/settings/`: two-column settings layout, grouped
+  card hierarchy, and visual transition preview cards.
 
 
 Notes

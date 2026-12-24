@@ -17,9 +17,9 @@
   } = $props();
 </script>
 
-<label class="relative inline-flex shrink-0 items-center self-center">
+<label class="relative inline-flex shrink-0 cursor-pointer items-center self-center transition-transform duration-120 active:scale-[0.95] motion-reduce:transition-none motion-reduce:active:scale-100">
   <input
-    class="peer h-4 w-7 cursor-pointer appearance-none rounded-full bg-track transition-colors checked:bg-accent disabled:cursor-not-allowed"
+    class="peer h-4 w-7 cursor-pointer appearance-none rounded-full bg-track transition-colors checked:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-1 focus-visible:ring-offset-bg disabled:cursor-not-allowed"
     type="checkbox"
     {checked}
     {disabled}
@@ -27,7 +27,7 @@
     onchange={(e) => onchange(e.currentTarget.checked)}
   />
   <span
-    class="pointer-events-none absolute left-0.5 size-3 rounded-full bg-fg transition-transform peer-checked:translate-x-3"
+    class="pointer-events-none absolute left-0.5 size-3 rounded-full bg-fg shadow-sm transition-transform duration-120 peer-checked:translate-x-3 motion-reduce:transition-none"
     aria-hidden="true"
   ></span>
 </label>

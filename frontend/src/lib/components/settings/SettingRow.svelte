@@ -17,19 +17,64 @@
     description?: string | null;
     control: Snippet;
   } = $props();
+
+  let rowEl: HTMLDivElement | undefined = $state();
+  let controlEl: HTMLDivElement | undefined = $state();
+  let rowToggleable = $state(false);
+
+  function findRowCheckbox(): HTMLInputElement | null {
+    if (!controlEl) return null;
+    const boxes = controlEl.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    if (boxes.length !== 1) return null;
+    if (controlEl.querySelector('button, select, textarea, a, input:not([type="checkbox"])')) {
+      return null;
+    }
+    const box = boxes[0];
+    return box.disabled ? null : box;
+  }
+
+  function refreshToggleable() {
+    rowToggleable = findRowCheckbox() !== null;
+  }
+
+  $effect(() => {
+    void control;
+    refreshToggleable();
+  });
+
+  $effect(() => {
+    if (!rowEl) return;
+    const onClick = (e: MouseEvent) => {
+      const target = e.target as Element | null;
+      if (!target || (controlEl && controlEl.contains(target))) return;
+      if (target.closest("a, button, input, label, select, textarea")) return;
+      if (window.getSelection()?.toString()) return;
+      findRowCheckbox()?.click();
+    };
+    rowEl.addEventListener("click", onClick);
+    rowEl.addEventListener("pointerenter", refreshToggleable);
+    return () => {
+      rowEl?.removeEventListener("click", onClick);
+      rowEl?.removeEventListener("pointerenter", refreshToggleable);
+    };
+  });
 </script>
 
-<div class="flex items-center justify-between gap-4 py-2.5">
+<div
+  bind:this={rowEl}
+  class="flex items-center justify-between gap-4 px-4 py-3 transition-colors hover:bg-row-hover"
+  class:cursor-pointer={rowToggleable}
+>
   <div class="min-w-0">
-    <p class="text-sm text-fg">{label}</p>
+    <p class="text-[13px] font-medium text-fg">{label}</p>
     {#if description}
-      <p class="mt-0.5 text-[11px] text-muted">{description}</p>
+      <p class="mt-0.5 text-[11px] leading-relaxed text-muted">{description}</p>
     {/if}
   </div>
   <!-- Both columns center, so a row without a note is one line of label and
        control on a shared middle line instead of a label pinned to the top
        above the space the note would have filled. -->
-  <div class="flex shrink-0 items-center">
+  <div bind:this={controlEl} class="flex shrink-0 items-center">
     {@render control()}
   </div>
 </div>

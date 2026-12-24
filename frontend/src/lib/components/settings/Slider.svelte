@@ -7,12 +7,15 @@
   // rather than holding its own, so the panel's store stays the single source.
   // `range-hover` gives it the seek bar's mouse: the thumb appears when the
   // pointer or keyboard reaches the track, and the track is a grab handle.
+  // The label is optional: a slider inside a SettingRow already has the row's
+  // label, so it passes null and names the range through ariaLabel instead.
   let {
     value,
     min,
     max,
     step,
-    label,
+    label = null,
+    ariaLabel,
     unit = "",
     disabled = false,
     format,
@@ -24,7 +27,8 @@
     min: number;
     max: number;
     step: number;
-    label: string;
+    label?: string | null;
+    ariaLabel?: string;
     unit?: string;
     disabled?: boolean;
     format?: (value: number) => string;
@@ -70,8 +74,10 @@
 
 <label class="flex w-full flex-col gap-1 text-xs text-muted">
   <span class="flex items-center justify-between gap-2">
-    <span class="truncate">{label}</span>
-    <span class="tabular-nums text-fg">{shown}</span>
+    {#if label}
+      <span class="truncate">{label}</span>
+    {/if}
+    <span class="ml-auto tabular-nums text-fg">{shown}</span>
   </span>
   <input
     class="range range-hover disabled:opacity-40"
@@ -82,7 +88,7 @@
     {disabled}
     {value}
     style="--fill-frac: {fillFrac(value, min, max)}"
-    aria-label={label}
+    aria-label={label ?? ariaLabel}
     aria-valuetext={shown}
     onpointerdown={onPointerDown}
     oninput={(e) => onchange(Number(e.currentTarget.value))}

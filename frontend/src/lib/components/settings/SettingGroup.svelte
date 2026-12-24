@@ -1,34 +1,36 @@
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import type { Component, Snippet } from "svelte";
 
-  // SettingGroup labels a block of related controls: the label and note sit
-  // above the group, and the controls keep their own layout inside. Use it when
-  // several knobs read as one setting, such as the visualizer's shape. The note
-  // is optional for a group whose label already says what it holds.
-  //
-  // The label is set as a panel section label (uppercase, tracked) rather than
-  // a row title, so a group heading never reads as one more setting above the
-  // controls it names.
+  // SettingGroup renders a section heading above a raised card container so
+  // related controls read as one visual unit on the settings canvas.
   let {
+    id,
     label,
     description = null,
+    icon: Icon,
     children,
   }: {
+    id?: string;
     label: string;
     description?: string | null;
+    icon?: Component<{ size?: string | number; class?: string; "aria-hidden"?: boolean | "true" | "false" }>;
     children: Snippet;
   } = $props();
 </script>
 
-<div class="scrub-group pt-2.5">
-  <p class="text-[10px] font-medium uppercase tracking-[0.06em] text-muted">{label}</p>
-  {#if description}
-    <p class="mt-1 text-[11px] text-muted">{description}</p>
-  {/if}
-  <!-- Top padding only: the last row carries its own py-2.5, and the panel rule
-       follows this box, so padding here would double the gap above that rule. -->
-  <div class="scrub-rule mt-2 border-t border-line/50"></div>
-  <div class={description ? "mt-3" : "-mt-0.5"}>
-    {@render children()}
+<section {id} class="scrub-group flex flex-col gap-2">
+  <div class="scrub-group-head flex items-center gap-1.5 px-1">
+    {#if Icon}
+      <Icon size="13" class="shrink-0 text-muted" aria-hidden="true" />
+    {/if}
+    <h3 class="text-[12px] font-semibold tracking-tight text-muted">{label}</h3>
   </div>
-</div>
+  {#if description}
+    <p class="px-1 text-[11px] leading-relaxed text-muted">{description}</p>
+  {/if}
+  <div class="scrub-card overflow-hidden rounded-xl border border-line/50 bg-bg">
+    <div class="scrub-rows divide-y divide-line/40">
+      {@render children()}
+    </div>
+  </div>
+</section>

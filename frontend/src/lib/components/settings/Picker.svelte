@@ -36,7 +36,7 @@
   {/if}
   <span class="relative">
     <select
-      class="w-full appearance-none rounded-[4px] border border-line bg-surface py-1.5 pl-2.5 pr-7 text-xs text-fg transition-colors hover:bg-hover disabled:text-disabled"
+      class="w-full cursor-pointer appearance-none rounded-[6px] border border-line/80 bg-surface/75 py-1.5 pl-2.5 pr-7 text-xs text-fg transition-colors hover:border-muted/70 hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-default disabled:text-disabled disabled:hover:border-line/80 disabled:hover:bg-surface/75"
       {value}
       {disabled}
       aria-label={label ?? ariaLabel}

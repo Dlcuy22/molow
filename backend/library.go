@@ -1904,6 +1904,9 @@ func ytmLyricsDocument(sheet *ytm.Lyrics) *lyrics.Document {
 // CoverAccents returns the ranked accent palette for coverID, backed by the
 // shared artwork store so tracks sharing album art reuse the extracted palette.
 func (s *PlayerService) CoverAccents(coverID string) ([]color.Colour, error) {
+	if coverID == artStockBackdropID && len(s.stockBackdrop) > 0 {
+		return artwork.AccentsFromBytes(s.stockBackdrop, 5)
+	}
 	if coverID == "" || s.art == nil {
 		return nil, nil
 	}
@@ -1914,4 +1917,13 @@ func (s *PlayerService) CoverAccents(coverID string) ([]color.Colour, error) {
 	}
 
 	return s.art.Accents(coverID, 5)
+}
+
+// RandomCachedBackdropID returns one cached cover id that has both canonical
+// art and a blurred backdrop PNG on disk, or "" when none are cached.
+func (s *PlayerService) RandomCachedBackdropID() string {
+	if s.art == nil {
+		return ""
+	}
+	return s.art.RandomBackdropID()
 }

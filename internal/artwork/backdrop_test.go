@@ -150,3 +150,35 @@ func TestStoreBackdropPersistsAndPrunes(t *testing.T) {
 		t.Fatalf("unprotected backdrop survived prune: err=%v", err)
 	}
 }
+
+func TestRandomBackdropIDAndAccentsFromBytes(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := st.RandomBackdropID(); got != "" {
+		t.Fatalf("empty store RandomBackdropID = %q, want empty", got)
+	}
+
+	raw := encodeTestPNG(t, solidImage(64, 64, imgcolor.NRGBA{R: 50, G: 120, B: 200, A: 255}))
+	id, err := st.Put(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Canonical art without a cached backdrop PNG is not returned.
+	if got := st.RandomBackdropID(); got != "" {
+		t.Fatalf("RandomBackdropID before BackdropPath = %q, want empty", got)
+	}
+
+	if _, err := st.BackdropPath(id); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.RandomBackdropID(); got != id {
+		t.Fatalf("RandomBackdropID = %q, want %q", got, id)
+	}
+
+	colors, err := AccentsFromBytes(raw, 5)
+	if err != nil || len(colors) == 0 {
+		t.Fatalf("AccentsFromBytes = (%+v, %v), want non-empty palette", colors, err)
+	}
+}

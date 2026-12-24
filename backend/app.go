@@ -33,7 +33,7 @@ const (
 // embedded frontend and tray icon are passed in rather than declared here:
 // //go:embed cannot reach a parent directory, so the directives have to sit in
 // the root package next to frontend/ and build/.
-func Run(assets embed.FS, trayIcon []byte) {
+func Run(assets embed.FS, trayIcon, stockBackdrop []byte) {
 	// Attach to the launching terminal, if there is one, before the logger is
 	// built so slog captures the console's handles. A GUI launch with no parent
 	// console leaves stderr pointing nowhere and allocates nothing, so a
@@ -88,6 +88,7 @@ func Run(assets embed.FS, trayIcon []byte) {
 	defer stopProfiler()
 
 	service := newPlayerService()
+	service.stockBackdrop = stockBackdrop
 	if !isServerBuild {
 		service.effectWindowPresent = desktopEffectWindowPresent
 	}

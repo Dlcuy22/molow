@@ -16,6 +16,7 @@ const (
 	artRoutePrefix       = "/art/"
 	artAvatarPrefix      = "avatar/"
 	artBackdropPrefix    = "bg/"
+	artStockBackdropID   = "stock"
 	artYTMSearchPrefix   = "ytm-search/"
 	artImmutableCacheHdr = "public, max-age=31536000, immutable"
 	artVolatileCacheHdr  = "public, max-age=3600"
@@ -181,6 +182,11 @@ func parseArtworkEdge(r *http.Request) int {
 }
 
 func (s *PlayerService) serveBackdrop(w http.ResponseWriter, r *http.Request, id string) {
+	if id == artStockBackdropID && len(s.stockBackdrop) > 0 {
+		writeImageBytes(w, r, s.stockBackdrop, "image/png", artImmutableCacheHdr)
+
+		return
+	}
 	if id == "" || strings.ContainsAny(id, `/\.`) || s.art == nil {
 		s.logger().Debug("artwork: miss", "path", r.URL.Path)
 		http.NotFound(w, r)

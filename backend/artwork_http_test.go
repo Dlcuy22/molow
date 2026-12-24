@@ -408,3 +408,44 @@ func TestYTMQueueCoverMaterializesBeforePlayback(t *testing.T) {
 		t.Fatalf("GET hinted cover without ?path= status = %d, want 200", hintRec.Code)
 	}
 }
+
+func TestStockBackdropHTTPAndAccentsAndRandomCachedBackdrop(t *testing.T) {
+	art, err := artwork.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stockRaw := testPNGSizedBytes(t, 64, 64, 0x24, 0x58, 0x90)
+	svc := newPlayerService()
+	svc.art = art
+	svc.stockBackdrop = stockRaw
+
+	// No cached backdrops yet -> RandomCachedBackdropID returns "".
+	if got := svc.RandomCachedBackdropID(); got != "" {
+		t.Fatalf("RandomCachedBackdropID (empty) = %q, want empty", got)
+	}
+
+	// Stock backdrop is served on /art/bg/stock and yields palette accents.
+	handler := svc.artworkMiddleware()(http.NotFoundHandler())
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/art/bg/stock", nil))
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), stockRaw) {
+		t.Fatalf("GET /art/bg/stock = (%d, len=%d), want 200 stock bytes", rec.Code, rec.Body.Len())
+	}
+	colors, err := svc.CoverAccents("stock")
+	if err != nil || len(colors) == 0 {
+		t.Fatalf("CoverAccents(stock) = (%+v, %v), want non-empty accents", colors, err)
+	}
+
+	// Once a cover and its backdrop exist on disk, RandomCachedBackdropID returns it.
+	raw := testPNGBytes(t, 0xb8, 0x3b, 0x4b)
+	id, err := art.Put(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := art.BackdropPath(id); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.RandomCachedBackdropID(); got != id {
+		t.Fatalf("RandomCachedBackdropID = %q, want %q", got, id)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -690,17 +691,50 @@ func (s *Store) Accents(id string, n int) ([]color.Colour, error) {
 	return append([]color.Colour(nil), colors...), err
 }
 
-func (s *Store) computeAccents(id string, n int) ([]color.Colour, error) {
-	data, _, ok := s.Bytes(id)
-	if !ok {
+// RandomBackdropID picks one cover id uniformly at random among entries that
+// have both a cached 64x64 backdrop PNG and canonical artwork on disk.
+func (s *Store) RandomBackdropID() string {
+	if s == nil {
+		return ""
+	}
+	entries, err := os.ReadDir(filepath.Join(s.dir, backdropSubdir))
+	if err != nil {
+		return ""
+	}
+	ids := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".png") {
+			continue
+		}
+		id := strings.TrimSuffix(entry.Name(), ".png")
+		if safeID(id) && s.Has(id) {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return ""
+	}
+	return ids[rand.IntN(len(ids))]
+}
+
+// AccentsFromBytes extracts up to n ranked accent colours from encoded image bytes.
+func AccentsFromBytes(data []byte, n int) ([]color.Colour, error) {
+	if len(data) == 0 || n <= 0 {
 		return nil, nil
 	}
 	img, err := Decode(data)
 	if err != nil {
 		return nil, err
 	}
-
 	return color.PaletteImage(Resize(img, accentEdge), n, true), nil
+}
+
+func (s *Store) computeAccents(id string, n int) ([]color.Colour, error) {
+	data, _, ok := s.Bytes(id)
+	if !ok {
+		return nil, nil
+	}
+	return AccentsFromBytes(data, n)
 }
 
 type lruEntry[K comparable, V any] struct {

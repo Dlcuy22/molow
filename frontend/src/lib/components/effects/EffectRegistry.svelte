@@ -67,7 +67,7 @@
   </div>
 
   {#if imported}
-    <div class="rounded-[4px] border border-line bg-surface px-3 py-2 text-[11px] text-fg">
+    <div class="rounded-[4px] border border-line bg-bg px-3 py-2 text-[11px] text-fg">
       <p>
         Imported {imported.stages}
         {imported.stages === 1 ? "stage" : "stages"}.
@@ -92,7 +92,7 @@
       No effects are available. The engine reported an empty catalogue.
     </p>
   {:else}
-    <label class="flex items-center gap-2 rounded-[4px] border border-line bg-bg px-2 focus-within:ring-2 focus-within:ring-inset focus-within:ring-focus">
+    <label class="flex items-center gap-2 rounded-[4px] border border-line bg-bg-dark px-2 focus-within:ring-2 focus-within:ring-inset focus-within:ring-focus">
       <MagnifyingGlass size="13" class="shrink-0 text-muted" aria-hidden="true" />
       <input
         bind:value={query}
@@ -125,7 +125,7 @@
             </div>
             <button
               type="button"
-              class="grid size-8 shrink-0 place-items-center rounded-[4px] text-muted transition-colors hover:bg-selected hover:text-fg"
+              class="grid size-8 shrink-0 place-items-center rounded-[4px] text-muted transition-colors hover:bg-row-hover hover:text-fg"
               aria-label="Add {k.label.trim() || k.kind}"
               title="Add {k.label.trim() || k.kind}"
               onclick={() => onadd(k.kind, k.impl)}

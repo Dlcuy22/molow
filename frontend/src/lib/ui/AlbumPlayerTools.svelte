@@ -171,7 +171,7 @@
       {@const Icon = tool.icon}
       <button
         type="button"
-        class="relative grid h-9 w-full place-items-center rounded-full transition-colors hover:bg-hover/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {tool.active
+        class="relative grid h-9 w-full place-items-center rounded-full transition-colors hover:bg-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {tool.active
           ? 'text-fg'
           : 'text-fg/80 hover:text-fg'}"
         aria-label={tool.label}

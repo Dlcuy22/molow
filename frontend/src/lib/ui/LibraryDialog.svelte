@@ -281,7 +281,7 @@
 >
   <div
     out:dialogOut
-    class="motion-dialog w-[min(440px,calc(100vw-32px))] rounded-lg border border-line bg-surface p-5 shadow-menu"
+    class="motion-dialog w-[min(440px,calc(100vw-32px))] rounded-lg border border-line bg-bg p-5 shadow-menu"
     role="dialog"
     aria-modal="true"
     aria-labelledby="library-dialog-title"
@@ -314,7 +314,7 @@
           bind:this={nameField}
           bind:value={name}
           onkeydown={handleNameKeydown}
-          class="h-8 rounded-[6px] border border-line bg-bg px-2.5 text-[12px] font-normal text-fg placeholder:text-muted/70 transition-colors hover:border-muted focus:border-muted focus:outline-none"
+          class="h-8 rounded-[6px] border border-line bg-bg-dark px-2.5 text-[12px] font-normal text-fg placeholder:text-muted/70 transition-colors hover:border-muted focus:border-muted focus:outline-none"
           type="text"
           placeholder={mode === "create" && kind === "ytm"
             ? "Defaults to YouTube Music or account name"
@@ -334,7 +334,7 @@
         <textarea
           bind:value={description}
           rows="2"
-          class="resize-none rounded-[6px] border border-line bg-bg px-2.5 py-2 text-[12px] font-normal text-fg placeholder:text-muted/70 transition-colors hover:border-muted focus:border-muted focus:outline-none"
+          class="resize-none rounded-[6px] border border-line bg-bg-dark px-2.5 py-2 text-[12px] font-normal text-fg placeholder:text-muted/70 transition-colors hover:border-muted focus:border-muted focus:outline-none"
           placeholder="What you keep in this library"
           maxlength="240"
           disabled={effectiveBusy}
@@ -348,7 +348,7 @@
             <select
               value={kind}
               disabled={effectiveBusy}
-              class="h-8 w-full appearance-none rounded-[6px] border border-line bg-bg pl-2.5 pr-8 text-[12px] font-normal text-fg transition-colors hover:border-muted focus:border-muted focus:outline-none disabled:opacity-40"
+              class="h-8 w-full appearance-none rounded-[6px] border border-line bg-surface pl-2.5 pr-8 text-[12px] font-normal text-fg transition-colors hover:border-muted focus:border-muted focus:outline-none disabled:opacity-40"
               onchange={(e) => selectKind(e.currentTarget.value as LibraryKindOption)}
             >
               {#each LIBRARY_TYPES as option (option.value)}
@@ -371,7 +371,7 @@
           <span>Server URL</span>
           <input
             bind:value={serverUrl}
-            class="h-8 rounded-[6px] border border-line bg-bg px-2.5 text-[12px] font-normal text-fg placeholder:text-muted/70 transition-colors hover:border-muted focus:border-muted focus:outline-none"
+            class="h-8 rounded-[6px] border border-line bg-bg-dark px-2.5 text-[12px] font-normal text-fg placeholder:text-muted/70 transition-colors hover:border-muted focus:border-muted focus:outline-none"
             type="url"
             placeholder="https://music.example.com"
             autocomplete="off"
@@ -386,7 +386,7 @@
             <span>Username</span>
             <input
               bind:value={username}
-              class="h-8 rounded-[6px] border border-line bg-bg px-2.5 text-[12px] font-normal text-fg placeholder:text-muted/70 transition-colors hover:border-muted focus:border-muted focus:outline-none"
+              class="h-8 rounded-[6px] border border-line bg-bg-dark px-2.5 text-[12px] font-normal text-fg placeholder:text-muted/70 transition-colors hover:border-muted focus:border-muted focus:outline-none"
               type="text"
               placeholder="username"
               autocomplete="off"
@@ -404,7 +404,7 @@
             </span>
             <input
               bind:value={password}
-              class="h-8 rounded-[6px] border border-line bg-bg px-2.5 text-[12px] font-normal text-fg placeholder:text-muted/70 transition-colors hover:border-muted focus:border-muted focus:outline-none"
+              class="h-8 rounded-[6px] border border-line bg-bg-dark px-2.5 text-[12px] font-normal text-fg placeholder:text-muted/70 transition-colors hover:border-muted focus:border-muted focus:outline-none"
               type="password"
               placeholder={mode === "edit" ? "Keep current" : "••••••••"}
               autocomplete="off"
@@ -418,7 +418,7 @@
           <div class="flex items-center justify-between gap-2">
             <button
               type="button"
-              class="h-7 rounded-[6px] border border-line bg-bg px-2.5 text-[11px] text-fg transition-colors hover:bg-hover disabled:opacity-40"
+              class="h-7 rounded-[6px] border border-line bg-surface px-2.5 text-[11px] text-fg transition-colors hover:bg-hover disabled:opacity-40"
               disabled={effectiveBusy || trimmedUrl === "" || trimmedUser === "" || password === ""}
               onclick={() => void runConnectionTest()}
             >
@@ -435,7 +435,7 @@
 
       {#if blockedByKeyring}
         <div
-          class="flex items-start gap-2 rounded-[6px] border border-danger bg-bg px-3 py-2.5 text-[12px] text-fg"
+          class="flex items-start gap-2 rounded-[6px] border border-danger bg-bg-dark/60 px-3 py-2.5 text-[12px] text-fg"
           role="alert"
         >
           <WarningCircle size="16" class="mt-0.5 shrink-0 text-danger" aria-hidden="true" />
@@ -446,7 +446,7 @@
         </div>
       {:else if displayError !== ""}
         <div
-          class="flex items-start gap-2 rounded-[6px] border border-danger bg-bg px-2.5 py-2 text-[12px] text-fg"
+          class="flex items-start gap-2 rounded-[6px] border border-danger bg-bg-dark/60 px-2.5 py-2 text-[12px] text-fg"
           role="alert"
         >
           <WarningCircle size="16" class="mt-0.5 shrink-0 text-danger" aria-hidden="true" />
@@ -466,7 +466,7 @@
         {#if mode === "create" && kind === "ytm"}
           <button
             type="button"
-            class="h-8 rounded-[6px] border border-line bg-bg px-3 text-[12px] font-medium text-fg transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-40"
+            class="h-8 rounded-[6px] border border-line bg-surface px-3 text-[12px] font-medium text-fg transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-40"
             disabled={effectiveBusy}
             onclick={() => void submitYTMGuest()}
           >

@@ -164,7 +164,7 @@
   {#each list as seg, j (j)}
     {#if seg.kbd}
       <kbd
-        class="inline-block rounded-[4px] border border-line bg-bg px-1.5 py-0.5 font-mono text-[11px] leading-tight text-fg"
+        class="inline-block rounded-[4px] border border-line bg-surface px-1.5 py-0.5 font-mono text-[11px] leading-tight text-fg"
       >
         {seg.kbd}
       </kbd>
@@ -183,7 +183,7 @@
 >
   <div
     out:dialogOut
-    class="motion-dialog flex max-h-[min(80vh,680px)] w-[min(640px,calc(100vw-32px))] flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-menu"
+    class="motion-dialog flex max-h-[min(80vh,680px)] w-[min(640px,calc(100vw-32px))] flex-col overflow-hidden rounded-lg border border-line bg-bg shadow-menu"
     role="dialog"
     aria-modal="true"
     aria-label="Shortcuts"

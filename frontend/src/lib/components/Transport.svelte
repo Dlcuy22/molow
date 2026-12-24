@@ -187,7 +187,7 @@
       </button>
 
       <button
-        class="mx-1 grid place-items-center rounded-full bg-accent text-bg transition-colors hover:brightness-110 disabled:bg-disabled"
+        class="mx-1 grid place-items-center rounded-full bg-fg text-bg-dark transition-opacity hover:opacity-90 disabled:bg-disabled"
         style="width: 2.75rem; height: 2.75rem"
         disabled={queue.length === 0}
         aria-label={snap.state === "playing" ? "Pause" : "Play"}

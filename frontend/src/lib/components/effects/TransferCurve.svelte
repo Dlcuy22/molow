@@ -116,7 +116,7 @@
 -->
 <figure class="flex flex-col gap-1.5">
   <svg
-    class="block w-full rounded-[4px] border border-line bg-bg/40"
+    class="block w-full rounded-[4px] border border-line bg-bg-dark/60"
     style="aspect-ratio: {VB_W} / {VB_H}"
     viewBox="0 0 {VB_W} {VB_H}"
     role="img"

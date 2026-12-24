@@ -210,7 +210,7 @@
     <button
       type="button"
       class="flex h-8 max-w-[min(300px,40vw)] items-center rounded-md border bg-surface text-[12px] font-medium transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {hasProblems
-        ? 'border-danger/80 bg-surface text-[#f27468]'
+        ? 'border-danger/80 bg-surface text-danger'
         : 'border-line/60 bg-surface text-fg'}"
       data-refresh
       class:opacity-60={phase === "idle" && !!blocked}
@@ -266,7 +266,7 @@
       >
         <div class="flex items-center justify-between border-b border-line/60 px-3 py-2">
           <span class="text-[12px] font-medium text-fg">Activity</span>
-          <span class="tabular-nums text-[11px] {hasProblems ? 'text-[#f27468]' : 'text-muted'}">
+          <span class="tabular-nums text-[11px] {hasProblems ? 'text-danger' : 'text-muted'}">
             {#if runningCount > 0}
               {runningCount} running
             {:else if errorCount > 0}
@@ -302,7 +302,7 @@
                 {#if item.state === "running"}
                   <LoadingSpinner size={12} inline {stepMs} class="text-fg/80" />
                 {:else if item.state === "error"}
-                  <WarningCircle size={14} weight="fill" class="text-[#f27468]" />
+                  <WarningCircle size={14} weight="fill" class="text-danger" />
                 {:else}
                   <CheckCircle size={14} weight="fill" class="text-muted" />
                 {/if}
@@ -319,21 +319,21 @@
                 {:else if item.detail}
                   <p
                     class="mt-0.5 leading-snug {item.state === 'error'
-                      ? 'whitespace-normal break-words text-[11px] text-[#f27468]'
+                      ? 'whitespace-normal break-words text-[11px] text-danger'
                       : 'truncate text-[11px] text-muted'}"
                     title={item.rawError || item.detail}
                   >
                     {#if retryParts}
                       {retryParts.before}<button
                         type="button"
-                        class="cursor-pointer rounded-xs font-semibold text-fg underline decoration-[#f27468] underline-offset-2 transition-colors hover:text-[#f27468] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                        class="cursor-pointer rounded-xs font-semibold text-fg underline decoration-danger underline-offset-2 transition-colors hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                         onclick={() => item.onRetry?.()}
                       >{retryParts.match}</button>{retryParts.after}
                     {:else if item.state === "error" && item.onRetry}
                       {item.detail}{" "}
                       <button
                         type="button"
-                        class="cursor-pointer rounded-xs font-semibold text-fg underline decoration-[#f27468] underline-offset-2 transition-colors hover:text-[#f27468] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                        class="cursor-pointer rounded-xs font-semibold text-fg underline decoration-danger underline-offset-2 transition-colors hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                         onclick={() => item.onRetry?.()}
                       >
                         Try again
@@ -355,7 +355,7 @@
 
               <div class="flex shrink-0 items-center gap-1.5">
                 {#if total > 0}
-                  <span class="tabular-nums text-[11px] {item.state === 'error' ? 'text-[#f27468]' : 'text-muted'}">
+                  <span class="tabular-nums text-[11px] {item.state === 'error' ? 'text-danger' : 'text-muted'}">
                     {done}/{total}
                   </span>
                 {/if}

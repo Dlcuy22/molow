@@ -170,7 +170,7 @@
   <button
     bind:this={trigger}
     type="button"
-    class="flex h-6 max-w-44 items-center gap-1.5 rounded-[4px] border border-line bg-bg/40 px-2 text-[11px] text-fg transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+    class="flex h-6 max-w-44 items-center gap-1.5 rounded-[4px] border border-line bg-surface px-2 text-[11px] text-fg transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
     aria-haspopup="true"
     aria-expanded={open}
     title={applied ? `Preset: ${applied.name}` : "Choose a preset"}
@@ -187,7 +187,7 @@
 
   {#if open}
     <div
-      class="absolute right-0 top-full z-50 mt-1 w-64 rounded-[6px] border border-line bg-surface py-1 shadow-lg"
+      class="motion-popover origin-top-right absolute right-0 top-full z-50 mt-1 w-64 rounded-[6px] border border-line bg-surface py-1 shadow-menu"
       role="group"
       aria-label="Presets"
     >
@@ -200,7 +200,7 @@
             id="eq-preset-name"
             bind:this={nameInput}
             bind:value={draft}
-            class="mt-1 h-7 w-full rounded-[4px] border border-line bg-bg px-2 text-xs text-fg"
+            class="mt-1 h-7 w-full rounded-[4px] border border-line bg-bg-dark px-2 text-xs text-fg"
             type="text"
             maxlength="64"
             autocomplete="off"

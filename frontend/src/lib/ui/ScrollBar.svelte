@@ -327,7 +327,7 @@
   }
 
   .scrollbar-thumb.expanded {
-    background-color: color-mix(in srgb, #ffffff 95%, transparent);
+    background-color: color-mix(in srgb, var(--color-fg) 95%, transparent);
   }
 
   @media (prefers-reduced-motion: reduce) {

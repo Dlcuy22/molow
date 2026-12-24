@@ -379,7 +379,7 @@
 
         {#if sortOpen}
           <div
-            class="absolute left-0 top-9 z-30 w-[170px] rounded-lg bg-surface p-1.5 shadow-menu"
+            class="motion-popover absolute left-0 top-9 z-30 w-[170px] rounded-lg bg-surface p-1.5 shadow-menu"
             role="menu"
           >
             {#each PLAYLIST_SORTS as option (option.id)}
@@ -516,7 +516,7 @@
                 <div class="flex shrink-0 items-center gap-1">
                   {#if showDislike}
                     <button
-                      class="dock-btn grid size-8 place-items-center rounded-md text-muted transition-colors hover:bg-surface hover:text-fg focus-visible:ring-2 focus-visible:ring-focus"
+                      class="dock-btn grid size-8 place-items-center rounded-md text-muted transition-colors hover:bg-row-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus"
                       aria-label="Dislike {track.title}"
                       title="Dislike"
                       onclick={() => ondislike(track)}
@@ -526,7 +526,7 @@
                   {/if}
 
                   <button
-                    class="dock-btn grid size-8 place-items-center rounded-md transition-colors hover:bg-surface focus-visible:ring-2 focus-visible:ring-focus {track.liked
+                    class="dock-btn grid size-8 place-items-center rounded-md transition-colors hover:bg-row-hover focus-visible:ring-2 focus-visible:ring-focus {track.liked
                       ? 'text-fg'
                       : 'text-muted hover:text-fg'}"
                     aria-label={track.liked ? `Unlike ${track.title}` : `Like ${track.title}`}

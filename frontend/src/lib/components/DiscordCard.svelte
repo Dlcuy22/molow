@@ -50,7 +50,7 @@
   than a live state.
 -->
 <div
-  class="rounded-[6px] border border-line bg-bg/60 p-3 transition-opacity"
+  class="rounded-[6px] border border-line bg-bg-dark/60 p-3 transition-opacity"
   class:opacity-50={!$discordStatus.enabled}
   inert={!$discordStatus.enabled}
 >

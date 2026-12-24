@@ -245,10 +245,10 @@ import { showShuffleToast } from "../shuffle";
     >
       <Cover id={heldCoverId} alt="" size={slim ? 40 : 68} radius={slim ? 6 : 8} class="shrink-0" />
       <span
-        class="pointer-events-none absolute inset-0 grid place-items-center bg-black/55 opacity-0 transition-opacity duration-200 ease-out group-hover/cover:opacity-100 group-focus-visible/cover:opacity-100 motion-reduce:transition-none"
+        class="pointer-events-none absolute inset-0 grid place-items-center bg-black/55 opacity-0 transition-opacity duration-120 ease-out group-hover/cover:opacity-100 group-focus-visible/cover:opacity-100 motion-reduce:transition-none"
         aria-hidden="true"
       >
-        <ArrowsOutSimpleIcon size={slim ? 16 : 22} class="text-white" />
+        <ArrowsOutSimpleIcon size={slim ? 16 : 22} class="text-fg" />
       </span>
     </button>
     <div class="flex min-w-0 flex-1 flex-col {slim ? 'gap-0' : 'gap-[2px]'}">
@@ -344,7 +344,7 @@ import { showShuffleToast } from "../shuffle";
 
     <div class="relative grid size-7 place-items-center" data-queue>
       {#if queueOpen}
-        <span class="pointer-events-none absolute inset-0 rounded-lg bg-[#d9d9d9] opacity-30" aria-hidden="true"></span>
+        <span class="pointer-events-none absolute inset-0 rounded-lg bg-fg/30" aria-hidden="true"></span>
       {/if}
       <button
         class="dock-btn dock-chip relative grid size-7 place-items-center rounded-md text-muted transition-colors hover:text-fg"

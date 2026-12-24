@@ -78,7 +78,7 @@
   const faulted = $derived(effective && !userBypass);
 </script>
 
-<section class="flex flex-col gap-3 rounded-[6px] border border-line bg-surface p-3">
+<section class="flex flex-col gap-3 rounded-[6px] border border-line bg-bg p-3">
   <header class="flex flex-col gap-2">
     <div class="flex items-center justify-between gap-3">
       <h2 class="min-w-0 truncate text-sm font-medium text-fg">{title}</h2>
@@ -87,14 +87,14 @@
           <span>Enabled</span>
           <span class="relative inline-flex shrink-0 items-center">
             <input
-              class="peer h-4 w-7 cursor-pointer appearance-none rounded-full bg-track transition-colors checked:bg-accent"
+              class="peer h-4 w-7 cursor-pointer appearance-none rounded-full bg-track transition-colors duration-120 checked:bg-accent"
               type="checkbox"
               checked={enabled}
               aria-label="Enable {title}"
               onchange={(e) => onbypass(!(e.currentTarget as HTMLInputElement).checked)}
             />
             <span
-              class="pointer-events-none absolute left-0.5 size-3 rounded-full bg-fg transition-transform peer-checked:translate-x-3"
+              class="pointer-events-none absolute left-0.5 size-3 rounded-full bg-fg transition-transform duration-120 peer-checked:translate-x-3 motion-reduce:transition-none"
               aria-hidden="true"
             ></span>
           </span>
@@ -103,7 +103,7 @@
     </div>
 
     {#if !$appSettings.playback.disableEffectsLevelMeter}
-      <div class="flex flex-col gap-2 rounded-[4px] bg-bg/40 p-2">
+      <div class="flex flex-col gap-2 rounded-[4px] bg-bg-dark/60 p-2">
         <Readings {readings} meters={stage.meters} {live} />
       </div>
     {/if}

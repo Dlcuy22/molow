@@ -105,7 +105,7 @@
 >
   <div
     out:dialogOut
-    class="motion-dialog w-[min(390px,calc(100vw-32px))] rounded-lg border border-line bg-surface p-4 shadow-menu"
+    class="motion-dialog w-[min(390px,calc(100vw-32px))] rounded-lg border border-line bg-bg p-4 shadow-menu"
     role="dialog"
     aria-modal="true"
     aria-label="Save queue to playlist"
@@ -128,7 +128,7 @@
         aria-checked={mode === "append"}
         class="flex h-8 cursor-pointer items-center justify-center rounded-[6px] border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {mode === 'append'
           ? 'border-fg/40 bg-selected text-fg'
-          : 'border-line bg-bg/50 text-muted hover:bg-hover hover:text-fg'}"
+          : 'border-line bg-surface text-muted hover:bg-hover hover:text-fg'}"
         onclick={() => switchMode("append")}
       >
         Add to playlist
@@ -140,7 +140,7 @@
         aria-checked={mode === "create"}
         class="flex h-8 cursor-pointer items-center justify-center rounded-[6px] border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {mode === 'create'
           ? 'border-fg/40 bg-selected text-fg'
-          : 'border-line bg-bg/50 text-muted hover:bg-hover hover:text-fg'}"
+          : 'border-line bg-surface text-muted hover:bg-hover hover:text-fg'}"
         onclick={() => switchMode("create")}
       >
         Create new playlist
@@ -150,11 +150,11 @@
     {#if mode === "append"}
       <div class="mt-3">
         {#if playlists.length === 0}
-          <p class="rounded-[6px] border border-line bg-bg/40 px-3 py-4 text-center text-xs text-muted">
+          <p class="rounded-[6px] border border-line bg-bg-dark/60 px-3 py-4 text-center text-xs text-muted">
             No editable playlists yet — select Create new playlist.
           </p>
         {:else}
-          <div class="mb-2 flex h-8 items-center gap-2 rounded-[4px] border border-line bg-bg px-2.5 focus-within:border-muted">
+          <div class="mb-2 flex h-8 items-center gap-2 rounded-[4px] border border-line bg-bg-dark px-2.5 focus-within:border-muted">
             <MagnifyingGlassIcon size={14} class="shrink-0 text-muted" aria-hidden="true" />
             <input
               bind:this={searchInput}
@@ -172,7 +172,7 @@
           <div
             id="queue-playlist-scroll"
             bind:this={scrollEl}
-            class="scroll-none max-h-48 space-y-0.5 overflow-y-auto rounded-[6px] border border-line bg-bg/40 p-1"
+            class="scroll-none max-h-48 space-y-0.5 overflow-y-auto rounded-[6px] border border-line bg-bg-dark/60 p-1"
           >
             {#if filteredPlaylists.length === 0}
               <p class="px-2 py-3 text-center text-xs text-muted">No playlists found</p>
@@ -216,7 +216,7 @@
           <input
             bind:this={nameInput}
             bind:value={name}
-            class="rounded-[4px] border border-line bg-bg px-2.5 py-1.5 text-xs text-fg transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+            class="rounded-[4px] border border-line bg-bg-dark px-2.5 py-1.5 text-xs text-fg transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
             type="text"
             autocomplete="off"
             spellcheck="false"
@@ -230,7 +230,7 @@
             <span class="relative">
               <select
                 bind:value={privacy}
-                class="h-8 w-full appearance-none rounded-[4px] border border-line bg-bg pl-2.5 pr-8 text-xs text-fg transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                class="h-8 w-full appearance-none rounded-[4px] border border-line bg-surface pl-2.5 pr-8 text-xs text-fg transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
               >
                 {#each privacyOptions as option (option.value)}
                   <option value={option.value} class="bg-surface text-fg">

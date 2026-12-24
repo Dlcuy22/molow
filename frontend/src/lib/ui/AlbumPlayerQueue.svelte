@@ -602,7 +602,7 @@
                     type="button"
                     data-pick
                     data-play
-                    class="relative shrink-0 touch-none rounded-[6px] transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {isDragging
+                    class="relative shrink-0 touch-none rounded-[6px] transition-transform duration-120 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {isDragging
                       ? 'cursor-grabbing'
                       : 'cursor-pointer'} {isPressed ? 'scale-[0.96]' : ''}"
                     aria-label="Click to play or drag to reorder {label}, position {fullIdx + 1} of {drag.displayRows.length}."
@@ -611,7 +611,7 @@
                     <Cover id={row.coverId} path={row.path} size={40} radius={6} />
                     {#if isActive && showCoverBars}
                       <span
-                        class="pointer-events-none absolute inset-0 grid place-items-center rounded-[6px] text-white"
+                        class="pointer-events-none absolute inset-0 grid place-items-center rounded-[6px] text-fg"
                         aria-hidden="true"
                       >
                         {#if playing}
@@ -620,10 +620,10 @@
                       </span>
                     {:else if !isActive && !drag.dragging && drag.suppressHoverPath !== row.path}
                       <span
-                        class="pointer-events-none absolute inset-0 grid place-items-center rounded-[6px] bg-black/45 opacity-0 transition-opacity duration-150 group-hover/row:opacity-100"
+                        class="pointer-events-none absolute inset-0 grid place-items-center rounded-[6px] bg-black/45 opacity-0 transition-opacity duration-120 group-hover/row:opacity-100"
                         aria-hidden="true"
                       >
-                        <Play size="14" weight="fill" class="text-white" />
+                        <Play size="14" weight="fill" class="text-fg" />
                       </span>
                     {/if}
                   </button>
@@ -731,7 +731,7 @@
                         type="button"
                         data-pick
                         data-play
-                        class="relative shrink-0 touch-none rounded-[6px] transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {isDragging
+                        class="relative shrink-0 touch-none rounded-[6px] transition-transform duration-120 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {isDragging
                           ? 'cursor-grabbing'
                           : 'cursor-pointer'} {isPressed ? 'scale-[0.96]' : ''}"
                         aria-label="Click to play or drag to reorder {label}, position {i + 1} of {upNextDrag.displayRows.length}."
@@ -740,10 +740,10 @@
                         <Cover id={row.coverId} path={row.path} size={40} radius={6} />
                         {#if !upNextDrag.dragging && upNextDrag.suppressHoverPath !== row.path}
                           <span
-                            class="pointer-events-none absolute inset-0 grid place-items-center rounded-[6px] bg-black/45 opacity-0 transition-opacity duration-150 group-hover/row:opacity-100"
+                            class="pointer-events-none absolute inset-0 grid place-items-center rounded-[6px] bg-black/45 opacity-0 transition-opacity duration-120 group-hover/row:opacity-100"
                             aria-hidden="true"
                           >
-                            <Play size="14" weight="fill" class="text-white" />
+                            <Play size="14" weight="fill" class="text-fg" />
                           </span>
                         {/if}
                       </button>

@@ -203,7 +203,7 @@
        editor does not shift the column. -->
   <input
     bind:this={inputEl}
-    class="h-6 w-full rounded-[4px] border border-line bg-bg px-1 text-center text-[11px] tabular-nums text-fg"
+    class="h-6 w-full rounded-[4px] border border-line bg-bg-dark px-1 text-center text-[11px] tabular-nums text-fg"
     type="text"
     inputmode="decimal"
     value={draft}
@@ -221,7 +221,7 @@
   <button
     type="button"
     role="spinbutton"
-    class="flex h-6 w-full touch-none select-none items-center justify-center gap-0.5 rounded-[4px] border border-line bg-bg/40 px-0.5 text-[11px] tabular-nums text-fg transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-default disabled:opacity-40 disabled:hover:bg-bg/40"
+    class="flex h-6 w-full touch-none select-none items-center justify-center gap-0.5 rounded-[4px] border border-line bg-bg-dark/60 px-0.5 text-[11px] tabular-nums text-fg transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-default disabled:opacity-40 disabled:hover:bg-bg-dark/60"
     class:cursor-ew-resize={!disabled}
     aria-label={label}
     aria-valuenow={value}

@@ -1404,7 +1404,9 @@
         </button>
         {#if sortOpen}
           <div
-            class="absolute top-8 z-30 max-h-[min(50vh,300px)] w-[160px] overflow-y-auto rounded-lg bg-surface p-1.5 shadow-menu"
+            class="motion-popover absolute top-8 z-30 max-h-[min(50vh,300px)] w-[160px] overflow-y-auto rounded-lg bg-surface p-1.5 shadow-menu"
+            class:origin-top-left={filter === "tracks"}
+            class:origin-top-right={filter !== "tracks"}
             class:left-0={filter === "tracks"}
             class:right-0={filter !== "tracks"}
             role="menu"
@@ -1818,7 +1820,7 @@
                           <div class="grid w-[44px] shrink-0 place-items-center">
                             <button
                               type="button"
-                              class="dock-btn grid size-8 place-items-center rounded-md transition-colors hover:bg-fg/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {track.liked
+                              class="dock-btn grid size-8 place-items-center rounded-md transition-colors hover:bg-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {track.liked
                                 ? 'text-fg'
                                 : 'text-muted hover:text-fg'}"
                               aria-label={track.liked ? `Unlike ${track.title}` : `Like ${track.title}`}
@@ -1971,7 +1973,7 @@
                       </span>
                       <button
                         type="button"
-                        class="dock-btn grid size-8 shrink-0 cursor-pointer place-items-center rounded-md text-muted opacity-0 transition-opacity hover:bg-fg/[0.08] hover:text-fg focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus group-hover:opacity-100"
+                        class="dock-btn grid size-8 shrink-0 cursor-pointer place-items-center rounded-md text-muted opacity-0 transition-opacity hover:bg-row-hover hover:text-fg focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus group-hover:opacity-100"
                         aria-label="Remove from history"
                         title="Remove from history"
                         onclick={() => void removeHistoryEntry(entry)}

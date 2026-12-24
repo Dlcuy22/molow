@@ -45,7 +45,7 @@
 >
   <div
     out:dialogOut
-    class="motion-dialog w-[min(380px,calc(100vw-32px))] rounded-lg border border-line bg-surface p-5 shadow-menu"
+    class="motion-dialog w-[min(380px,calc(100vw-32px))] rounded-lg border border-line bg-bg p-5 shadow-menu"
     role="dialog"
     aria-modal="true"
     aria-label={title}
@@ -68,7 +68,7 @@
         type="button"
         class={role === "warning"
           ? "h-7 rounded-md px-3.5 text-[12px] text-fg transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-          : "h-7 rounded-md bg-accent px-3.5 text-[12px] font-medium text-fg transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"}
+          : "h-7 rounded-md bg-fg px-3.5 text-[12px] font-medium text-bg-dark transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"}
         onclick={onclose}
       >
         OK
@@ -76,7 +76,7 @@
       {#if role === "warning"}
         <button
           type="button"
-          class="h-7 rounded-md bg-accent px-3.5 text-[12px] font-medium text-fg transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          class="h-7 rounded-md bg-fg px-3.5 text-[12px] font-medium text-bg-dark transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           onclick={() => (onaction ? onaction() : onclose())}
         >
           {actionLabel}

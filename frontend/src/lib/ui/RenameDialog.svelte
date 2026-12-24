@@ -65,7 +65,7 @@
 <div out:scrimOut class="motion-scrim fixed inset-0 z-50 grid place-items-center bg-black/40" role="presentation">
   <div
     out:dialogOut
-    class="motion-dialog w-[min(360px,calc(100vw-32px))] rounded-lg border border-line bg-surface p-4 shadow-menu"
+    class="motion-dialog w-[min(360px,calc(100vw-32px))] rounded-lg border border-line bg-bg p-4 shadow-menu"
     role="dialog"
     aria-modal="true"
     aria-label={title}
@@ -79,7 +79,7 @@
         bind:this={field}
         value={value}
         oninput={(e) => (text = e.currentTarget.value)}
-        class="rounded-[4px] border border-line bg-bg px-2.5 py-1.5 text-xs text-fg transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+        class="rounded-[4px] border border-line bg-bg-dark px-2.5 py-1.5 text-xs text-fg transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         type="text"
         autocomplete="off"
         spellcheck="false"
@@ -92,7 +92,7 @@
         <span class="relative">
           <select
             bind:value={privacy}
-            class="h-8 w-full appearance-none rounded-[4px] border border-line bg-bg pl-2.5 pr-8 text-xs text-fg transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+            class="h-8 w-full appearance-none rounded-[4px] border border-line bg-surface pl-2.5 pr-8 text-xs text-fg transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           >
             {#each privacyOptions as option (option.value)}
               <option value={option.value} class="bg-surface text-fg">

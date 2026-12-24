@@ -330,7 +330,7 @@
   window's scroll never jumps as it runs. The canvas is decorative to a screen
   reader; the summary paragraph below carries the same information in words.
 -->
-<div class="rounded-[6px] border border-line bg-bg">
+<div class="rounded-[6px] border border-line bg-bg-dark">
   <canvas
     bind:this={canvas}
     class="block w-full"

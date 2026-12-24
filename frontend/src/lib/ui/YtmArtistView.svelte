@@ -337,7 +337,7 @@
 
                 <button
                   type="button"
-                  class="dock-btn grid size-8 shrink-0 place-items-center rounded-md transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {track.liked
+                  class="dock-btn grid size-8 shrink-0 place-items-center rounded-md transition-colors hover:bg-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {track.liked
                     ? 'text-fg'
                     : 'text-muted hover:text-fg'}"
                   aria-label={track.liked ? `Unlike ${track.title}` : `Like ${track.title}`}

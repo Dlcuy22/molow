@@ -252,8 +252,8 @@ function refsOf(tracks: Track[]): string[] {
         }}
       />
       <span class="pointer-events-none absolute inset-x-0 top-0 block bg-gradient-to-b from-black/70 to-transparent p-3 pr-14">
-        <span class="block truncate font-display text-[18px] font-bold leading-tight text-white">{track.title}</span>
-        <span class="block truncate text-[13px] leading-tight text-white/80">{track.artist}</span>
+        <span class="block truncate font-display text-[18px] font-bold leading-tight text-fg">{track.title}</span>
+        <span class="block truncate text-[13px] leading-tight text-fg/80">{track.artist}</span>
       </span>
       <CardPlayButton onplay={() => onplay(track)} />
     </button>

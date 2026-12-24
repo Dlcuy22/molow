@@ -36,7 +36,7 @@
   >
     <div
       out:dialogOut
-      class="motion-dialog w-[min(390px,calc(100vw-32px))] rounded-lg border border-line bg-surface p-5 shadow-menu"
+      class="motion-dialog w-[min(390px,calc(100vw-32px))] rounded-lg border border-line bg-bg p-5 shadow-menu"
       role="dialog"
       aria-modal="true"
       aria-labelledby="signout-dialog-title"
@@ -53,7 +53,7 @@
       </p>
 
       <label
-        class="mt-4 flex cursor-pointer items-start gap-2.5 rounded-[6px] border border-line/70 bg-bg/60 px-3 py-2.5 text-[12px] text-fg select-none"
+        class="mt-4 flex cursor-pointer items-start gap-2.5 rounded-[6px] border border-line/70 bg-bg-dark/60 px-3 py-2.5 text-[12px] text-fg select-none"
       >
         <input
           type="checkbox"
@@ -78,7 +78,7 @@
         </button>
         <button
           type="button"
-          class="h-8 rounded-[6px] bg-danger px-3 text-[12px] font-medium text-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-40"
+          class="h-8 rounded-[6px] bg-danger px-3 text-[12px] font-medium text-fg transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-40"
           disabled={$authBusy}
           onclick={() => void signOutLibrary(deleteLibrary)}
         >

@@ -106,7 +106,7 @@
   {#each STATIC_LEVELS as initial, i (i)}
     <span
       bind:this={barEls[i]}
-      class="h-full w-[3.5px] origin-center rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.45)]"
+      class="h-full w-[3.5px] origin-center rounded-full bg-fg shadow-[0_1px_2px_rgba(0,0,0,0.45)]"
       class:cover-bar-random={playing && !useSpectrum}
       style="transform: scaleY({playing ? initial : IDLE_LEVEL})"
     ></span>

@@ -90,7 +90,7 @@
     <span
       class="pointer-events-none absolute inset-x-0 bottom-0 block bg-gradient-to-t from-black/70 via-black/25 to-transparent px-2.5 pb-2 pt-8"
     >
-      <span class="flex items-center gap-0.5 text-[12px] font-semibold leading-tight text-white">
+      <span class="flex items-center gap-0.5 text-[12px] font-semibold leading-tight text-fg">
         <span class="min-w-0 truncate">{item.title}</span>
         {#if isCollection}
           <CaretRight size="12" weight="bold" class="shrink-0" />

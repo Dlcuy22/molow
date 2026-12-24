@@ -103,9 +103,9 @@
   Two columns: the chain as the signal path on the left, the editor on the
   right. The tabs stay inside this window; the header is what detaches.
 -->
-<div class="flex h-full flex-col bg-bg text-fg">
+<div class="flex h-full flex-col bg-bg-dark text-fg">
   <div
-    class="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-surface px-4 py-2.5"
+    class="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-bg px-4 py-2.5"
     role="banner"
     oncontextmenu={openHeaderMenu}
     title="Right-click for window options"
@@ -150,7 +150,7 @@
 
   <div class="flex min-h-0 flex-1">
     <aside
-      class="flex w-56 shrink-0 flex-col border-r border-line bg-surface"
+      class="flex w-56 shrink-0 flex-col border-r border-line bg-bg"
       aria-label="Effect chain"
     >
       <div class="flex items-center justify-between gap-2 px-3 py-2">
@@ -218,7 +218,7 @@
             <ul class="flex flex-col gap-1">
               {#each scripted as s (s.kind + "/" + s.impl)}
                 <li
-                  class="flex items-center justify-between gap-2 rounded-[4px] border border-line bg-surface px-3 py-2"
+                  class="flex items-center justify-between gap-2 rounded-[4px] border border-line bg-bg px-3 py-2"
                 >
                   <span class="min-w-0 truncate text-xs text-fg">
                     {s.label.trim() || s.impl}
@@ -267,7 +267,7 @@
   <!-- A native-feeling context menu positioned at the pointer. It closes on the
        next click anywhere, so it never strands on screen. -->
   <div
-    class="fixed z-50 min-w-44 rounded-[6px] border border-line bg-surface py-1 shadow-lg"
+    class="motion-popover fixed z-50 min-w-44 rounded-[6px] border border-line bg-surface py-1 shadow-menu"
     style="left: {menuX}px; top: {menuY}px;"
     role="menu"
   >

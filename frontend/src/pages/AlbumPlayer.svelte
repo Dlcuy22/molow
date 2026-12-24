@@ -170,7 +170,7 @@ import { showShuffleToast } from "../lib/shuffle";
   const background = $derived(
     stops.length >= 2
       ? `linear-gradient(180deg, ${stops[0]} 11.66%, ${stops[1]} 75.95%)`
-      : "linear-gradient(180deg, #3a3a3e 11.66%, #1d1d20 75.95%)",
+      : "linear-gradient(180deg, var(--color-selected) 11.66%, var(--color-bg) 75.95%)",
   );
   const bgGenerator = $derived(
     $appSettings.general.bgGenerator === "gradient" ? "gradient" : "image",

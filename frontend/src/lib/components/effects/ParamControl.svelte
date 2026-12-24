@@ -80,14 +80,14 @@
     <span>{label}</span>
     <span class="relative inline-flex shrink-0 items-center">
       <input
-        class="peer h-4 w-7 cursor-pointer appearance-none rounded-full bg-track transition-colors checked:bg-accent"
+        class="peer h-4 w-7 cursor-pointer appearance-none rounded-full bg-track transition-colors duration-120 checked:bg-accent"
         type="checkbox"
         checked={Boolean(value)}
         aria-label={label}
         onchange={onToggle}
       />
       <span
-        class="pointer-events-none absolute left-0.5 size-3 rounded-full bg-fg transition-transform peer-checked:translate-x-3"
+        class="pointer-events-none absolute left-0.5 size-3 rounded-full bg-fg transition-transform duration-120 peer-checked:translate-x-3 motion-reduce:transition-none"
         aria-hidden="true"
       ></span>
     </span>

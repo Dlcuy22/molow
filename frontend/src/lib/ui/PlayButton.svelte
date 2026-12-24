@@ -128,7 +128,7 @@
 
   {#if open}
     <div
-      class="absolute right-0 top-full z-40 mt-2 w-[232px] rounded-lg bg-surface p-1.5 text-fg shadow-menu"
+      class="motion-popover origin-top-right absolute right-0 top-full z-40 mt-2 w-[232px] rounded-lg bg-surface p-1.5 text-fg shadow-menu"
       role="menu"
     >
       <button

@@ -45,8 +45,8 @@
           <button
             data-row={row.index}
             class="group flex w-full items-center gap-2 rounded-[4px] py-2 pr-3 text-left transition-colors"
-            class:bg-selected={row.active}
-            class:hover:bg-hover={!row.active}
+            class:bg-fg/[0.07]={row.active}
+            class:hover:bg-row-hover={!row.active}
             aria-current={row.active ? "true" : undefined}
             title={isRemoteRef(row.path) ? undefined : row.path}
             onclick={() => commands.playIndex(row.index)}

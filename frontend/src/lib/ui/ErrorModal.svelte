@@ -45,7 +45,7 @@
 >
   <div
     out:dialogOut
-    class="motion-dialog w-[min(380px,calc(100vw-32px))] rounded-lg border border-line bg-surface p-4 shadow-menu"
+    class="motion-dialog w-[min(380px,calc(100vw-32px))] rounded-lg border border-line bg-bg p-4 shadow-menu"
     role="dialog"
     aria-modal="true"
     aria-label={title}
@@ -68,7 +68,7 @@
       <button
         bind:this={closeBtn}
         type="button"
-        class="h-7 rounded-md bg-accent px-3 text-[12px] font-medium text-fg transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+        class="h-7 rounded-md bg-fg px-3 text-[12px] font-medium text-bg-dark transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         onclick={onclose}
       >
         OK

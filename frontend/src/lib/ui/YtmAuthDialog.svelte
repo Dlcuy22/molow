@@ -50,7 +50,7 @@
   >
     <div
       out:dialogOut
-      class="motion-dialog w-[min(440px,calc(100vw-32px))] rounded-lg border border-line bg-surface p-5 shadow-menu"
+      class="motion-dialog w-[min(440px,calc(100vw-32px))] rounded-lg border border-line bg-bg p-5 shadow-menu"
       role="dialog"
       aria-modal="true"
       aria-labelledby="ytm-auth-title"
@@ -69,7 +69,7 @@
 
       {#if blockedByKeyring}
         <div
-          class="mt-4 flex items-start gap-2 rounded-[6px] border border-danger bg-bg px-3 py-2.5 text-[12px] text-fg"
+          class="mt-4 flex items-start gap-2 rounded-[6px] border border-danger bg-bg-dark/60 px-3 py-2.5 text-[12px] text-fg"
           role="alert"
         >
           <WarningCircle size="16" class="mt-0.5 shrink-0 text-danger" aria-hidden="true" />
@@ -80,7 +80,7 @@
         </div>
       {:else if $authError !== ""}
         <div
-          class="mt-4 flex items-start gap-2 rounded-[6px] border border-danger bg-bg px-3 py-2 text-[12px] text-fg"
+          class="mt-4 flex items-start gap-2 rounded-[6px] border border-danger bg-bg-dark/60 px-3 py-2 text-[12px] text-fg"
           role="alert"
         >
           <WarningCircle size="16" class="mt-0.5 shrink-0 text-danger" aria-hidden="true" />
@@ -99,7 +99,7 @@
           {$authBusy ? "Waiting for sign-in..." : "Sign in with YouTube"}
         </button>
 
-        <details class="rounded-[6px] border border-line/70 bg-bg/60">
+        <details class="rounded-[6px] border border-line/70 bg-bg-dark/60">
           <summary
             class="cursor-pointer select-none px-3 py-2 text-[12px] text-muted transition-colors hover:text-fg focus:text-fg focus:outline-none"
           >
@@ -115,7 +115,7 @@
             <textarea
               bind:value={cookieInput}
               rows="3"
-              class="resize-none rounded-[6px] border border-line bg-surface px-2.5 py-2 text-[11px] font-normal text-fg placeholder:text-muted/70 transition-colors hover:border-muted focus:border-muted focus:outline-none"
+              class="resize-none rounded-[6px] border border-line bg-bg-dark px-2.5 py-2 text-[11px] font-normal text-fg placeholder:text-muted/70 transition-colors hover:border-muted focus:border-muted focus:outline-none"
               placeholder="SAPISID=...; SID=...; __Secure-3PSID=..."
               spellcheck="false"
               disabled={$authBusy || blockedByKeyring}

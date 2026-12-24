@@ -110,7 +110,7 @@ describe("AlbumPlayerQueue", () => {
     expect(body.match(/whitespace-nowrap/g)).toHaveLength(1);
     expect(body.match(/block truncate font-display/g)).toHaveLength(2);
     expect(body).toContain('data-cover-bars="random"');
-    expect(body.match(/bg-white/g)).toHaveLength(6);
+    expect(body.match(/w-\[3\.5px\][^"]*bg-fg\b/g)).toHaveLength(6);
     expect(body).toContain("scroll-none");
     expect(body).not.toContain("scroll-thin");
     expect(body).not.toContain("drop-shadow-");
@@ -131,7 +131,7 @@ describe("AlbumPlayerQueue", () => {
     });
 
     expect(body).toContain('data-cover-bars="spectrum"');
-    expect(body.match(/bg-white/g)).toHaveLength(6);
+    expect(body.match(/w-\[3\.5px\][^"]*bg-fg\b/g)).toHaveLength(6);
   });
 
   it("draws nothing on top of active cover when showCoverBars is false", () => {
@@ -640,7 +640,7 @@ describe("AlbumPlayerQueue", () => {
     expect(body.match(/whitespace-nowrap/g)).toHaveLength(1);
     expect(body.match(/block truncate font-display/g)).toHaveLength(2);
     expect(body).toContain('data-cover-bars="random"');
-    expect(body.match(/bg-white/g)).toHaveLength(6);
+    expect(body.match(/w-\[3\.5px\][^"]*bg-fg\b/g)).toHaveLength(6);
 
     const closed = render(QueueWindow, {
       props: { open: false, rows },

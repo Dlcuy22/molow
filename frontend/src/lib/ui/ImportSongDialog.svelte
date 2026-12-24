@@ -153,7 +153,7 @@
   >
     <div
       out:dialogOut
-      class="motion-dialog w-[min(420px,calc(100vw-32px))] rounded-lg border border-line bg-surface p-5 shadow-menu"
+      class="motion-dialog w-[min(420px,calc(100vw-32px))] rounded-lg border border-line bg-bg p-5 shadow-menu"
       role="dialog"
       aria-modal="true"
       aria-labelledby="import-song-title"
@@ -174,7 +174,7 @@
       {/if}
 
       {#if duplicatePrompt}
-        <div class="mt-4 rounded-[6px] border border-line bg-bg/60 p-3">
+        <div class="mt-4 rounded-[6px] border border-line bg-bg-dark/60 p-3">
           <p class="text-[12px] leading-relaxed text-fg">
             Already in <span class="font-medium">{duplicatePrompt.name}</span>. Add again?
           </p>
@@ -204,7 +204,7 @@
           <button
             bind:this={likeBtn}
             type="button"
-            class="flex w-full items-center gap-3 rounded-[6px] border border-line bg-bg/60 px-3 py-2.5 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-40"
+            class="flex w-full items-center gap-3 rounded-[6px] border border-line bg-surface px-3 py-2.5 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-40"
             disabled={busy}
             onclick={() => void pickLiked()}
           >
@@ -224,7 +224,7 @@
             <div
               id="import-playlist-scroll"
               bind:this={scrollEl}
-              class="scroll-none max-h-44 space-y-1 overflow-y-auto rounded-[6px] border border-line bg-bg/40 p-1.5"
+              class="scroll-none max-h-44 space-y-1 overflow-y-auto rounded-[6px] border border-line bg-bg-dark/60 p-1.5"
             >
               {#if loading}
                 <p class="px-2 py-3 text-center text-[12px] text-muted">Loading playlists…</p>
@@ -270,14 +270,14 @@
               placeholder="New playlist name"
               bind:value={newName}
               disabled={busy}
-              class="h-8 min-w-0 flex-1 rounded-[6px] border border-line bg-bg px-2.5 text-[12px] text-fg placeholder:text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+              class="h-8 min-w-0 flex-1 rounded-[6px] border border-line bg-bg-dark px-2.5 text-[12px] text-fg placeholder:text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
             />
             <span class="relative shrink-0">
               <select
                 bind:value={newPrivacy}
                 disabled={busy}
                 aria-label="Playlist visibility"
-                class="h-8 appearance-none rounded-[6px] border border-line bg-bg pl-2.5 pr-7 text-[12px] text-fg transition-colors hover:border-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-40"
+                class="h-8 appearance-none rounded-[6px] border border-line bg-surface pl-2.5 pr-7 text-[12px] text-fg transition-colors hover:border-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-40"
               >
                 {#each VISIBILITY_OPTIONS as option (option.value)}
                   <option value={option.value} class="bg-surface text-fg">

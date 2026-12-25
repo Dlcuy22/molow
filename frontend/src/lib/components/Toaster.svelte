@@ -73,7 +73,7 @@
       animate:flip={{ duration: shiftMs, easing: cubicInOut }}
       in:fly|global={{ y: reduced ? 0 : 16, duration: shiftMs, easing: cubicInOut }}
       out:exit
-      aria-hidden="true"
+      aria-hidden={t.actionLabel ? undefined : "true"}
     >
       {#if t.kind === "message"}
         <!-- The card owns its clock; a repeat under the same key remounts it,
@@ -84,7 +84,11 @@
             icon={t.icon}
             iconProps={t.iconProps}
             layout={t.layout}
-            duration={TOAST_TTL.message}
+            tone={t.tone}
+            width={t.width}
+            duration={t.persistent ? 0 : TOAST_TTL.message}
+            actionLabel={t.actionLabel}
+            onaction={t.onAction}
             onclose={() => clearToast(t.id)}
           />
         {/key}
@@ -110,6 +114,7 @@
           value={t.text}
           progress={t.value ?? 0}
           indeterminate={t.indeterminate}
+          width={t.width}
           meterWidth={260}
           eased
           duration={t.persistent ? 0 : TOAST_TTL.message}

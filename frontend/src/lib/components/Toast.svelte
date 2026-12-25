@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import type { Component } from "svelte";
+  import X from "phosphor-svelte/lib/X";
 
   /**
    * Toast is the message card. It keeps its own clock, calls onclose when the
@@ -34,6 +35,8 @@
     duration?: number;
     /** Caps an inline card so a long message wraps into a block. */
     maxWidth?: number;
+    /** Fixed pixel width for inline or meter cards so stage transitions do not shift size. */
+    width?: number;
     /** The live level, 0..1. Its presence switches the card to meter mode. */
     progress?: number;
     /** Indeterminate sliding fill when total progress is unknown. */
@@ -45,6 +48,12 @@
     /** Eases the meter between levels. The countdown bar never takes it: it is
      *  a clock, and easing a clock lies about the time left. */
     eased?: boolean;
+    /** Visual tone; danger renders failures in red. */
+    tone?: "default" | "danger";
+    /** Optional inline action button shown on message cards. */
+    actionLabel?: string;
+    /** Runs when the inline action button is clicked. */
+    onaction?: () => void;
     /** Runs when the lifetime ends, so the host can remove the card. */
     onclose?: () => void;
   }
@@ -57,23 +66,29 @@
     plane = "dark",
     duration = 3000,
     maxWidth,
+    width,
     progress,
     indeterminate = false,
     meterWidth: meterWidthProp = 176,
     value,
     eased = false,
+    tone = "default",
+    actionLabel,
+    onaction,
     onclose,
   }: Props = $props();
+
+  const danger = $derived(tone === "danger");
 
   const stacked = $derived(layout === "stacked");
   // Meter mode has its own row shape and its own bottom bar; it never stacks.
   const meter = $derived(progress !== undefined || indeterminate);
-  const meterWidth = $derived(meterWidthProp);
+  const fixedWidth = $derived(meter ? (width ?? meterWidthProp) : width);
   // One style attribute, because a second would replace the first.
   const style = $derived(
     `--toast-duration: ${duration}ms${
-      maxWidth && !meter ? `; max-width: ${maxWidth}px` : ""
-    }${meter ? `; width: ${meterWidth}px` : ""}`,
+      maxWidth && !fixedWidth ? `; max-width: ${maxWidth}px` : ""
+    }${fixedWidth ? `; width: ${fixedWidth}px` : ""}`,
   );
 
   let paused = $state(false);
@@ -106,17 +121,18 @@
 </script>
 
 <div
-  class="pointer-events-auto relative flex items-center overflow-hidden rounded-lg px-4 text-xs leading-4 text-fg shadow-menu {plane ===
+  class="pointer-events-auto relative flex items-center overflow-hidden rounded-lg border px-4 text-xs leading-4 shadow-menu {plane ===
   'light'
     ? 'bg-bg-dark/[0.96]'
-    : 'bg-surface/90'}"
+    : 'bg-surface/90'} {danger ? 'border-danger/40 text-danger' : 'border-transparent text-fg'}"
   role="presentation"
   class:flex-col={stacked}
   class:w-[200px]={stacked}
   class:gap-1.5={stacked}
   class:pt-2.5={stacked}
   class:pb-3={stacked}
-  class:w-fit={!stacked && !meter}
+  class:w-fit={!stacked && !fixedWidth}
+  class:min-h-[36px]={!stacked}
   class:gap-2.5={!stacked}
   class:pt-[7px]={!stacked}
   class:pb-[9px]={!stacked}
@@ -127,7 +143,9 @@
   {#if meter}
     {#if icon}
       {@const Icon = icon}
-      <Icon size={16} {...iconProps} aria-hidden="true" />
+      <span class="shrink-0 leading-none">
+        <Icon size={16} {...iconProps} aria-hidden="true" />
+      </span>
     {/if}
     <span class="min-w-0 truncate text-muted">{message}</span>
     {#if value}
@@ -136,10 +154,38 @@
   {:else}
     {#if icon}
       {@const Icon = icon}
-      <Icon size={stacked ? 20 : 16} {...iconProps} aria-hidden="true" />
+      <span class="shrink-0 leading-none">
+        <Icon size={stacked ? 20 : 16} {...iconProps} aria-hidden="true" />
+      </span>
     {/if}
 
-    <span class:text-center={stacked}>{message}</span>
+    <span
+      class:text-center={stacked}
+      class:min-w-0={Boolean(fixedWidth)}
+      class:flex-1={Boolean(fixedWidth) && (Boolean(actionLabel) || duration <= 0)}
+      class:truncate={Boolean(fixedWidth)}
+    >{message}</span>
+
+    {#if actionLabel && onaction}
+      <button
+        type="button"
+        class="ml-1 shrink-0 cursor-pointer rounded-md bg-fg px-2.5 py-0.5 text-[11px] leading-4 font-semibold text-bg-dark transition-[opacity,transform] duration-120 hover:opacity-90 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+        onclick={() => onaction?.()}
+      >
+        {actionLabel}
+      </button>
+    {/if}
+
+    {#if duration <= 0 && onclose}
+      <button
+        type="button"
+        class="-mr-1 grid size-5 shrink-0 cursor-pointer place-items-center rounded text-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+        aria-label="Dismiss"
+        onclick={() => onclose?.()}
+      >
+        <X size={12} weight="bold" aria-hidden="true" />
+      </button>
+    {/if}
   {/if}
 
   {#if meter}
@@ -157,9 +203,9 @@
         ></span>
       {/if}
     </span>
-  {:else}
+  {:else if duration > 0}
     <span
-      class="toast-bar absolute inset-x-0 bottom-0 h-[3px] bg-fg"
+      class="toast-bar absolute inset-x-0 bottom-0 h-[3px] {danger ? 'bg-danger' : 'bg-fg'}"
       class:paused
       aria-hidden="true"
     ></span>

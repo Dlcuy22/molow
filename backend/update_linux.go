@@ -77,31 +77,6 @@ func detectLinuxInstallMethodAt(exe string, lookPath func(string) (string, error
 	return ""
 }
 
-func linuxPkgArchLabel(arch string) string {
-	switch arch {
-	case "amd64":
-		return "x86_64"
-	case "arm64":
-		return "aarch64"
-	default:
-		return arch
-	}
-}
-
-func matchLinuxPackageAsset(name, arch, method string) bool {
-	lower := strings.ToLower(name)
-	switch method {
-	case "rpm":
-		return strings.HasSuffix(lower, "-"+linuxPkgArchLabel(arch)+".rpm")
-	case "deb":
-		return strings.HasSuffix(lower, "-"+arch+".deb")
-	case "arch":
-		return strings.HasSuffix(lower, "-"+linuxPkgArchLabel(arch)+".pkg.tar.zst")
-	default:
-		return false
-	}
-}
-
 func linuxPackageInstallCmd(method, pkgPath string, lookPath func(string) (string, error)) ([]string, error) {
 	specs, ok := linuxPkgInstallers[method]
 	if !ok {

@@ -48,6 +48,7 @@ export type {
     StreamSettings,
     TrackCacheClear,
     UpdateAvailableInfo,
+    UpdateProgressEvent,
     UpdateStatus,
     VersionInfo,
     YTMAddTarget,

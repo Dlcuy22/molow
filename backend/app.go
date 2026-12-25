@@ -83,6 +83,7 @@ func Run(assets embed.FS, trayIcon, stockBackdrop []byte) {
 	application.RegisterEvent[AppSettings](eventSettings)
 	application.RegisterEvent[bool](eventWindowMinimized)
 	application.RegisterEvent[UpdateAvailableInfo](eventUpdateAvailable)
+	application.RegisterEvent[UpdateProgressEvent](eventUpdateProgress)
 
 	profilerBrowserArgs, stopProfiler := startProfiler()
 	defer stopProfiler()

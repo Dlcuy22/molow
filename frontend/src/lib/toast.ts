@@ -31,6 +31,14 @@ export interface Toast {
   indeterminate?: boolean;
   /** Keeps the card open without an auto-dismiss timer while running. */
   persistent?: boolean;
+  /** Optional visual tone; danger highlights failures in red. */
+  tone?: "default" | "danger";
+  /** Optional fixed width in px so multi-stage toasts keep a steady frame. */
+  width?: number;
+  /** Optional inline action button, e.g. "Restart & apply" on an update toast. */
+  actionLabel?: string;
+  /** Runs when the user clicks the toast action button. */
+  onAction?: () => void;
   /** Shows a new card even when the key is already up, for a press that is its
    *  own event rather than a repeat of the last one. */
   stack?: boolean;

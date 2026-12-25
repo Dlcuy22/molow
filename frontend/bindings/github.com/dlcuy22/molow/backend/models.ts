@@ -677,15 +677,33 @@ export interface UpdateAvailableInfo {
 }
 
 /**
+ * UpdateProgressEvent is the eventUpdateProgress payload.
+ */
+export interface UpdateProgressEvent {
+    "state": string;
+    "stage"?: string;
+    "written": number;
+    "total": number;
+    "bytesPerSec": number;
+    "version"?: string;
+    "installMethod"?: string;
+    "error"?: string;
+}
+
+/**
  * UpdateStatus is the About tab's snapshot of the updater.
  */
 export interface UpdateStatus {
     "enabled": boolean;
+    "platform"?: string;
+    "arch"?: string;
     "installMethod"?: string;
     "state": string;
     "currentVersion": string;
     "availableVersion": string;
     "availableName": string;
+    "releaseUrl"?: string;
+    "assetName"?: string;
     "error"?: string;
     "lastCheckedAt": string;
 }

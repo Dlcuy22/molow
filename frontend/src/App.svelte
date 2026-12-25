@@ -4,6 +4,7 @@
   import { get } from "svelte/store";
   import { createLikedController } from "./lib/like-state";
   import { hasActiveModal } from "./lib/motion";
+  import Check from "phosphor-svelte/lib/Check";
   import SpeakerHigh from "phosphor-svelte/lib/SpeakerHigh";
   import SpeakerSlash from "phosphor-svelte/lib/SpeakerSlash";
   import LinkIcon from "phosphor-svelte/lib/LinkIcon";
@@ -89,8 +90,10 @@
   import { isPlaylistQueueActive, type PlaylistPlayback } from "./lib/playlist-view";
   import { percent } from "./lib/format";
   import { installKeyboard, shouldIgnoreTarget, type ShortcutAction } from "./lib/shortcuts";
-  import { showToast } from "./lib/toast";
+  import { clearToast, showToast, toasts } from "./lib/toast";
+  import { formatUpdateKB, updateProgress } from "./lib/update";
   import { PlayerService } from "../bindings/github.com/dlcuy22/molow/backend";
+  import type { UpdateProgressEvent } from "../bindings/github.com/dlcuy22/molow/backend/models";
   import DownloadSimple from "phosphor-svelte/lib/DownloadSimple";
   import { muted, toggleMute, volume, volumeBy } from "./lib/volume";
   import {
@@ -381,10 +384,103 @@
     });
   });
 
+  const UPDATE_TOAST_WIDTH = 340;
+
   onMount(() =>
     Events.On("molo:update-available", (ev) => {
       const info = ev.data as { version: string };
-      showToast({ key: "app-update", kind: "message", label: `Nightly ${info.version} is available` });
+      updateProgress.set(null);
+      showToast({
+        key: "app-update",
+        kind: "message",
+        label: `Nightly ${info.version} is available`,
+        icon: DownloadSimple,
+        width: UPDATE_TOAST_WIDTH,
+        persistent: true,
+        actionLabel: "Update",
+        onAction: () => {
+          void PlayerService.InstallAvailableUpdate().catch((err) => {
+            showToast({
+              key: "app-update",
+              kind: "message",
+              tone: "danger",
+              width: UPDATE_TOAST_WIDTH,
+              label: `Download failed: ${err instanceof Error ? err.message : String(err)}`,
+              icon: WarningCircle,
+            });
+          });
+        },
+      });
+    }),
+  );
+
+  onMount(() =>
+    Events.On("molo:update-progress", (ev) => {
+      const p = ev.data as UpdateProgressEvent | null;
+      if (!p) return;
+      updateProgress.set(p);
+      if (p.state === "running") {
+        const label = p.stage === "simple-ui" ? "Downloading Simple UI" : "Downloading update";
+        const hasTotal = p.total > 0;
+        const frac = hasTotal ? Math.min(1, Math.max(0, p.written / p.total)) : 0;
+        const text = hasTotal
+          ? `${Math.round(frac * 100)}%`
+          : p.written > 0
+            ? formatUpdateKB(p.written)
+            : "";
+        showToast({
+          key: "app-update",
+          kind: "progress",
+          label,
+          icon: DownloadSimple,
+          width: UPDATE_TOAST_WIDTH,
+          value: frac,
+          text,
+          indeterminate: !hasTotal,
+          persistent: true,
+        });
+        return;
+      }
+      if (p.state === "done") {
+        const actionLabel = p.installMethod ? "Install & restart" : "Restart & apply";
+        showToast({
+          key: "app-update",
+          kind: "message",
+          label: p.version ? `Nightly ${p.version} ready` : "Update ready",
+          icon: Check,
+          width: UPDATE_TOAST_WIDTH,
+          persistent: true,
+          actionLabel,
+          onAction: () => {
+            void PlayerService.RestartForUpdate()
+              .then(() => {
+                const cur = get(toasts).find((t) => t.key === "app-update");
+                if (cur) clearToast(cur.id);
+              })
+              .catch((err) => {
+                showToast({
+                  key: "app-update",
+                  kind: "message",
+                  tone: "danger",
+                  width: UPDATE_TOAST_WIDTH,
+                  label: err instanceof Error ? err.message : String(err),
+                  icon: WarningCircle,
+                });
+              });
+          },
+        });
+        return;
+      }
+      if (p.state === "error") {
+        showToast({
+          key: "app-update",
+          kind: "message",
+          tone: "danger",
+          width: UPDATE_TOAST_WIDTH,
+          label: p.error ? `Download failed: ${p.error}` : "Download failed",
+          icon: WarningCircle,
+        });
+      }
     }),
   );
 

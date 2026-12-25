@@ -1,7 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { appSettings, commands, discordStatus, overlaySupported, player, spectrumConfig, spectrumSchema } from "../../store";
-  import { get } from "svelte/store";
   import { Browser, Events } from "@wailsio/runtime";
   import {
     authBusy,
@@ -13,8 +12,14 @@
     type LibraryAuthStatus,
   } from "../../auth";
   import { removeLibrary } from "../../library";
-  import { clearToast, showToast, toasts } from "../../toast";
+  import { showToast } from "../../toast";
   import { showOverlayToast } from "../../overlay";
+  import {
+    formatUpdateDownloaded,
+    formatUpdateSpeed,
+    linuxManualPackages,
+    updateProgress,
+  } from "../../update";
   import ArrowDown from "phosphor-svelte/lib/ArrowDown";
   import ArrowUp from "phosphor-svelte/lib/ArrowUp";
   import CardsIcon from "phosphor-svelte/lib/CardsIcon";
@@ -79,7 +84,6 @@
   import Picker from "./Picker.svelte";
   import SettingGroup from "./SettingGroup.svelte";
   import SettingRow from "./SettingRow.svelte";
-  import TextField from "./TextField.svelte";
   import Button from "./Button.svelte";
   import VisualOptionCards from "./VisualOptionCards.svelte";
   import OverlayPreviewCard from "./OverlayPreviewCard.svelte";
@@ -258,6 +262,20 @@
       }
     } catch {
       // Cancelled: no setting to write.
+    }
+  }
+
+  async function openLogFileFolder() {
+    try {
+      await PlayerService.OpenLogFileFolder();
+    } catch {
+      showToast({
+        key: "log-folder",
+        kind: "message",
+        stack: true,
+        label: "Could not open the log file folder",
+        icon: WarningCircle,
+      });
     }
   }
 
@@ -694,12 +712,6 @@
     updateError = "";
     try {
       updateStatus = await PlayerService.InstallAvailableUpdate();
-      if (updateStatus?.state === "ready") {
-        const card = get(toasts).find((t) => t.key === "app-update");
-        if (card) {
-          clearToast(card.id);
-        }
-      }
     } catch (e) {
       updateError = errorText(e);
     }
@@ -724,6 +736,75 @@
     }
   }
 
+  let devSimulating = $state(false);
+  async function simulateUpdate(scenario: string) {
+    if (!import.meta.env.DEV || devSimulating) {
+      return;
+    }
+    devSimulating = true;
+    updateError = "";
+    try {
+      updateStatus = await PlayerService.DevSimulateUpdate(scenario);
+    } catch (e) {
+      updateError = errorText(e);
+    } finally {
+      devSimulating = false;
+    }
+  }
+
+  $effect(() => {
+    const state = $updateProgress?.state;
+    if (open && tab === "about" && (state === "done" || state === "error")) {
+      void refreshAbout();
+    }
+  });
+
+  const updateDownloading = $derived(
+    $updateProgress?.state === "running" ||
+      updateStatus?.state === "downloading" ||
+      updateStatus?.state === "verifying" ||
+      updateStatus?.state === "installing",
+  );
+
+  const updateFailed = $derived(
+    !updateDownloading &&
+      Boolean(updateError || updateStatus?.error || updateStatus?.state === "error"),
+  );
+
+  const updatePercent = $derived.by(() => {
+    const p = $updateProgress;
+    if (!p || p.total <= 0) {
+      return null;
+    }
+    return Math.min(100, Math.max(0, Math.round((p.written / p.total) * 100)));
+  });
+
+  const manualReleaseUrl = $derived(
+    updateStatus?.releaseUrl || "https://github.com/dlcuy22/molow/releases/latest",
+  );
+
+  const manualAssetName = $derived(
+    updateStatus?.assetName ||
+      `molow-windows-${updateStatus?.arch || "amd64"}-${updateStatus?.availableVersion || "<version>"}.exe`,
+  );
+
+  const manualWindowsInstallerName = $derived(
+    manualAssetName.endsWith("-installer.exe")
+      ? manualAssetName
+      : manualAssetName.endsWith(".exe")
+        ? `${manualAssetName.slice(0, -4)}-installer.exe`
+        : `molow-windows-${updateStatus?.arch || "amd64"}-${updateStatus?.availableVersion || "<version>"}-installer.exe`,
+  );
+
+  const manualLinuxPkgs = $derived(
+    linuxManualPackages(
+      updateStatus?.installMethod || "",
+      updateStatus?.availableVersion || "",
+      updateStatus?.arch || "amd64",
+      updateStatus?.assetName,
+    ),
+  );
+
   const versionLabel = $derived.by(() => {
     if (!versionInfo) {
       return "";
@@ -745,7 +826,7 @@
       return "Updates are not available in this build.";
     }
     if (updateStatus.error) {
-      return `Last attempt failed: ${updateStatus.error}`;
+      return `Download failed: ${updateStatus.error}`;
     }
     switch (updateStatus.state) {
       case "checking":
@@ -763,7 +844,7 @@
           ? "Update downloaded. Press Install & restart to apply."
           : "Update ready. Restart to apply.";
       case "error":
-        return "The last update attempt failed.";
+        return "Download failed.";
       default: {
         const at = updateStatus.lastCheckedAt;
         if (!at || at.startsWith("0001-01-01")) {
@@ -1442,17 +1523,14 @@
                   <SettingRow
                     id="set-log-location"
                     label="Log file location"
-                    description="Where log file is written. Default is inside app config."
+                    description={logFile || "Where log file is written. Default is inside app config."}
                   >
                     {#snippet control()}
-                      <div class="flex items-end gap-1.5">
-                        <TextField
-                          label={null}
-                          ariaLabel="Log file location"
-                          value={logFile}
-                          placeholder="Default"
+                      <div class="flex items-center gap-1.5">
+                        <Button
+                          label="Open log folder"
                           disabled={!$appSettings.general.logFileEnabled}
-                          onchange={setLogFile}
+                          onclick={openLogFileFolder}
                         />
                         <Button
                           label="Browse"
@@ -2520,13 +2598,19 @@
                   {/snippet}
                 </SettingRow>
 
-                <SettingRow label="Nightly updates" description={updateDescription}>
+                <SettingRow
+                  label="Nightly updates"
+                  description={updateDescription}
+                  descriptionTone={updateFailed ? "danger" : "muted"}
+                >
                   {#snippet control()}
                     {#if !updateStatus}
                       <span class="text-sm text-muted">Loading…</span>
                     {:else if !updateStatus.enabled}
                       <span class="text-sm text-muted">Unavailable</span>
-                    {:else if updateStatus.state === "ready"}
+                    {:else if updateDownloading}
+                      <Button label="Downloading" disabled onclick={() => {}} />
+                    {:else if updateStatus.state === "ready" && !updateStatus.error}
                       {#if updateStatus.installMethod}
                         <Button label="Install & restart" busyLabel="Installing" onclick={restartNow} />
                       {:else}
@@ -2537,13 +2621,103 @@
                         <Button label="Download update" busyLabel="Downloading" onclick={installNow} />
                         <Button label="Skip this version" onclick={skipNow} />
                       </div>
-                    {:else if updateStatus.state === "downloading" || updateStatus.state === "verifying" || updateStatus.state === "installing"}
-                      <Button label="Downloading" disabled onclick={() => {}} />
+                    {:else if updateFailed && updateStatus.availableVersion}
+                      <div class="flex gap-2">
+                        <Button label="Retry download" busyLabel="Downloading" onclick={installNow} />
+                        <Button label="Check now" busyLabel="Checking" onclick={checkNow} />
+                      </div>
                     {:else}
                       <Button label="Check now" busyLabel="Checking" onclick={checkNow} />
                     {/if}
                   {/snippet}
                 </SettingRow>
+
+                {#if updateDownloading}
+                  <div class="px-4 py-2.5">
+                    <div class="flex items-center justify-between gap-2 text-[11px]">
+                      <span class="truncate text-muted">
+                        {$updateProgress?.stage === "simple-ui"
+                          ? "Downloading Simple UI…"
+                          : "Downloading update…"}
+                        {#if updatePercent !== null}
+                          <span class="ml-1 tabular-nums text-fg">{updatePercent}%</span>
+                        {/if}
+                      </span>
+                      <span class="shrink-0 tabular-nums text-fg">
+                        {formatUpdateDownloaded(
+                          $updateProgress?.written ?? 0,
+                          $updateProgress?.total ?? 0,
+                        )}
+                        <span class="mx-1 text-muted">·</span>
+                        {formatUpdateSpeed($updateProgress?.bytesPerSec ?? 0)}
+                      </span>
+                    </div>
+                    <div class="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-track">
+                      {#if updatePercent !== null}
+                        <span
+                          class="block h-full rounded-full bg-accent transition-[width] duration-120 ease-out motion-reduce:transition-none"
+                          style="width: {updatePercent}%"
+                        ></span>
+                      {:else}
+                        <span class="update-progress-indeterminate block h-full w-1/3 rounded-full bg-accent"></span>
+                      {/if}
+                    </div>
+                  </div>
+                {/if}
+
+                {#if updateFailed}
+                  <div class="px-4 py-2.5 text-[11px] leading-relaxed text-muted">
+                    <p class="font-semibold text-fg">Having trouble? Here is how to update it manually:</p>
+                    {#if updateStatus?.platform === "windows"}
+                      <p class="mt-1.5">
+                        Go to
+                        <button
+                          type="button"
+                          class="cursor-pointer font-medium text-accent underline underline-offset-2 hover:opacity-85"
+                          onclick={() => void Browser.OpenURL(manualReleaseUrl)}
+                        >
+                          GitHub Releases
+                        </button>, download
+                        <code class="rounded bg-surface px-1 py-0.5 font-mono text-[10.5px] text-fg">{manualWindowsInstallerName}</code>,
+                        and run it to update automatically.
+                      </p>
+                    {:else if updateStatus?.platform === "linux"}
+                      <p class="mt-1.5">
+                        Go to
+                        <button
+                          type="button"
+                          class="cursor-pointer font-medium text-accent underline underline-offset-2 hover:opacity-85"
+                          onclick={() => void Browser.OpenURL(manualReleaseUrl)}
+                        >
+                          GitHub Releases
+                        </button>
+                        and download the package below, then install it with your package manager:
+                      </p>
+                      <ul class="mt-1.5 flex flex-col gap-1">
+                        {#each manualLinuxPkgs as pkg (pkg.ext)}
+                          <li class="flex flex-wrap items-center gap-1.5">
+                            <span class="font-medium text-fg">{pkg.label}:</span>
+                            <code class="rounded bg-surface px-1 py-0.5 font-mono text-[10.5px] text-fg">{pkg.filename}</code>
+                            <span>then run</span>
+                            <code class="rounded bg-surface px-1 py-0.5 font-mono text-[10.5px] text-fg">{pkg.command}</code>
+                          </li>
+                        {/each}
+                      </ul>
+                    {:else}
+                      <p class="mt-1.5">
+                        Go to
+                        <button
+                          type="button"
+                          class="cursor-pointer font-medium text-accent underline underline-offset-2 hover:opacity-85"
+                          onclick={() => void Browser.OpenURL(manualReleaseUrl)}
+                        >
+                          GitHub Releases
+                        </button>
+                        and download the latest build manually.
+                      </p>
+                    {/if}
+                  </div>
+                {/if}
 
                 <SettingRow
                   label="Check for updates on startup"
@@ -2558,6 +2732,74 @@
                   {/snippet}
                 </SettingRow>
               </SettingGroup>
+
+              {#if import.meta.env.DEV}
+                <SettingGroup id="sec-about-dev" label="Dev update testing" icon={Flask}>
+                  <SettingRow label="Download edge cases" description={null}>
+                    {#snippet control()}
+                      <div class="flex max-w-[380px] flex-wrap justify-end gap-1.5">
+                        <Button
+                          label="Test there is update"
+                          busyLabel="Running"
+                          disabled={devSimulating}
+                          onclick={() => simulateUpdate("update-available")}
+                        />
+                        <Button
+                          label="Test successful download"
+                          busyLabel="Running"
+                          disabled={devSimulating}
+                          onclick={() => simulateUpdate("successful-download")}
+                        />
+                        <Button
+                          label="Test failed download"
+                          busyLabel="Running"
+                          disabled={devSimulating}
+                          onclick={() => simulateUpdate("failed-download")}
+                        />
+                        <Button
+                          label="Test slow internet & fail"
+                          busyLabel="Running"
+                          disabled={devSimulating}
+                          onclick={() => simulateUpdate("slow-fail")}
+                        />
+                        <Button
+                          label="Test slow CDN & timeout"
+                          busyLabel="Running"
+                          disabled={devSimulating}
+                          onclick={() => simulateUpdate("slow-timeout")}
+                        />
+                      </div>
+                    {/snippet}
+                  </SettingRow>
+
+                  <SettingRow label="Manual update tutorial" description={null}>
+                    {#snippet control()}
+                      <div class="flex max-w-[380px] flex-wrap justify-end gap-1.5">
+                        <Button
+                          label="Test failed Windows"
+                          disabled={devSimulating}
+                          onclick={() => simulateUpdate("failed-windows")}
+                        />
+                        <Button
+                          label="Test failed Ubuntu"
+                          disabled={devSimulating}
+                          onclick={() => simulateUpdate("failed-ubuntu")}
+                        />
+                        <Button
+                          label="Test failed Fedora"
+                          disabled={devSimulating}
+                          onclick={() => simulateUpdate("failed-fedora")}
+                        />
+                        <Button
+                          label="Test failed Arch"
+                          disabled={devSimulating}
+                          onclick={() => simulateUpdate("failed-arch")}
+                        />
+                      </div>
+                    {/snippet}
+                  </SettingRow>
+                </SettingGroup>
+              {/if}
             </div>
           {/if}
           </div>
@@ -2690,6 +2932,19 @@ correct" .*/
     border-bottom-right-radius: calc(var(--radius-xl) - 1px);
   }
 
+  .update-progress-indeterminate {
+    animation: update-progress-sweep 1.2s ease-in-out infinite;
+  }
+
+  @keyframes update-progress-sweep {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(300%);
+    }
+  }
+
   @keyframes search-hit-blink {
     0%,
     100% {
@@ -2724,7 +2979,8 @@ correct" .*/
       background-color: color-mix(in srgb, var(--color-accent) 10%, transparent);
     }
 
-    .settings-panel :global([data-scrub-keep]::before) {
+    .settings-panel :global([data-scrub-keep]::before),
+    .update-progress-indeterminate {
       animation: none;
     }
   }

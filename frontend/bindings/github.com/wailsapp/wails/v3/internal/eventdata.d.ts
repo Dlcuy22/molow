@@ -21,6 +21,7 @@ declare module "@wailsio/runtime" {
             "molo:settings": backend$0.AppSettings;
             "molo:spectrum": number[] | null;
             "molo:update-available": backend$0.UpdateAvailableInfo;
+            "molo:update-progress": backend$0.UpdateProgressEvent;
             "molo:window-minimized": boolean;
         }
     }

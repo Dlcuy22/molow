@@ -12,11 +12,13 @@
     id,
     label,
     description = null,
+    descriptionTone = "muted",
     control,
   }: {
     id?: string;
     label: string;
     description?: string | null;
+    descriptionTone?: "muted" | "danger";
     control: Snippet;
   } = $props();
 
@@ -71,7 +73,13 @@
   <div class="min-w-0">
     <p class="text-[13px] font-medium text-fg">{label}</p>
     {#if description}
-      <p class="mt-0.5 text-[11px] leading-relaxed text-muted">{description}</p>
+      <p
+        class="mt-0.5 text-[11px] leading-relaxed"
+        class:text-muted={descriptionTone !== "danger"}
+        class:text-danger={descriptionTone === "danger"}
+      >
+        {description}
+      </p>
     {/if}
   </div>
   <!-- Both columns center, so a row without a note is one line of label and

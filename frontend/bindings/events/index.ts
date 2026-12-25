@@ -54,6 +54,11 @@ export const MoloSpectrum = "molo:spectrum";
 export const MoloUpdateAvailable = "molo:update-available";
 
 /**
+ * Name of the custom event "molo:update-progress".
+ */
+export const MoloUpdateProgress = "molo:update-progress";
+
+/**
  * Name of the custom event "molo:window-minimized".
  */
 export const MoloWindowMinimized = "molo:window-minimized";

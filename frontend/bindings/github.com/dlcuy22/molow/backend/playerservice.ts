@@ -257,6 +257,15 @@ export function DeletePlaylist(libraryID: string, playlistID: string): $Cancella
 }
 
 /**
+ * DevSimulateUpdate drives real local update edge cases from the Settings About
+ * tab during wails3 dev sessions. Production/CI builds (BuildVersion != "")
+ * reject every call.
+ */
+export function DevSimulateUpdate(scenario: string): $CancellablePromise<$models.UpdateStatus> {
+    return $Call.ByID(1349491235, scenario);
+}
+
+/**
  * DiscordStatus reports the integration's state for the settings UI.
  */
 export function DiscordStatus(): $CancellablePromise<$models.DiscordStatus> {
@@ -558,6 +567,14 @@ export function Next(): $CancellablePromise<void> {
 }
 
 /**
+ * OpenAppFolder opens the directory containing the running MoLow executable in
+ * the OS file manager so Windows users can replace the binary manually.
+ */
+export function OpenAppFolder(): $CancellablePromise<void> {
+    return $Call.ByID(4030010040);
+}
+
+/**
  * OpenEffectPresetFolder creates the preset directory if it does not exist and
  * opens it in the platform file manager.
  */
@@ -586,6 +603,14 @@ export function OpenFiles(): $CancellablePromise<void> {
  */
 export function OpenFolder(): $CancellablePromise<void> {
     return $Call.ByID(262547133);
+}
+
+/**
+ * OpenLogFileFolder opens the folder containing the active log file in the
+ * system file manager, creating it first if it does not exist yet.
+ */
+export function OpenLogFileFolder(): $CancellablePromise<void> {
+    return $Call.ByID(667729603);
 }
 
 /**

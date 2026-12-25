@@ -352,6 +352,28 @@ func (s *PlayerService) PickLogFileFolder() (string, error) {
 	return filepath.Join(dir, "molow.log"), nil
 }
 
+// OpenLogFileFolder opens the folder containing the active log file in the
+// system file manager, creating it first if it does not exist yet.
+func (s *PlayerService) OpenLogFileFolder() error {
+	app := application.Get()
+	if app == nil {
+		return fmt.Errorf("no application")
+	}
+	s.appSettingsMu.Lock()
+	path := s.appSettings.General.LogFile
+	s.appSettingsMu.Unlock()
+	p, err := logFilePath(path)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(p)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+
+	return app.Env.OpenFileManager(dir, false)
+}
+
 // LogFileClear reports what ClearLogFile freed: the log file's size when one
 // existed.
 type LogFileClear struct {

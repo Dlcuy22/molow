@@ -9,10 +9,12 @@
   // optional: a label that explains itself leaves it out and the row keeps its
   // single line.
   let {
+    id,
     label,
     description = null,
     control,
   }: {
+    id?: string;
     label: string;
     description?: string | null;
     control: Snippet;
@@ -61,8 +63,9 @@
 </script>
 
 <div
+  {id}
   bind:this={rowEl}
-  class="flex items-center justify-between gap-4 px-4 py-3 transition-colors hover:bg-row-hover"
+  class="flex items-center justify-between gap-4 px-4 py-2 transition-colors hover:bg-row-hover"
   class:cursor-pointer={rowToggleable}
 >
   <div class="min-w-0">

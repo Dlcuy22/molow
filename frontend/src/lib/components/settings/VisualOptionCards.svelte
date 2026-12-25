@@ -9,6 +9,7 @@
   }
 
   let {
+    id,
     ariaLabel,
     value,
     options,
@@ -16,6 +17,7 @@
     preview,
     onchange,
   }: {
+    id?: string;
     ariaLabel: string;
     value: string;
     options: readonly VisualOption[];
@@ -26,7 +28,8 @@
 </script>
 
 <div
-  class="grid gap-2.5 p-3 {columns === 3 ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2'}"
+  {id}
+  class="grid gap-2 p-2 {columns === 3 ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2'}"
   role="radiogroup"
   aria-label={ariaLabel}
 >
@@ -36,7 +39,7 @@
       type="button"
       role="radio"
       aria-checked={selected}
-      class="group flex cursor-pointer flex-col overflow-hidden rounded-lg border text-left transition-[background-color,border-color,transform] duration-120 active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {selected
+      class="group flex cursor-pointer flex-col overflow-hidden rounded-[calc(var(--radius-xl)-8px)] border text-left transition-[background-color,border-color,transform] duration-120 active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {selected
         ? 'border-fg/85 bg-selected/55'
         : 'border-line/60 bg-bg-dark/45 hover:border-muted/60 hover:bg-row-hover'}"
       onclick={() => onchange(opt.value)}

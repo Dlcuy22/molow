@@ -13,30 +13,15 @@ export interface SettingsNavItem {
   label: string;
 }
 
-export interface SettingsNavGroup {
-  label: string;
-  items: SettingsNavItem[];
-}
-
-export const SETTINGS_NAV_GROUPS: SettingsNavGroup[] = [
-  {
-    label: "Core",
-    items: [
-      { id: "general", label: "General" },
-      { id: "appearance", label: "Appearance" },
-      { id: "playback", label: "Playback" },
-      { id: "lyrics", label: "Lyrics" },
-    ],
-  },
-  {
-    label: "Connections & System",
-    items: [
-      { id: "integrations", label: "Integrations" },
-      { id: "stream", label: "Stream & Cache" },
-      { id: "experimental", label: "Experimental" },
-      { id: "about", label: "About" },
-    ],
-  },
+export const SETTINGS_NAV_ITEMS: SettingsNavItem[] = [
+  { id: "general", label: "General" },
+  { id: "appearance", label: "Appearance" },
+  { id: "playback", label: "Playback" },
+  { id: "lyrics", label: "Lyrics" },
+  { id: "integrations", label: "Integrations" },
+  { id: "stream", label: "Stream & Cache" },
+  { id: "experimental", label: "Experimental" },
+  { id: "about", label: "About" },
 ];
 
 export const TAB_LABELS: Record<SettingsTab, string> = {
@@ -74,6 +59,7 @@ export interface SettingsSearchEntry {
   tab: SettingsTab;
   sectionId: string;
   sectionLabel: string;
+  targetId?: string;
 }
 
 export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
@@ -83,6 +69,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "general",
     sectionId: "sec-window",
     sectionLabel: "Window",
+    targetId: "set-close-action",
   },
   {
     title: "When choosing a track from YouTube Music",
@@ -90,6 +77,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "general",
     sectionId: "sec-ytm-behavior",
     sectionLabel: "YouTube Music",
+    targetId: "set-ytm-click",
   },
   {
     title: "Enable log file",
@@ -97,6 +85,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "general",
     sectionId: "sec-logging",
     sectionLabel: "Logging",
+    targetId: "set-log-file-enabled",
   },
   {
     title: "Log level",
@@ -104,6 +93,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "general",
     sectionId: "sec-logging",
     sectionLabel: "Logging",
+    targetId: "set-log-level",
   },
   {
     title: "Log file location",
@@ -111,6 +101,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "general",
     sectionId: "sec-logging",
     sectionLabel: "Logging",
+    targetId: "set-log-location",
   },
   {
     title: "Clear log file",
@@ -118,20 +109,23 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "general",
     sectionId: "sec-logging",
     sectionLabel: "Logging",
+    targetId: "set-log-clear",
   },
   {
-    title: "Album player background",
-    keywords: "gradient image blurred backdrop shader",
+    title: "Fullscreen player background",
+    keywords: "album player gradient image blurred backdrop shader",
     tab: "appearance",
-    sectionId: "sec-album-player",
-    sectionLabel: "Album player",
+    sectionId: "sec-fullscreen",
+    sectionLabel: "Fullscreen player",
+    targetId: "set-bg-generator",
   },
   {
     title: "Use shader",
-    keywords: "warp animated cover webgl",
+    keywords: "album player warp animated cover webgl",
     tab: "appearance",
-    sectionId: "sec-album-player",
-    sectionLabel: "Album player",
+    sectionId: "sec-fullscreen",
+    sectionLabel: "Fullscreen player",
+    targetId: "set-bg-shader",
   },
   {
     title: "Album player visualizer",
@@ -139,6 +133,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "appearance",
     sectionId: "sec-visualizer",
     sectionLabel: "Visualizer",
+    targetId: "set-visualizer-style",
   },
   {
     title: "Visualizer delay",
@@ -146,6 +141,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "appearance",
     sectionId: "sec-visualizer",
     sectionLabel: "Visualizer",
+    targetId: "set-visualizer-delay",
   },
   {
     title: "Play/Pause control style",
@@ -153,6 +149,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "appearance",
     sectionId: "sec-dock",
     sectionLabel: "Dock & Controls",
+    targetId: "set-play-pause-style",
   },
   {
     title: "Dock style",
@@ -160,6 +157,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "appearance",
     sectionId: "sec-dock",
     sectionLabel: "Dock & Controls",
+    targetId: "set-dock-style",
   },
   {
     title: "Dock's progressbar animation",
@@ -167,6 +165,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "appearance",
     sectionId: "sec-dock",
     sectionLabel: "Dock & Controls",
+    targetId: "set-dock-progress",
   },
   {
     title: "Fullscreen player layout & video",
@@ -174,6 +173,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "appearance",
     sectionId: "sec-fullscreen",
     sectionLabel: "Fullscreen player",
+    targetId: "set-no-lyrics",
   },
   {
     title: "Now Playing Overlay",
@@ -181,6 +181,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "appearance",
     sectionId: "sec-overlay",
     sectionLabel: "Overlay",
+    targetId: "set-overlay-enabled",
   },
   {
     title: "Transition & Crossfade",
@@ -188,6 +189,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "playback",
     sectionId: "sec-crossfade",
     sectionLabel: "Transition",
+    targetId: "set-crossfade",
   },
   {
     title: "Volume step & acceleration",
@@ -195,6 +197,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "playback",
     sectionId: "sec-volume",
     sectionLabel: "Volume",
+    targetId: "set-volume-step",
   },
   {
     title: "Pause listening history",
@@ -202,6 +205,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "playback",
     sectionId: "sec-history-effects",
     sectionLabel: "History & Effects",
+    targetId: "set-pause-history",
   },
   {
     title: "Disable level meter in Effects window",
@@ -209,6 +213,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "playback",
     sectionId: "sec-history-effects",
     sectionLabel: "History & Effects",
+    targetId: "set-disable-meter",
   },
   {
     title: "Lyrics provider preset",
@@ -216,6 +221,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "lyrics",
     sectionId: "sec-lyrics-presets",
     sectionLabel: "Presets & Selection",
+    targetId: "set-lyrics-preset",
   },
   {
     title: "Lyrics providers",
@@ -230,6 +236,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "lyrics",
     sectionId: "sec-lyrics-storage",
     sectionLabel: "Storage",
+    targetId: "set-save-lyrics",
   },
   {
     title: "Romanization, karaoke & translation",
@@ -237,6 +244,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "lyrics",
     sectionId: "sec-lyrics-display",
     sectionLabel: "Display & Translation",
+    targetId: "set-auto-romaji",
   },
   {
     title: "Discord Rich Presence",
@@ -244,6 +252,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "integrations",
     sectionId: "sec-discord",
     sectionLabel: "Discord",
+    targetId: "set-discord",
   },
   {
     title: "Connected Libraries",
@@ -258,6 +267,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "stream",
     sectionId: "sec-cache",
     sectionLabel: "Cache",
+    targetId: "set-cache-limit",
   },
   {
     title: "Download progress unit",
@@ -265,6 +275,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "stream",
     sectionId: "sec-cache",
     sectionLabel: "Cache",
+    targetId: "set-download-unit",
   },
   {
     title: "Search YouTube Music anonymously",
@@ -272,6 +283,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "stream",
     sectionId: "sec-ytm-stream",
     sectionLabel: "YouTube Music",
+    targetId: "set-ytm-anon",
   },
   {
     title: "Share plays with YouTube Music",
@@ -279,6 +291,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "stream",
     sectionId: "sec-ytm-stream",
     sectionLabel: "YouTube Music",
+    targetId: "set-ytm-share",
   },
   {
     title: "Search MV for a YouTube Music track",
@@ -286,6 +299,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "experimental",
     sectionId: "sec-experimental",
     sectionLabel: "Experimental",
+    targetId: "set-ytm-mv",
   },
   {
     title: "Immersive theater MV & backdrop",
@@ -293,6 +307,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "experimental",
     sectionId: "sec-experimental",
     sectionLabel: "Experimental",
+    targetId: "set-immersive-mv",
   },
   {
     title: "Version & Nightly updates",
@@ -300,6 +315,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: "about",
     sectionId: "sec-about",
     sectionLabel: "MoLow",
+    targetId: "set-version",
   },
 ];
 

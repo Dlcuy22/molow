@@ -121,7 +121,7 @@
         class="w-full rounded-[4px] border border-line bg-surface px-2 py-1.5 text-xs text-fg transition-colors hover:bg-hover"
         onclick={() => open(projectUrl)}
       >
-        Visit molo
+        Visit molow
       </button>
     </div>
   {/if}

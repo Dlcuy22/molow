@@ -5,6 +5,7 @@
     dockStylePreview,
     backgroundPreview,
     visualizerPreview,
+    noLyricsPreview,
   };
 
   // Waveform heights mirror Mochy-Desktop's transition diagram rhythm, adapted
@@ -16,8 +17,11 @@
 </script>
 
 <script lang="ts">
+  import Heart from "phosphor-svelte/lib/Heart";
   import Pause from "phosphor-svelte/lib/Pause";
   import Play from "phosphor-svelte/lib/Play";
+  import Repeat from "phosphor-svelte/lib/Repeat";
+  import Shuffle from "phosphor-svelte/lib/Shuffle";
   import SkipBack from "phosphor-svelte/lib/SkipBack";
   import SkipForward from "phosphor-svelte/lib/SkipForward";
   import Cover from "../../ui/Cover.svelte";
@@ -292,5 +296,89 @@
         <span class="h-px w-full bg-line/40"></span>
       </div>
     {/if}
+  </div>
+{/snippet}
+
+{#snippet noLyricsPreview(
+  mode: string,
+  selected: boolean,
+  bgMode: string,
+  coverId = "stock",
+  stops: string[] = [],
+)}
+  {@const isCenter = mode === "center"}
+  {@const artId = coverId !== "" && coverId !== "stock" ? coverId : ""}
+  {@const gradBg =
+    stops.length >= 2
+      ? `linear-gradient(180deg, ${stops[0]} 11.66%, ${stops[1]} 75.95%)`
+      : "linear-gradient(180deg, var(--color-selected) 11.66%, var(--color-bg) 75.95%)"}
+  <div
+    class="relative h-[96px] w-full overflow-hidden rounded-[6px]"
+    style="background: {gradBg};"
+  >
+    {#if bgMode === "image" && coverId !== ""}
+      <PlayerBackdrop
+        src={`/art/bg/${encodeURIComponent(coverId)}`}
+        active={false}
+        useShader={false}
+        dim={0.85}
+      />
+      <div
+        class="pointer-events-none absolute inset-0"
+        style="background: linear-gradient(180deg, rgba(0, 0, 0, 0.18) 0%, rgba(0, 0, 0, 0.62) 100%);"
+        aria-hidden="true"
+      ></div>
+    {/if}
+    <div
+      class="absolute top-1/2 z-10 flex w-[48px] -translate-x-1/2 -translate-y-1/2 flex-col {isCenter
+        ? 'left-1/2'
+        : 'left-[25%]'}"
+    >
+      <Cover
+        id={artId}
+        size={48}
+        radius={4}
+        class="shrink-0 border border-fg/12"
+      />
+      <div class="mt-1 flex items-center justify-between gap-1">
+        <div class="flex min-w-0 flex-1 flex-col gap-[2px]">
+          <span class="h-[3px] w-7 rounded-full {selected ? 'bg-fg/95' : 'bg-fg/65'}"></span>
+          <span class="h-[2px] w-4 rounded-full {selected ? 'bg-fg/60' : 'bg-fg/40'}"></span>
+        </div>
+        <Heart
+          size="6"
+          weight="fill"
+          class="shrink-0 {selected ? 'text-fg/90' : 'text-fg/55'}"
+          aria-hidden="true"
+        />
+      </div>
+      <div class="mt-1 h-[1.5px] w-full overflow-hidden rounded-full bg-fg/20">
+        <span class="block h-full w-[22%] rounded-full {selected ? 'bg-fg/95' : 'bg-fg/65'}"></span>
+      </div>
+      <div
+        class="mt-1 flex items-center justify-between px-0.5 {selected
+          ? 'text-fg'
+          : 'text-fg/65'}"
+        aria-hidden="true"
+      >
+        <Shuffle size="6" weight="bold" class="opacity-45" />
+        <SkipBack size="6" weight="fill" />
+        <Pause size="7" weight="fill" />
+        <SkipForward size="6" weight="fill" />
+        <Repeat size="6" weight="bold" class="opacity-45" />
+      </div>
+    </div>
+    <div
+      class="pointer-events-none absolute bottom-1.5 right-2 z-10 flex items-center gap-1 {selected
+        ? 'opacity-60'
+        : 'opacity-35'}"
+      aria-hidden="true"
+    >
+      <span class="size-[2.5px] rounded-full bg-fg"></span>
+      <span class="size-[2.5px] rounded-full bg-fg"></span>
+      <span class="size-[2.5px] rounded-full bg-fg"></span>
+      <span class="size-[2.5px] rounded-full bg-fg"></span>
+      <span class="size-[2.5px] rounded-full bg-fg"></span>
+    </div>
   </div>
 {/snippet}

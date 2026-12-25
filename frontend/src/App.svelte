@@ -1008,6 +1008,7 @@
   const isMac = /mac/i.test(navigator.platform || navigator.userAgent);
   const shortcutLabel = isMac ? "⌘P" : "Ctrl P";
   let settingsOpen = $state(false);
+  let settingsPanel = $state<SettingsPanel | undefined>(undefined);
   let shortcutsOpen = $state(false);
   let playerLyricsOpen = $state(true);
   let playerQueueOpen = $state(false);
@@ -1224,6 +1225,10 @@
       // that actually take the keyboard (the palette, settings) gate it.
       isModalOpen: hasBlockingModalOpen,
       isPaletteOpen: () => paletteOpen,
+      isSettingsOpen: () => settingsOpen,
+      focusSettingsSearch: () => {
+        if (!hasActiveModal()) settingsPanel?.focusSearch();
+      },
       ownsKey: (k) => shouldIgnoreTarget(document.activeElement, k),
       openSettings: () => (settingsOpen = !settingsOpen),
       openShortcuts: () => (shortcutsOpen = !shortcutsOpen),
@@ -1683,6 +1688,7 @@
 />
 
 <SettingsPanel
+  bind:this={settingsPanel}
   open={settingsOpen}
   initialTab={settingsInitialTab}
   livePreview={playerOpen}

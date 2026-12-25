@@ -218,6 +218,8 @@ export function shouldIgnoreTarget(target: EventTarget | null, key?: string): bo
 export interface ShortcutContext {
   isModalOpen(): boolean;
   isPaletteOpen(): boolean;
+  isSettingsOpen?(): boolean;
+  focusSettingsSearch?(): void;
   /** ownsKey reports whether the focused element claims this key for itself:
    *  a text field claims everything, a slider only its arrows. */
   ownsKey(key: string): boolean;
@@ -377,6 +379,11 @@ function handleModalChord(e: KeydownEventLike, ctx: ShortcutContext): boolean {
   }
   if (!e.altKey && key === "f") {
     e.preventDefault();
+    if (ctx.isSettingsOpen?.()) {
+      ctx.focusSettingsSearch?.();
+
+      return true;
+    }
     ctx.openPalette("ytm", false);
 
     return true;

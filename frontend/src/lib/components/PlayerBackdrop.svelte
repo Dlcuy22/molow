@@ -24,6 +24,8 @@
   let canvas: HTMLCanvasElement | undefined = $state();
   let glFailed = $state(false);
   let displaySrc = $state("");
+  let glPainted = $state(false);
+  let canvasSettled = $state(false);
 
   const renderStatic = $derived(!useShader || glFailed);
 
@@ -57,6 +59,7 @@
       blend = prefersReducedMotion ? 1 : Math.min(1, (now - fadeStart) / CROSSFADE_MS);
     }
     gl.draw({ time: animTime, blend, curSlot, dim });
+    glPainted = true;
   }
 
   function shouldAnimate(): boolean {
@@ -150,6 +153,7 @@
       stopLoop();
       gl?.dispose();
       gl = null;
+      glPainted = false;
       return;
     }
 
@@ -187,6 +191,7 @@
       stopLoop();
       gl?.dispose();
       gl = null;
+      glPainted = false;
     };
   });
 
@@ -221,6 +226,22 @@
     img.src = nextSrc;
   });
 
+  // Unmount the static fallback layer once the WebGL canvas has faded in.
+  $effect(() => {
+    if (renderStatic || !glPainted) {
+      canvasSettled = false;
+      return;
+    }
+    if (prefersReducedMotion) {
+      canvasSettled = true;
+      return;
+    }
+    const timer = setTimeout(() => {
+      canvasSettled = true;
+    }, 320);
+    return () => clearTimeout(timer);
+  });
+
   // Start/stop the animation loop as playback or visibility changes.
   $effect(() => {
     void active;
@@ -233,14 +254,39 @@
 </script>
 
 <div bind:this={host} class="pointer-events-none absolute inset-0" aria-hidden="true">
-  {#if renderStatic}
-    {#if displaySrc}
-      <div
-        class="h-full w-full bg-cover bg-center transition-[background-image] duration-700"
-        style={`background-image:url("${displaySrc}");filter:brightness(${dim});`}
-      ></div>
-    {/if}
-  {:else}
-    <canvas bind:this={canvas} class="block h-full w-full"></canvas>
+  {#if displaySrc && (renderStatic || !canvasSettled)}
+    <div
+      class="backdrop-fade-in absolute inset-0 bg-cover bg-center transition-[background-image] duration-700"
+      style={`background-image:url("${displaySrc}");filter:brightness(${dim});`}
+    ></div>
+  {/if}
+  {#if !renderStatic}
+    <canvas
+      bind:this={canvas}
+      class="absolute inset-0 block h-full w-full transition-opacity duration-300 motion-reduce:transition-none {glPainted
+        ? 'opacity-100'
+        : 'opacity-0'}"
+    ></canvas>
   {/if}
 </div>
+
+<style>
+  .backdrop-fade-in {
+    animation: backdrop-fade-in 240ms var(--ease-out) both;
+  }
+
+  @keyframes backdrop-fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .backdrop-fade-in {
+      animation: none;
+    }
+  }
+</style>

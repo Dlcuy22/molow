@@ -12,7 +12,6 @@ import {
   nextClockWakeMs,
   reanchorClock,
   seekTargetMs,
-  wordOpacity,
   wordSweepBackgroundPosition,
 } from "./lyric-clock";
 
@@ -23,11 +22,11 @@ const lines = [
 ];
 
 describe("lyricOffsetFor", () => {
-  it("applies the delay only to petitlyrics sheets", () => {
+  it("applies the global lyric delay across all providers", () => {
     expect(lyricOffsetFor("petitlyrics", -700)).toBe(-700);
     expect(lyricOffsetFor("petitlyrics", 500)).toBe(500);
-    expect(lyricOffsetFor("betterlyrics", -700)).toBe(0);
-    expect(lyricOffsetFor(undefined, -700)).toBe(0);
+    expect(lyricOffsetFor("betterlyrics", -700)).toBe(-700);
+    expect(lyricOffsetFor(undefined, -700)).toBe(-700);
   });
 });
 
@@ -97,16 +96,6 @@ describe("lyricHasMultiAgent", () => {
   it("detects secondary singers while ignoring solo and duet-group tags", () => {
     expect(lyricHasMultiAgent([{ agent: "v1" }, { agent: "v1000" }, { agent: "v2000" }])).toBe(false);
     expect(lyricHasMultiAgent([{ agent: "v1" }, { agent: "v2" }])).toBe(true);
-  });
-});
-
-describe("wordOpacity", () => {
-  it("interpolates from 0.3 to 1 and snaps zero-length words", () => {
-    expect(wordOpacity(900, 1000, 1200)).toBe("0.3");
-    expect(wordOpacity(1000, 1000, 1200)).toBe("0.3");
-    expect(wordOpacity(1100, 1000, 1200)).toBe("0.65");
-    expect(wordOpacity(1200, 1000, 1200)).toBe("1");
-    expect(wordOpacity(1001, 1000, 1000)).toBe("1");
   });
 });
 

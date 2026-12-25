@@ -70,20 +70,20 @@ type PlaybackSettings struct {
 }
 
 // LyricsSettings carries the lyric-provider configuration.
-// PetitLyricsDelayMs is milliseconds, KaraokeStyle is "performance" or "quality".
+// LyricDelayMs is the global lyric timing offset in milliseconds.
 type LyricsSettings struct {
 	ProviderPreset       string          `json:"providerPreset"`
 	ProviderOrder        []string        `json:"providerOrder,omitempty"`
 	SwitchSelectAction   string          `json:"switchSelectAction"`
 	Providers            map[string]bool `json:"providers"`
-	PetitLyricsDelayMs   int             `json:"petitLyricsDelayMs"`
+	LyricDelayMs         int             `json:"lyricDelayMs"`
+	PetitLyricsDelayMs   int             `json:"petitLyricsDelayMs,omitempty"`
 	SaveLocation         string          `json:"saveLocation"`
 	Folder               string          `json:"folder"`
 	AutoRomanization     bool            `json:"autoRomanization"`
 	RomanizationLanguage string          `json:"romanizationLanguage"`
 	AutoSpacing          bool            `json:"autoSpacing"`
 	WordSweep            string          `json:"wordSweep"`
-	KaraokeStyle         string          `json:"karaokeStyle"`
 	TranslationLanguage  string          `json:"translationLanguage"`
 	TranslationProvider  string          `json:"translationProvider"`
 }
@@ -153,7 +153,7 @@ func defaultAppSettings() AppSettings {
 			DisableEffectsLevelMeter:    true,
 			VideoQuality:                "480p",
 			ImmersiveBackdropBlurStyle:  "normal",
-			ImmersiveBackdropResolution: "64",
+			ImmersiveBackdropResolution: "256",
 			ImmersiveBackdropFrameRate:  "30",
 			VolumeStepAcceleration:      true,
 			VolumeStep:                  defaultVolumeStep,
@@ -195,14 +195,13 @@ func defaultLyricsSettings() LyricsSettings {
 		ProviderPreset:       lyrics.PresetBalanced,
 		SwitchSelectAction:   lyricSwitchSelectOnly,
 		Providers:            providers,
-		PetitLyricsDelayMs:   0,
+		LyricDelayMs:         0,
 		SaveLocation:         "lyrics",
 		Folder:               "",
 		AutoRomanization:     false,
 		RomanizationLanguage: lyricRomanizationJP,
 		AutoSpacing:          false,
 		WordSweep:            lyricWordSweepBoth,
-		KaraokeStyle:         "quality",
 		TranslationLanguage:  "en",
 		TranslationProvider:  "auto",
 	}
@@ -449,22 +448,26 @@ func clampVisualizerDelayMs(ms int) int {
 }
 
 const (
-	minPetitLyricsDelayMs = -10000
-	maxPetitLyricsDelayMs = 10000
+	minLyricDelayMs = -10000
+	maxLyricDelayMs = 10000
 )
 
-func clampPetitLyricsDelayMs(ms int) int {
-	return clamp(ms, minPetitLyricsDelayMs, maxPetitLyricsDelayMs)
+func clampLyricDelayMs(ms int) int {
+	return clamp(ms, minLyricDelayMs, maxLyricDelayMs)
 }
 
 // normalizeLyricsSettings drops unknown providers, defaults omitted ones to on,
 // and falls back invalid save, language, or sweep values to def.
 func normalizeLyricsSettings(s LyricsSettings, def LyricsSettings) LyricsSettings {
+	delayMs := s.LyricDelayMs
+	if delayMs == 0 && s.PetitLyricsDelayMs != 0 {
+		delayMs = s.PetitLyricsDelayMs
+	}
 	out := LyricsSettings{
-		Providers:          make(map[string]bool, len(lyrics.ChainProviders)),
-		PetitLyricsDelayMs: clampPetitLyricsDelayMs(s.PetitLyricsDelayMs),
-		AutoRomanization:   s.AutoRomanization,
-		AutoSpacing:        s.AutoSpacing,
+		Providers:        make(map[string]bool, len(lyrics.ChainProviders)),
+		LyricDelayMs:     clampLyricDelayMs(delayMs),
+		AutoRomanization: s.AutoRomanization,
+		AutoSpacing:      s.AutoSpacing,
 	}
 	for _, name := range lyrics.ChainProviders {
 		on, present := s.Providers[name]
@@ -495,12 +498,6 @@ func normalizeLyricsSettings(s LyricsSettings, def LyricsSettings) LyricsSetting
 	out.SaveLocation = oneOf(s.SaveLocation, def.SaveLocation, "lyrics", "beside")
 	out.RomanizationLanguage = oneOf(s.RomanizationLanguage, def.RomanizationLanguage, "jp")
 	out.WordSweep = oneOf(s.WordSweep, def.WordSweep, lyricWordSweepBoth, lyricWordSweepOriginal)
-	switch s.KaraokeStyle {
-	case "performance", "quality":
-		out.KaraokeStyle = s.KaraokeStyle
-	default:
-		out.KaraokeStyle = def.KaraokeStyle
-	}
 	if lang := strings.TrimSpace(s.TranslationLanguage); lang != "" {
 		out.TranslationLanguage = lang
 	} else {

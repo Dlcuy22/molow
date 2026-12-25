@@ -43,7 +43,6 @@ import { showShuffleToast } from "../lib/shuffle";
     nextClockWakeMs,
     reanchorClock,
     seekTargetMs,
-    wordOpacity,
     wordSweepBackgroundPosition,
   } from "../lib/lyric-clock";
   import { sweepSegments } from "../lib/word-sweep";
@@ -629,7 +628,7 @@ import { showShuffleToast } from "../lib/shuffle";
   });
 
   const lyricOffsetMs = $derived(
-    lyricOffsetFor(displayedLyrics?.provider, $appSettings.playback.lyrics.petitLyricsDelayMs),
+    lyricOffsetFor(displayedLyrics?.provider, $appSettings.playback.lyrics.lyricDelayMs),
   );
 
   // Cap word-sweep DOM writes to ~30 fps and sleep rAF between words/lines so
@@ -641,7 +640,6 @@ import { showShuffleToast } from "../lib/shuffle";
     startMs: number;
     endMs: number;
     rtl: boolean;
-    lastOpacity: string;
     lastMaskPos: string;
   };
 
@@ -660,37 +658,18 @@ import { showShuffleToast } from "../lib/shuffle";
       ? clockBase + (performance.now() - clockAt)
       : clockBase;
 
-  function applyWordStyle(entry: WordEntry, t: number, quality: boolean) {
-    if (quality) {
-      if (entry.lastOpacity !== "") {
-        entry.lastOpacity = "";
-        entry.el.style.opacity = "";
-      }
-      const pos = wordSweepBackgroundPosition(t, entry.startMs, entry.endMs, entry.rtl);
-      if (pos !== entry.lastMaskPos) {
-        entry.lastMaskPos = pos;
-        entry.el.style.maskPosition = pos;
-        entry.el.style.webkitMaskPosition = pos;
-      }
-      return;
-    }
-
-    if (entry.lastMaskPos !== "") {
-      entry.lastMaskPos = "";
-      entry.el.style.maskPosition = "";
-      entry.el.style.webkitMaskPosition = "";
-    }
-    const op = wordOpacity(t, entry.startMs, entry.endMs);
-    if (op !== entry.lastOpacity) {
-      entry.lastOpacity = op;
-      entry.el.style.opacity = op;
+  function applyWordStyle(entry: WordEntry, t: number) {
+    const pos = wordSweepBackgroundPosition(t, entry.startMs, entry.endMs, entry.rtl);
+    if (pos !== entry.lastMaskPos) {
+      entry.lastMaskPos = pos;
+      entry.el.style.maskPosition = pos;
+      entry.el.style.webkitMaskPosition = pos;
     }
   }
 
   function paintWords(t: number) {
-    const quality = qualityKaraoke;
     for (const entry of activeWords) {
-      applyWordStyle(entry, t, quality);
+      applyWordStyle(entry, t);
     }
   }
 
@@ -700,20 +679,18 @@ import { showShuffleToast } from "../lib/shuffle";
       startMs: word.startMs,
       endMs: word.endMs,
       rtl: isRTLText(word.text),
-      lastOpacity: "",
       lastMaskPos: "",
     };
     activeWords.add(entry);
-    applyWordStyle(entry, clockNow() - lyricOffsetMs, qualityKaraoke);
+    applyWordStyle(entry, clockNow() - lyricOffsetMs);
 
     return {
       update(next: LyricWord) {
         entry.startMs = next.startMs;
         entry.endMs = next.endMs;
         entry.rtl = isRTLText(next.text);
-        entry.lastOpacity = "";
         entry.lastMaskPos = "";
-        applyWordStyle(entry, clockNow() - lyricOffsetMs, qualityKaraoke);
+        applyWordStyle(entry, clockNow() - lyricOffsetMs);
       },
       destroy() {
         activeWords.delete(entry);
@@ -738,7 +715,7 @@ import { showShuffleToast } from "../lib/shuffle";
     if (idx !== active) {
       active = idx;
     }
-    if (qualityKaraoke && lines[idx]?.text === instrumentalMark) {
+    if (lines[idx]?.text === instrumentalMark) {
       clockTime = t;
     }
     if (forcePaint) {
@@ -758,7 +735,7 @@ import { showShuffleToast } from "../lib/shuffle";
     if (wake === null) {
       return;
     }
-    if (wake > 0 && qualityKaraoke && lines[idx]?.text === instrumentalMark) {
+    if (wake > 0 && lines[idx]?.text === instrumentalMark) {
       const cur = lines[idx];
       const gapEnd = lines.slice(idx + 1).find((l) => l.timeMs >= 0 && l.text.trim() !== instrumentalMark && l.text.trim() !== "")?.timeMs ?? -1;
       if (gapEnd > cur.timeMs) {
@@ -823,7 +800,6 @@ import { showShuffleToast } from "../lib/shuffle";
     void lines;
     void lyricOffsetMs;
     void showSpinner;
-    void qualityKaraoke;
     untrack(() => {
       const { t, idx } = syncClock(false, true);
       scheduleClock(t, idx);
@@ -867,9 +843,8 @@ import { showShuffleToast } from "../lib/shuffle";
   };
 
   const sweepBoth = $derived($appSettings.playback.lyrics.wordSweep !== "original");
-  const qualityKaraoke = $derived($appSettings.playback.lyrics.karaokeStyle === "quality");
   const instrumentalProgress = $derived(
-    qualityKaraoke && lines[active]?.text === instrumentalMark
+    lines[active]?.text === instrumentalMark
       ? instrumentalNoteProgress(lines, active, clockTime, instrumentalMark)
       : 0,
   );
@@ -1310,8 +1285,7 @@ import { showShuffleToast } from "../lib/shuffle";
         {#if segment.word}
           <span
             class="lyric-word"
-            class:lyric-word-quality={qualityKaraoke}
-            class:lyric-word-rtl={qualityKaraoke && isRTLText(segment.text)}
+            class:lyric-word-rtl={isRTLText(segment.text)}
             use:trackWord={segment.word}
           >{segment.text}</span>
         {:else}{segment.text}{/if}
@@ -1784,7 +1758,7 @@ import { showShuffleToast } from "../lib/shuffle";
                 >
                   {#if line.text === instrumentalMark}
                     <span class="inline-flex items-center gap-[2px]" aria-hidden="true">
-                      {#if qualityKaraoke && i === active}
+                      {#if i === active}
                         {#each [0.05, 0.33, 0.66] as threshold (threshold)}
                           <span
                             class="inline-flex transition-[opacity,transform] duration-300 ease-out"
@@ -2111,11 +2085,6 @@ import { showShuffleToast } from "../lib/shuffle";
   }
 
   .lyric-word {
-    opacity: 0.3;
-  }
-
-  .lyric-word-quality {
-    opacity: 1;
     -webkit-mask-image: linear-gradient(
       to right,
       #000,
@@ -2160,7 +2129,7 @@ import { showShuffleToast } from "../lib/shuffle";
   /* CSS mask-image clips each span to its border box, slicing off the right
    * overhang of italic glyphs (romaji). Expanding the mask box with matching
    * negative inline margins preserves glyph overhang with zero layout shift. */
-  .italic .lyric-word-quality {
+  .italic .lyric-word {
     padding-block: 0.04em;
     padding-inline: 0.08em 0.22em;
     margin-inline: -0.08em -0.22em;

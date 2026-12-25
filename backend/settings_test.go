@@ -831,11 +831,11 @@ func TestLyricsProviderPresetDefaultsAndNormalization(t *testing.T) {
 	}
 }
 
-func TestPetitLyricsDelayClampsAndPersists(t *testing.T) {
+func TestLyricDelayClampsAndPersists(t *testing.T) {
 	isolateConfig(t)
 
-	if got := defaultAppSettings().Playback.Lyrics.PetitLyricsDelayMs; got != 0 {
-		t.Fatalf("default petitLyricsDelayMs = %d, want 0", got)
+	if got := defaultAppSettings().Playback.Lyrics.LyricDelayMs; got != 0 {
+		t.Fatalf("default lyricDelayMs = %d, want 0", got)
 	}
 
 	svc := newPlayerService()
@@ -853,18 +853,28 @@ func TestPetitLyricsDelayClampsAndPersists(t *testing.T) {
 	}
 	for _, tc := range cases {
 		next := defaultAppSettings()
-		next.Playback.Lyrics.PetitLyricsDelayMs = tc.in
+		next.Playback.Lyrics.LyricDelayMs = tc.in
 		saved, err := svc.SetAppSettings(next)
 		if err != nil {
 			t.Fatalf("SetAppSettings(%d): %v", tc.in, err)
 		}
-		if saved.Playback.Lyrics.PetitLyricsDelayMs != tc.want {
-			t.Fatalf("saved(%d) = %d, want %d", tc.in, saved.Playback.Lyrics.PetitLyricsDelayMs, tc.want)
+		if saved.Playback.Lyrics.LyricDelayMs != tc.want {
+			t.Fatalf("saved(%d) = %d, want %d", tc.in, saved.Playback.Lyrics.LyricDelayMs, tc.want)
 		}
-		loaded := loadAppSettings(quietLog, "loaded").Playback.Lyrics.PetitLyricsDelayMs
+		loaded := loadAppSettings(quietLog, "loaded").Playback.Lyrics.LyricDelayMs
 		if loaded != tc.want {
 			t.Fatalf("loaded(%d) = %d, want %d", tc.in, loaded, tc.want)
 		}
+	}
+
+	legacy := defaultAppSettings()
+	legacy.Playback.Lyrics.PetitLyricsDelayMs = -700
+	saved, err := svc.SetAppSettings(legacy)
+	if err != nil {
+		t.Fatalf("SetAppSettings legacy: %v", err)
+	}
+	if saved.Playback.Lyrics.LyricDelayMs != -700 || saved.Playback.Lyrics.PetitLyricsDelayMs != 0 {
+		t.Fatalf("legacy migration = %+v, want lyricDelayMs=-700 and petitLyricsDelayMs=0", saved.Playback.Lyrics)
 	}
 }
 

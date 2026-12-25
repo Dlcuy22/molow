@@ -584,6 +584,21 @@ func (s *PlayerService) PickLyricsFolder() (string, error) {
 	return dir, nil
 }
 
+// OpenLyricsFolder opens the active YouTube Music lyric cache folder in the
+// system file manager, creating it first if it does not exist yet.
+func (s *PlayerService) OpenLyricsFolder() error {
+	app := application.Get()
+	if app == nil {
+		return fmt.Errorf("no application")
+	}
+	dir := s.lyricsDir()
+	if dir == "" {
+		return fmt.Errorf("lyrics folder unavailable")
+	}
+
+	return app.Env.OpenFileManager(dir, false)
+}
+
 // LyricsCacheClear reports what ClearLyricsCache removed: the sidecar count
 // and their total size in bytes.
 type LyricsCacheClear struct {

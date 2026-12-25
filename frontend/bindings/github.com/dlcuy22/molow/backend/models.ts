@@ -307,21 +307,21 @@ export interface LyricsProviderCandidate {
 
 /**
  * LyricsSettings carries the lyric-provider configuration.
- * PetitLyricsDelayMs is milliseconds, KaraokeStyle is "performance" or "quality".
+ * LyricDelayMs is the global lyric timing offset in milliseconds.
  */
 export interface LyricsSettings {
     "providerPreset": string;
     "providerOrder"?: string[] | null;
     "switchSelectAction": string;
     "providers": { [_ in string]?: boolean } | null;
-    "petitLyricsDelayMs": number;
+    "lyricDelayMs": number;
+    "petitLyricsDelayMs"?: number;
     "saveLocation": string;
     "folder": string;
     "autoRomanization": boolean;
     "romanizationLanguage": string;
     "autoSpacing": boolean;
     "wordSweep": string;
-    "karaokeStyle": string;
     "translationLanguage": string;
     "translationProvider": string;
 }

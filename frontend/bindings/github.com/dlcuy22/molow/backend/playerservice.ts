@@ -589,6 +589,14 @@ export function OpenFolder(): $CancellablePromise<void> {
 }
 
 /**
+ * OpenLyricsFolder opens the active YouTube Music lyric cache folder in the
+ * system file manager, creating it first if it does not exist yet.
+ */
+export function OpenLyricsFolder(): $CancellablePromise<void> {
+    return $Call.ByID(2397145085);
+}
+
+/**
  * OpenSimpleUI spawns the lightweight player subprocess over a local
  * authenticated HTTP/WebSocket bridge and closes the main WebView window.
  */

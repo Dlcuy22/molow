@@ -22,15 +22,15 @@ export function reanchorClock(
 }
 
 /**
- * lyricOffsetFor returns the active timing offset in milliseconds for a lyric
- * sheet. Negative values shift late lyrics earlier; positive values delay early
- * ones. Only PetitLyrics sheets use the PetitLyrics delay setting.
+ * lyricOffsetFor returns the active global timing offset in milliseconds for a
+ * lyric sheet. Negative values shift late lyrics earlier; positive values delay
+ * early ones.
  */
 export function lyricOffsetFor(
   provider: string | undefined,
-  petitLyricsDelayMs: number | undefined,
+  lyricDelayMs: number | undefined,
 ): number {
-  return provider === "petitlyrics" ? (petitLyricsDelayMs ?? 0) : 0;
+  return provider ? (lyricDelayMs ?? 0) : (lyricDelayMs ?? 0);
 }
 
 /**
@@ -67,22 +67,6 @@ export function activeLineAt(
 /** seekTargetMs converts a lyric line timestamp to the track seek position. */
 export function seekTargetMs(lineTimeMs: number, offsetMs: number): number {
   return Math.max(0, lineTimeMs + offsetMs);
-}
-
-/**
- * wordOpacity maps lyric clock t onto the 0.3..1.0 sweep opacity of one word.
- * Returns a rounded string so callers can skip redundant DOM style writes.
- */
-export function wordOpacity(t: number, startMs: number, endMs: number): string {
-  if (t <= startMs) {
-    return "0.3";
-  }
-  if (t >= endMs || endMs <= startMs) {
-    return "1";
-  }
-  const op = 0.3 + ((t - startMs) * 0.7) / (endMs - startMs);
-
-  return op >= 0.995 ? "1" : op.toFixed(2);
 }
 
 const RTL_RE = /[\u0591-\u07FF\u200F\u202B\u202E\uFB1D-\uFDFD\uFE70-\uFEFC]/;

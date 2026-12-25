@@ -15,9 +15,12 @@
   import { removeLibrary } from "../../library";
   import { clearToast, showToast, toasts } from "../../toast";
   import { showOverlayToast } from "../../overlay";
+  import ArrowDown from "phosphor-svelte/lib/ArrowDown";
+  import ArrowUp from "phosphor-svelte/lib/ArrowUp";
   import CardsIcon from "phosphor-svelte/lib/CardsIcon";
   import Check from "phosphor-svelte/lib/Check";
   import Database from "phosphor-svelte/lib/Database";
+  import DotsSixVerticalIcon from "phosphor-svelte/lib/DotsSixVerticalIcon";
   import Flask from "phosphor-svelte/lib/Flask";
   import HardDrives from "phosphor-svelte/lib/HardDrives";
   import Info from "phosphor-svelte/lib/Info";
@@ -53,12 +56,24 @@
     homePage,
     libraryPage,
     loadAccents,
+    resolveLyricsProviderOrder,
     resolveLyricsProviderPreset,
+    setLyricsProviderOrder,
   } from "../../library";
+  import { lyricProviderInfo } from "../../lyric-clock";
   import { visualizerBars } from "../../visualizer";
   import DiscordCard from "../DiscordCard.svelte";
   import { dialogOut, scrimOut } from "../../motion";
+  import { acquireGrabCursor } from "../../ui/grab-cursor";
   import ScrollBar from "../../ui/ScrollBar.svelte";
+  import { SmoothScroll } from "../../ui/smooth-scroll";
+  import {
+    beginSlotDrag,
+    moveItem,
+    reorderFlip,
+    stepSlotDrag,
+    type VerticalDragSession,
+  } from "../../ui/vertical-reorder";
   import Switch from "./Switch.svelte";
   import Slider from "./Slider.svelte";
   import Picker from "./Picker.svelte";
@@ -117,7 +132,16 @@
   let tab = $state<SettingsTab>("general");
   let searchQuery = $state("");
   let scrollEl = $state<HTMLDivElement | null>(null);
+  let smoothInnerEl = $state<HTMLDivElement | null>(null);
+  const smoothScroll = new SmoothScroll();
   let sidebarScrollEl = $state<HTMLDivElement | null>(null);
+
+  $effect(() => {
+    const el = scrollEl;
+    if (!el) return;
+    smoothScroll.attach(el, smoothInnerEl);
+    return () => smoothScroll.destroy();
+  });
   let panelEl = $state<HTMLDivElement | null>(null);
   let searchInputEl = $state<HTMLInputElement | null>(null);
 
@@ -307,6 +331,7 @@
       panelEl?.focus();
     } else if (!open && wasOpen) {
       clearSearchHighlight();
+      stopProviderDrag(false);
     }
     wasOpen = open;
   });
@@ -515,6 +540,20 @@
       }
     } catch {
       // Cancelled: no setting to write.
+    }
+  }
+
+  async function openLyricsCacheFolder() {
+    try {
+      await PlayerService.OpenLyricsFolder();
+    } catch {
+      showToast({
+        key: "lyrics-folder",
+        kind: "message",
+        stack: true,
+        label: "Could not open the lyrics cache folder",
+        icon: WarningCircle,
+      });
     }
   }
 
@@ -762,21 +801,121 @@
   }
 
   const providers = $derived($appSettings.playback.lyrics.providers ?? {});
-  const petitLyricsOn = $derived(providers.petitlyrics ?? true);
   const providerPreset = $derived(resolveLyricsProviderPreset($appSettings.playback.lyrics));
   const switchSelectAction = $derived(
     $appSettings.playback.lyrics.switchSelectAction === "promote" ? "promote" : "select",
   );
-  const petitLyricsDelayMs = $derived($appSettings.playback.lyrics.petitLyricsDelayMs ?? 0);
+  const lyricDelayMs = $derived($appSettings.playback.lyrics.lyricDelayMs ?? 0);
+
+  let providerChain = $state<string[]>(resolveLyricsProviderOrder($appSettings.playback.lyrics));
+  let providerListEl = $state<HTMLUListElement | null>(null);
+  let draggingProvider = $state<string | null>(null);
+  let providerDragTranslateY = $state(0);
+  let providerDragSession: (VerticalDragSession & { initialOrder: string[] }) | null = null;
+
+  $effect(() => {
+    const nextOrder = resolveLyricsProviderOrder($appSettings.playback.lyrics);
+    if (draggingProvider === null) {
+      providerChain = nextOrder;
+    }
+  });
+
+  $effect(() => {
+    if (draggingProvider !== null) {
+      return acquireGrabCursor();
+    }
+  });
+
+  function providerRowFlip(node: Element, animation: { from: DOMRect; to: DOMRect }) {
+    return reorderFlip(node, animation, true);
+  }
+
+  function moveProviderRow(fromIdx: number, toIdx: number) {
+    if (toIdx < 0 || toIdx >= providerChain.length || fromIdx === toIdx) {
+      return;
+    }
+    const next = moveItem(providerChain, fromIdx, toIdx);
+    providerChain = next;
+    void setLyricsProviderOrder(next);
+  }
+
+  function startProviderDrag(e: PointerEvent, provider: string) {
+    if (e.button !== 0 || !providerListEl) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    smoothScroll.stop();
+
+    const startIndex = providerChain.indexOf(provider);
+    const session = beginSlotDrag(
+      providerListEl,
+      ":scope > li[data-provider]",
+      provider,
+      e.clientY,
+      startIndex,
+      "provider",
+    );
+    if (!session) {
+      return;
+    }
+
+    providerDragSession = {
+      ...session,
+      initialOrder: [...providerChain],
+    };
+    draggingProvider = provider;
+    providerDragTranslateY = 0;
+  }
+
+  function onProviderPointerMove(e: PointerEvent) {
+    if (!providerDragSession || draggingProvider === null) {
+      return;
+    }
+    const currentIdx = providerChain.indexOf(draggingProvider);
+    if (currentIdx < 0) {
+      return;
+    }
+    const { targetIdx, translateY } = stepSlotDrag(providerDragSession, currentIdx, e.clientY);
+    if (targetIdx !== currentIdx) {
+      providerChain = moveItem(providerChain, currentIdx, targetIdx);
+    }
+    providerDragTranslateY = translateY;
+  }
+
+  function stopProviderDrag(persist = true) {
+    if (!providerDragSession) {
+      return;
+    }
+    const nextOrder = [...providerChain];
+    const changed = nextOrder.some((provider, i) => provider !== providerDragSession!.initialOrder[i]);
+    providerDragSession = null;
+    draggingProvider = null;
+    providerDragTranslateY = 0;
+
+    if (persist && changed) {
+      void setLyricsProviderOrder(nextOrder);
+    }
+  }
+
+  function onProviderHandleKey(e: KeyboardEvent, index: number) {
+    let targetIdx = -1;
+    if (e.key === "ArrowUp" && index > 0) {
+      targetIdx = index - 1;
+    } else if (e.key === "ArrowDown" && index < providerChain.length - 1) {
+      targetIdx = index + 1;
+    }
+    if (targetIdx < 0) {
+      return;
+    }
+    e.preventDefault();
+    moveProviderRow(index, targetIdx);
+  }
   const saveLocation = $derived($appSettings.playback.lyrics.saveLocation);
   const lyricsFolder = $derived($appSettings.playback.lyrics.folder);
   const autoRomanization = $derived($appSettings.playback.lyrics.autoRomanization);
-  const romanizationLanguage = $derived($appSettings.playback.lyrics.romanizationLanguage);
   const autoSpacing = $derived($appSettings.playback.lyrics.autoSpacing);
   const wordSweep = $derived($appSettings.playback.lyrics.wordSweep);
-  const karaokeStyle = $derived(
-    $appSettings.playback.lyrics.karaokeStyle === "quality" ? "quality" : "performance",
-  );
   const translationLanguage = $derived(
     $appSettings.playback.lyrics.translationLanguage || "en",
   );
@@ -991,6 +1130,7 @@
 
   async function jumpToHit(hit: SettingsSearchEntry) {
     clearSearchHighlight();
+    smoothScroll.stop();
     tab = hit.tab;
     searchQuery = "";
     await tick();
@@ -1000,6 +1140,7 @@
       scrollEl?.querySelector<HTMLElement>(`#${hit.sectionId}`);
     if (target) {
       target.scrollIntoView({ block: "center" });
+      smoothScroll.stop();
       void target.offsetWidth;
       target.setAttribute("data-search-hit", "true");
       highlightTargetEl = target;
@@ -1013,8 +1154,9 @@
 
   function selectTab(next: SettingsTab) {
     clearSearchHighlight();
+    stopProviderDrag(false);
     tab = next;
-    scrollEl?.scrollTo({ top: 0 });
+    smoothScroll.restore(0);
   }
 
   let scrubTarget = $state<string | null>(null);
@@ -1053,6 +1195,13 @@
     }
   }
 </script>
+
+<svelte:window
+  onpointermove={onProviderPointerMove}
+  onpointerup={() => stopProviderDrag(true)}
+  onpointercancel={() => stopProviderDrag(true)}
+  onblur={() => stopProviderDrag(true)}
+/>
 
 {#if open}
   <div
@@ -1201,13 +1350,19 @@
           </button>
         </div>
 
-        <div class="relative flex min-h-0 flex-1 flex-col">
+        <div
+          class="relative flex min-h-0 flex-1 flex-col"
+          role="presentation"
+          onpointerdown={() => smoothScroll.stop()}
+          ontouchstart={() => smoothScroll.stop()}
+        >
           <div
             id="settings-panel-body"
             bind:this={scrollEl}
             class="scroll-none min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-1"
             role="tabpanel"
           >
+          <div bind:this={smoothInnerEl} class="w-full will-change-transform">
           {#if tab === "general"}
             <div class="scrub-groups flex flex-col gap-5">
               <SettingGroup id="sec-window" label="Window" icon={Monitor}>
@@ -1821,7 +1976,7 @@
             </div>
           {:else if tab === "lyrics"}
             <div class="scrub-groups flex flex-col gap-5">
-              <SettingGroup id="sec-lyrics-presets" label="Presets & Selection" icon={Quotes}>
+              <SettingGroup id="sec-lyrics-providers" label="Providers" icon={MusicNotes}>
                 <SettingRow id="set-lyrics-preset" label="Lyrics provider preset" description={null}>
                   {#snippet control()}
                     <div class="max-w-[300px]">
@@ -1857,79 +2012,89 @@
                     </div>
                   {/snippet}
                 </SettingRow>
-              </SettingGroup>
 
-              <SettingGroup id="sec-lyrics-providers" label="Providers" icon={MusicNotes}>
-                <SettingRow label="Unison" description="Syllable-synced, multi-agent">
-                  {#snippet control()}
-                    <Switch checked={providers.unison ?? true} label="Unison" onchange={(on) => toggleProvider("unison", on)} />
-                  {/snippet}
-                </SettingRow>
+                <ul bind:this={providerListEl} class="divide-y divide-line/40" aria-label="Lyrics providers">
+                  {#each providerChain as provider, index (provider)}
+                    {@const displayName = lyricProviderInfo(provider)?.name ?? provider}
+                    {@const isDragging = draggingProvider === provider}
+                    <li
+                      animate:providerRowFlip
+                      data-provider={provider}
+                      data-dragging={isDragging ? "true" : undefined}
+                      class="relative flex items-center justify-between gap-4 px-4 py-2 transition-colors {isDragging
+                        ? 'z-10 bg-selected/65'
+                        : 'hover:bg-row-hover'}"
+                      style={isDragging ? `transform: translate3d(0, ${providerDragTranslateY}px, 0)` : undefined}
+                    >
+                      <div class="flex min-w-0 items-center gap-2">
+                        <button
+                          type="button"
+                          class="grid size-5 shrink-0 touch-none place-items-center rounded text-muted/65 transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {isDragging
+                            ? 'cursor-grabbing text-fg'
+                            : 'cursor-grab'}"
+                          aria-label="Drag to reorder {displayName}, position {index + 1} of {providerChain.length}. Use ArrowUp and ArrowDown to move."
+                          title="Drag to reorder"
+                          onpointerdown={(e) => startProviderDrag(e, provider)}
+                          onkeydown={(e) => onProviderHandleKey(e, index)}
+                        >
+                          <DotsSixVerticalIcon size={14} weight="bold" aria-hidden="true" />
+                        </button>
+                        <span class="truncate text-[13px] font-medium text-fg">
+                          {displayName}
+                        </span>
+                      </div>
 
-                <SettingRow label="BetterLyrics" description="Word or line timing from a YouTube-anchored search.">
-                  {#snippet control()}
-                    <Switch checked={providers.betterlyrics ?? true} label="BetterLyrics" onchange={(on) => toggleProvider("betterlyrics", on)} />
-                  {/snippet}
-                </SettingRow>
-
-                <SettingRow label="LyricsPlus" description="Word or line synced">
-                  {#snippet control()}
-                    <Switch checked={providers.lyricsplus ?? true} label="LyricsPlus" onchange={(on) => toggleProvider("lyricsplus", on)} />
-                  {/snippet}
-                </SettingRow>
-
-                <SettingRow label="PetitLyrics" description="Word-synced">
-                  {#snippet control()}
-                    <Switch checked={petitLyricsOn} label="PetitLyrics" onchange={(on) => toggleProvider("petitlyrics", on)} />
-                  {/snippet}
-                </SettingRow>
+                      <div class="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          class="grid size-7 shrink-0 cursor-pointer place-items-center rounded-md border border-line/60 bg-surface/75 text-muted transition-[background-color,color,transform] duration-120 hover:border-muted/70 hover:bg-hover hover:text-fg active:scale-[0.95] disabled:cursor-default disabled:opacity-30 disabled:hover:border-line/60 disabled:hover:bg-surface/75 disabled:hover:text-muted disabled:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                          disabled={index === 0}
+                          aria-label="Move {displayName} up"
+                          title="Move up"
+                          onclick={() => moveProviderRow(index, index - 1)}
+                        >
+                          <ArrowUp size={13} weight="bold" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          class="grid size-7 shrink-0 cursor-pointer place-items-center rounded-md border border-line/60 bg-surface/75 text-muted transition-[background-color,color,transform] duration-120 hover:border-muted/70 hover:bg-hover hover:text-fg active:scale-[0.95] disabled:cursor-default disabled:opacity-30 disabled:hover:border-line/60 disabled:hover:bg-surface/75 disabled:hover:text-muted disabled:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                          disabled={index === providerChain.length - 1}
+                          aria-label="Move {displayName} down"
+                          title="Move down"
+                          onclick={() => moveProviderRow(index, index + 1)}
+                        >
+                          <ArrowDown size={13} weight="bold" aria-hidden="true" />
+                        </button>
+                        <div class="pl-1">
+                          <Switch
+                            checked={providers[provider] ?? true}
+                            label={displayName}
+                            onchange={(on) => toggleProvider(provider, on)}
+                          />
+                        </div>
+                      </div>
+                    </li>
+                  {/each}
+                </ul>
 
                 <div
-                  class:opacity-40={!petitLyricsOn}
-                  data-scrub-keep={scrubTarget === "petitlyrics-delay" ? "" : undefined}
+                  id="set-lyric-delay"
+                  class="px-4 py-2"
+                  data-scrub-keep={scrubTarget === "lyric-delay" ? "" : undefined}
                 >
-                  <SettingRow
-                    label="PetitLyrics delay"
-                    description="Adjust if the lyric is late vice versa"
-                  >
-                    {#snippet control()}
-                      <div class="w-48 self-center">
-                        <Slider
-                          label={null}
-                          ariaLabel="PetitLyrics delay"
-                          value={petitLyricsDelayMs}
-                          min={-10000}
-                          max={10000}
-                          step={50}
-                          unit="ms"
-                          disabled={!petitLyricsOn}
-                          format={formatLyricDelay}
-                          onchange={(ms) => setLyrics({ petitLyricsDelayMs: ms })}
-                          onscrubstart={() => startScrub("petitlyrics-delay")}
-                          onscrubend={() => endScrub("petitlyrics-delay")}
-                        />
-                      </div>
-                    {/snippet}
-                  </SettingRow>
+                  <Slider
+                    label="Lyric timing"
+                    value={lyricDelayMs}
+                    min={-10000}
+                    max={10000}
+                    step={50}
+                    unit="ms"
+                    format={formatLyricDelay}
+                    onchange={(ms) => setLyrics({ lyricDelayMs: ms })}
+                    onscrubstart={() => startScrub("lyric-delay")}
+                    onscrubend={() => endScrub("lyric-delay")}
+                  />
                 </div>
-
-                <SettingRow label="KuGou" description="Line-synced">
-                  {#snippet control()}
-                    <Switch checked={providers.kugou ?? true} label="KuGou" onchange={(on) => toggleProvider("kugou", on)} />
-                  {/snippet}
-                </SettingRow>
-
-                <SettingRow label="LrcLib" description="Line-synced">
-                  {#snippet control()}
-                    <Switch checked={providers.lrclib ?? true} label="LrcLib" onchange={(on) => toggleProvider("lrclib", on)} />
-                  {/snippet}
-                </SettingRow>
-
-                <SettingRow label="Native" description="Lyrics returned by source like YTM and Navidrome">
-                  {#snippet control()}
-                    <Switch checked={providers.native ?? true} label="Native" onchange={(on) => toggleProvider("native", on)} />
-                  {/snippet}
-                </SettingRow>
               </SettingGroup>
 
               <SettingGroup id="sec-lyrics-storage" label="Storage" icon={HardDrives}>
@@ -1957,17 +2122,11 @@
 
                 <SettingRow
                   label="YouTube Music lyrics folder"
-                  description="Where streamed tracks cache their lyric."
+                  description={lyricsFolder || "Where streamed tracks cache their lyric."}
                 >
                   {#snippet control()}
-                    <div class="flex items-end gap-1.5">
-                      <TextField
-                        label={null}
-                        ariaLabel="YouTube Music lyrics folder"
-                        value={lyricsFolder}
-                        placeholder="Default"
-                        onchange={(v) => setLyrics({ folder: v })}
-                      />
+                    <div class="flex items-center gap-1.5">
+                      <Button label="Open cache folder" onclick={openLyricsCacheFolder} />
                       <Button label="Browse" onclick={browseLyricsFolder} />
                     </div>
                   {/snippet}
@@ -1999,29 +2158,14 @@
                 </SettingRow>
 
                 <div class:opacity-40={!autoRomanization}>
-                  <SettingRow label="Language" description={null}>
-                    {#snippet control()}
-                      <Picker
-                        label={null}
-                        ariaLabel="Romanization language"
-                        value={romanizationLanguage}
-                        disabled={!autoRomanization}
-                        options={[{ value: "jp", label: "JP" }]}
-                        onchange={(v) => setLyrics({ romanizationLanguage: v })}
-                      />
-                    {/snippet}
-                  </SettingRow>
-                </div>
-
-                <div class:opacity-40={!autoRomanization}>
                   <SettingRow
-                    label="Auto spacing"
-                    description="Separate words with a space, so a line reads like prose."
+                    label="Romanization auto spacing"
+                    description="So the words will not stay in chunk"
                   >
                     {#snippet control()}
                       <Switch
                         checked={autoSpacing}
-                        label="Auto spacing"
+                        label="Romanization auto spacing"
                         disabled={!autoRomanization}
                         onchange={(on) => setLyrics({ autoSpacing: on })}
                       />
@@ -2049,24 +2193,6 @@
                     {/snippet}
                   </SettingRow>
                 </div>
-
-                <SettingRow
-                  label="Karaoke style"
-                  description="Performance fades words by opacity, Quality sweeps a left-to-right gradient across each word."
-                >
-                  {#snippet control()}
-                    <Picker
-                      label={null}
-                      ariaLabel="Karaoke style"
-                      value={karaokeStyle}
-                      options={[
-                        { value: "performance", label: "Performance" },
-                        { value: "quality", label: "Quality" },
-                      ]}
-                      onchange={(v) => setLyrics({ karaokeStyle: v })}
-                    />
-                  {/snippet}
-                </SettingRow>
 
                 <SettingRow
                   label="Translation language"
@@ -2227,8 +2353,8 @@
 
                 <SettingRow
                   id="set-ytm-share"
-                  label="Share plays with YouTube Music"
-                  description="Reports plays to your signed-in account so they appear in its listening history."
+                  label="Sync Youtube Music History"
+                  description="Sync Your history in molow with Youtube music's."
                 >
                   {#snippet control()}
                     <Switch
@@ -2434,6 +2560,7 @@
               </SettingGroup>
             </div>
           {/if}
+          </div>
           </div>
           <ScrollBar
             target={scrollEl ?? undefined}

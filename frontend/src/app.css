@@ -341,19 +341,18 @@ body {
 .scroll-none::-webkit-scrollbar {
   display: none;
 }
-/* Offscreen home shelves skip layout and paint until scrolled near. The auto size keeps the last rendered height, so the scrollbar only guesses on the first pass. */
+/* Offscreen home shelves skip layout and paint until scrolled near. The auto size keeps the last rendered height, so the scrollbar only guesses on the first pass. Inline bleed padding prevents paint containment from clipping zoomed edge cards. */
 .home-shelf {
   content-visibility: auto;
   contain-intrinsic-size: auto 280px;
+  padding-inline: 12px;
+  margin-inline: -12px;
 }
 .home-shelf-tracks {
   contain-intrinsic-size: auto 140px;
 }
 .home-shelf-speed {
   contain-intrinsic-size: auto 395px;
-}
-.home-shelf-hero {
-  contain-intrinsic-size: auto 230px;
 }
 .home-shelf-video {
   contain-intrinsic-size: auto 230px;

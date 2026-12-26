@@ -339,7 +339,7 @@ function refsOf(tracks: Track[]): string[] {
     {:else}
       {#if heroShelf && heroTrack}
         {#snippet lead()}{@render heroCard(heroTrack)}{/snippet}
-        <div class="home-shelf home-shelf-hero mt-4">
+        <div class="mt-4">
           <HorizontalShelf title={greeting} rows={5} hideHeader leading={lead} oncontrols={(c) => (heroControls = c)}>
             {#each heroTiles as track (track.ref)}
               <TrackTile {track} fluid onplay={onplay} onopenArtist={onopenTrackArtist} />

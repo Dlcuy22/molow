@@ -507,13 +507,15 @@
     onpointerdown={handlePointerDown}
     onclickcapture={handleClickCapture}
     ondragstart={(e) => e.preventDefault()}
-    class="scroll-none shelf-scroll flex min-w-0 flex-1 select-none overflow-x-auto pb-2"
+    class="scroll-none shelf-scroll flex min-w-0 flex-1 select-none overflow-x-auto pb-2 {squareTiles
+      ? '-mx-1.5 -mt-1.5'
+      : ''}"
     class:is-dragging={isDragging}
   >
     {#if rows > 1}
       <div bind:this={contentEl}
         class="grid w-max content-start grid-flow-col {squareTiles
-          ? 'gap-2 [grid-auto-columns:168px]'
+          ? 'gap-2 px-1.5 pt-1.5 [grid-auto-columns:168px]'
           : 'gap-x-2 [grid-auto-columns:200px] [&>button]:h-[44px]'} {gridRowsClass(rows, exactRows)}"
       >
         {@render children()}

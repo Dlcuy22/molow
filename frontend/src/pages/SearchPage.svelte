@@ -1410,7 +1410,7 @@
     onscroll={saveScroll}
     class="scroll-none min-h-0 flex-1 overflow-y-auto px-7 pb-10 pt-6"
   >
-    <div bind:this={smoothInnerEl} class="mx-auto flex w-full max-w-[1440px] flex-col">
+    <div bind:this={smoothInnerEl} class="mx-auto flex min-h-full w-full max-w-[1440px] flex-col">
       {#if !library}
         <h1 class="font-display text-[36px] font-bold leading-none text-fg">Search</h1>
         <div class="mt-6 flex max-w-[440px] flex-col items-start gap-3 rounded-xl border border-line bg-bg p-5">
@@ -1692,13 +1692,12 @@
             </div>
           {/if}
 
-          <div class="mt-6 flex flex-col gap-7">
+          <div class="mt-6 flex flex-1 flex-col gap-7">
             {#if isYtm}
               {#if isUrl}
                 {#if view.ytmLoading && !ytmTop && ytmItems.length === 0}
-                  <div class="flex items-center gap-2.5 px-2 py-4 text-[13px] text-muted" role="status">
-                    <LoadingSpinner size={16} />
-                    <span>Resolving YouTube link...</span>
+                  <div class="flex flex-1 items-center justify-center py-12">
+                    <LoadingSpinner label="Resolving YouTube link..." />
                   </div>
                 {:else if view.ytmError !== ""}
                   <div class="flex max-w-[640px] items-start gap-3 rounded-xl border border-line bg-bg p-4" role="alert">
@@ -1760,9 +1759,8 @@
                       </div>
                     </section>
                   {/if}
-                  <div class="flex items-center gap-2.5 px-2 py-2 text-[13px] text-muted" role="status">
-                    <LoadingSpinner size={16} />
-                    <span>Searching YouTube Music...</span>
+                  <div class="flex flex-1 items-center justify-center py-12">
+                    <LoadingSpinner label="Searching YouTube Music..." />
                   </div>
                 {:else if filter === "all"}
                   {@const hasLeftTop = Boolean(ytmTop)}
@@ -2001,9 +1999,8 @@
               {/if}
             {:else}
               {#if $searchLibraryLoading && !localHasAnyResults}
-                <div class="flex items-center gap-2.5 px-2 py-4 text-[13px] text-muted" role="status">
-                  <LoadingSpinner size={16} />
-                  <span>Searching {library.name}...</span>
+                <div class="flex flex-1 items-center justify-center py-12">
+                  <LoadingSpinner label="Searching {library.name}..." />
                 </div>
               {:else if localEmptyForFilter}
                 <p class="px-2 py-4 text-[13px] text-muted">

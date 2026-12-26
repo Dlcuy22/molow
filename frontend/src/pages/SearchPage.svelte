@@ -21,7 +21,7 @@
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
   import X from "phosphor-svelte/lib/X";
   import type { YTMSearchItem } from "../../bindings/github.com/dlcuy22/molow/backend/models";
-  import { ytmSearchArtUrl } from "../lib/artwork";
+  import { resizeRemoteArtUrl, ytmSearchArtUrl } from "../lib/artwork";
   import { formatTime } from "../lib/format";
   import { searchLibrary, searchLibraryLoading, searchPage } from "../lib/library";
   import {
@@ -882,8 +882,8 @@
   }
 </script>
 
-{#snippet ytmThumb(item: { id?: string; kind?: string }, size: number, fill = false, wide = false)}
-  {@const src = ytmArtSrc(item, fill ? 240 : size)}
+{#snippet ytmThumb(item: { id?: string; kind?: string }, size: number, fill = false, wide = false, srcOverride = "")}
+  {@const src = srcOverride || ytmArtSrc(item, fill ? 240 : size)}
   {@const isArtist = item.kind === "Artist"}
   <span
     class="relative grid shrink-0 place-items-center overflow-hidden bg-surface text-muted {fill
@@ -1589,7 +1589,13 @@
                         onclick={() => activateRecentResult(entry)}
                       >
                         {#if entry.source === "ytm"}
-                          {@render ytmThumb({ id: entry.id, kind: entry.kind }, 42)}
+                          {@render ytmThumb(
+                            { id: entry.id, kind: entry.kind },
+                            42,
+                            false,
+                            false,
+                            entry.imageUrl ? resizeRemoteArtUrl(entry.imageUrl, 42) : ytmArtSrc(entry, 42),
+                          )}
                         {:else if entry.coverId || entry.imageUrl}
                           <Cover
                             id={entry.coverId ?? ""}

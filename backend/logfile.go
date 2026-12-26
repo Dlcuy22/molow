@@ -43,6 +43,10 @@ func resolveLogLevel(setting string) slog.Level {
 	return slog.LevelInfo
 }
 
+// tintDebugBlue is ANSI bright blue (matching tint's bright green/yellow/red
+// defaults for INF/WRN/ERR) so DBG lines stand out from plain log text.
+const tintDebugBlue uint8 = 12
+
 // consoleHandler builds the stderr chain for a level: tinted on a terminal,
 // plain when piped, and collapsed when tidy is on.
 func consoleHandler(level slog.Level) *tidyHandler {
@@ -52,6 +56,15 @@ func consoleHandler(level slog.Level) *tidyHandler {
 		Level:      level,
 		NoColor:    !tty || os.Getenv("NO_COLOR") != "",
 		TimeFormat: time.Kitchen,
+		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+			if a.Key == slog.LevelKey && len(groups) == 0 {
+				if lvl, ok := a.Value.Any().(slog.Level); ok && lvl < slog.LevelInfo {
+					return tint.Attr(tintDebugBlue, a)
+				}
+			}
+
+			return a
+		},
 	}))
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  artRetrySrc,
   artUrl,
   avatarArtUrl,
   resizeRemoteArtUrl,
@@ -104,5 +105,19 @@ describe("resizeRemoteArtUrl", () => {
       "data:image/png;base64,AAAA",
     );
     expect(resizeRemoteArtUrl("", 40, 1)).toBe("");
+  });
+});
+
+describe("artRetrySrc", () => {
+  it("appends a retry counter to same-origin /art/ endpoints only", () => {
+    expect(artRetrySrc("/art/ytm-search/abc?s=256", 0)).toBe("/art/ytm-search/abc?s=256");
+    expect(artRetrySrc("/art/ytm-search/abc?s=256", 1)).toBe("/art/ytm-search/abc?s=256&_r=1");
+    expect(artRetrySrc("/art/abc", 2)).toBe("/art/abc?_r=2");
+  });
+
+  it("keeps signed external URLs untouched on retry", () => {
+    const signed = "https://i.ytimg.com/vi/abc/hqdefault.jpg?sqp=signedtoken";
+    expect(artRetrySrc(signed, 1)).toBe(signed);
+    expect(artRetrySrc("", 1)).toBe("");
   });
 });

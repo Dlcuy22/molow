@@ -1,6 +1,7 @@
 <script lang="ts">
   import FilmStrip from "phosphor-svelte/lib/FilmStrip";
   import CardPlayButton from "./CardPlayButton.svelte";
+  import RetryImg from "./RetryImg.svelte";
   import { openContextMenu } from "./context-menu.svelte";
   import { artUrl, resizeRemoteArtUrl } from "../artwork";
   import { formatTime } from "../format";
@@ -44,12 +45,6 @@
     Boolean(artistHandler && video.track?.ref.startsWith("ytm:") && artistName),
   );
 
-  let failed = $state(false);
-  $effect(() => {
-    void src;
-    failed = false;
-  });
-
   function openMenu(e: MouseEvent) {
     const track = video.track;
     if (!track) return;
@@ -71,23 +66,13 @@
     onclick={() => onplay(video)}
     oncontextmenu={openMenu}
   >
-    {#if src && !failed}
-      <img
-        {src}
-        alt=""
-        loading="lazy"
-        decoding="async"
-        draggable="false"
-        class="size-full object-cover"
-        onerror={() => {
-          failed = true;
-        }}
-      />
-    {:else}
-      <span class="grid size-full place-items-center text-muted" aria-hidden="true">
-        <FilmStrip size="36" />
-      </span>
-    {/if}
+    <RetryImg {src} class="size-full object-cover">
+      {#snippet fallback()}
+        <span class="grid size-full place-items-center text-muted" aria-hidden="true">
+          <FilmStrip size="36" />
+        </span>
+      {/snippet}
+    </RetryImg>
     <CardPlayButton onplay={() => onplay(video)} label="Play {video.title}" />
   </button>
 

@@ -327,7 +327,8 @@ func (s *PlayerService) syncPresence(snap Snapshot) {
 		// Publish immediately once cover and artist art are known locally so
 		// streamed tracks never flash default application assets.
 		ready := large != "" && smallReady
-		needAsync := !ready || (snap.Album == "" && !albumLoaded)
+		needsThumbUpgrade := s.ytmProv != nil && s.ytmProv.http != nil && isYTMVideoThumb(large) && !isUpgradedYTMVideoThumb(large)
+		needAsync := !ready || (snap.Album == "" && !albumLoaded) || needsThumbUpgrade
 		if needAsync {
 			// The Add is made under the same lock stopDiscord takes to clear the
 			// manager, and stopDiscord clears it before waiting, so no Add can
@@ -496,6 +497,14 @@ func (s *PlayerService) resolvePresenceArt(snap Snapshot) {
 		}
 		if large == "" {
 			large = ytmFallbackThumbURL(snap.Path)
+		}
+		if s.ytmProv != nil && isYTMVideoThumb(large) {
+			if upgraded := s.ytmProv.resolveBestThumbURL(ctx, large); upgraded != "" && upgraded != large {
+				large = upgraded
+				if s.ytm != nil {
+					s.ytm.put(ytmTrack{ID: ytmID(snap.Path), ThumbnailURL: upgraded})
+				}
+			}
 		}
 	} else {
 		large = s.coverURL(ctx, snap)

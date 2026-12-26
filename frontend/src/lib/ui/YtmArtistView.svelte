@@ -12,6 +12,7 @@
   import Cover from "./Cover.svelte";
   import HorizontalShelf from "./HorizontalShelf.svelte";
   import LoadingSpinner from "./LoadingSpinner.svelte";
+  import RetryImg from "./RetryImg.svelte";
   import VideoCard from "./VideoCard.svelte";
   import { openContextMenu } from "./context-menu.svelte";
   import ScrollBar from "./ScrollBar.svelte";
@@ -60,7 +61,6 @@
   } = $props();
 
   let showAllSongs = $state(false);
-  let bannerFailed = $state(false);
   let scrollEl = $state<HTMLDivElement | null>(null);
   const smoothScroll = new SmoothScroll();
   let smoothInnerEl: HTMLDivElement | null = null;
@@ -80,11 +80,6 @@
   $effect(() => {
     void artist?.id;
     showAllSongs = false;
-  });
-
-  $effect(() => {
-    void bannerSrc;
-    bannerFailed = false;
   });
 
   $effect(() => {
@@ -158,22 +153,18 @@
   {:else if artist}
     <!-- Hero banner with bottom blur + gradient feathering into bg-dark. -->
     <header class="relative min-h-[240px] w-full shrink-0 overflow-hidden bg-bg">
-      {#if bannerSrc && !bannerFailed}
-        <img
-          src={bannerSrc}
-          alt=""
-          draggable="false"
-          class="absolute inset-0 size-full scale-105 object-cover object-center blur-md"
-          onerror={() => {
-            bannerFailed = true;
-          }}
-        />
-      {:else}
-        <div
-          class="absolute inset-0 bg-gradient-to-br from-surface via-bg to-bg-dark"
-          aria-hidden="true"
-        ></div>
-      {/if}
+      <RetryImg
+        src={bannerSrc}
+        loading="eager"
+        class="absolute inset-0 size-full scale-105 object-cover object-center blur-md"
+      >
+        {#snippet fallback()}
+          <div
+            class="absolute inset-0 bg-gradient-to-br from-surface via-bg to-bg-dark"
+            aria-hidden="true"
+          ></div>
+        {/snippet}
+      </RetryImg>
 
       <div
         class="pointer-events-none absolute inset-x-0 bottom-0 h-32 backdrop-blur-md"

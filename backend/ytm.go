@@ -115,10 +115,10 @@ const (
 	ytmIndexMax = 512
 
 	// ytmSearchThumbMax and ytmSearchThumbEdge bound the in-memory LRU for
-	// ephemeral Ctrl+F search result thumbnails so unselected hits never write
-	// to artwork.Store on disk.
+	// ephemeral search thumbnails so unselected hits never write to
+	// artwork.Store on disk while staying sharp on card grids.
 	ytmSearchThumbMax  = 64
-	ytmSearchThumbEdge = 128
+	ytmSearchThumbEdge = artwork.MaxEdge
 
 	// ytmPlaylistMaxTracks and ytmPlaylistMaxPages bound one playlist add. A
 	// long playlist is still bounded work: the walk stops at the track cap, or
@@ -1688,29 +1688,69 @@ func (p *ytmProvider) fetchInnerTubeMediaKind(ctx context.Context, videoID strin
 	return classifyInnerTubePlayerMeta(parsed.VideoDetails.MusicVideoType, parsed.VideoDetails.Thumbnail.Thumbnails)
 }
 
+var ytmThumbRetryBackoff = []time.Duration{
+	250 * time.Millisecond,
+	750 * time.Millisecond,
+}
+
+type ytmHTTPStatusError struct {
+	code   int
+	status string
+}
+
+func (e *ytmHTTPStatusError) Error() string {
+	return fmt.Sprintf("ytm: media request returned %s", e.status)
+}
+
+func isRetryableThumbErr(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var statusErr *ytmHTTPStatusError
+	if errors.As(err, &statusErr) {
+		return statusErr.code == http.StatusRequestTimeout ||
+			statusErr.code == http.StatusTooManyRequests ||
+			statusErr.code >= 500
+	}
+	if errors.Is(err, errYTMRefused) {
+		return false
+	}
+	return true
+}
+
 // thumbFor fetches one thumbnail, best effort. Art is decorative, so a failure
-// returns nothing rather than failing the track. ctx is honoured so a shutdown
-// does not wait out the HTTP timeout on a decorative fetch.
+// returns nothing rather than failing the track. Transient network/5xx errors
+// get bounded retries while 404s immediately fall through to the next candidate.
 func (p *ytmProvider) thumbFor(ctx context.Context, url string) []byte {
 	for _, cand := range thumbCandidates(url) {
-		if ctx.Err() != nil {
-			return nil
+		for attempt := 0; ; attempt++ {
+			if ctx.Err() != nil {
+				return nil
+			}
+			data, err := p.fetch(ctx, nil, cand, ytmMaxThumbBytes)
+			if err == nil && len(data) > 0 {
+				return data
+			}
+			if attempt >= len(ytmThumbRetryBackoff) || !isRetryableThumbErr(err) {
+				break
+			}
+			timer := time.NewTimer(ytmThumbRetryBackoff[attempt])
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil
+			case <-timer.C:
+			}
 		}
-		data, err := p.fetch(ctx, nil, cand, ytmMaxThumbBytes)
-		if err != nil || len(data) == 0 {
-			continue
-		}
-
-		return data
 	}
 
 	return nil
 }
 
-// ytvStillURL matches the video-host still forms (".../vi/ID/NAME.jpg"), whose
-// size prefix can be traded for a larger one. Signed song-artwork and avatar
-// URLs must not be touched, so only this path shape matches.
-var ytvStillURL = regexp.MustCompile(`(https?://[^/]+/vi/[^/?]+/)[a-z0-9]+\.jpg`)
+// ytvStillURL matches video-host still forms (".../vi/ID/NAME.jpg" and
+// ".../vi_webp/ID/NAME.webp"), whose filename can be traded for a higher-res
+// still. Signed song-artwork and avatar URLs must not be touched.
+var ytvStillURL = regexp.MustCompile(`^(https?://[^/]+)/vi(?:_webp)?/([^/?]+)/[a-z0-9]+\.(?:jpg|webp)(?:[?#].*)?$`)
 
 func isYTMVideoThumb(url string) bool {
 	if url == "" {
@@ -1719,19 +1759,63 @@ func isYTMVideoThumb(url string) bool {
 	return ytvStillURL.MatchString(url) || strings.Contains(url, "/vi_webp/")
 }
 
+// isUpgradedYTMVideoThumb reports whether url already points to a clean
+// high-resolution YouTube video still.
+func isUpgradedYTMVideoThumb(url string) bool {
+	if strings.Contains(url, "?") {
+		return false
+	}
+	return strings.HasSuffix(url, "/maxresdefault.jpg") || strings.HasSuffix(url, "/sddefault.jpg")
+}
+
 // thumbCandidates lists the URLs worth trying for one thumbnail, best first.
-// A video-category track lists only its feed thumbnails, such as the
-// letterboxed 480x360 hqdefault, while the host keeps larger stills the
-// listing never mentions. The listed URL stays last, since it always works.
+// A video-category track lists only its feed thumbnails (often letterboxed
+// 480x360 hqdefault or signed ?sqp= crops), while the host keeps clean larger
+// stills at /vi/ID/maxresdefault.jpg and /vi/ID/sddefault.jpg. Stripping the
+// query string is required because YouTube's ?sqp= token is bound to the
+// original dimensions and 404s on larger stills. The listed URL stays last.
 func thumbCandidates(url string) []string {
-	m := ytvStillURL.FindStringSubmatchIndex(url)
+	m := ytvStillURL.FindStringSubmatch(url)
 	if m == nil {
 		return []string{url}
 	}
-	base := url[:m[3]]
-	tail := url[m[1]:]
+	base := m[1] + "/vi/" + m[2] + "/"
+	maxres := base + "maxresdefault.jpg"
+	sd := base + "sddefault.jpg"
+	if url == maxres {
+		return []string{url}
+	}
+	if url == sd {
+		return []string{maxres, sd}
+	}
+	return []string{maxres, sd, url}
+}
 
-	return []string{base + "maxresdefault.jpg" + tail, base + "sddefault.jpg" + tail, url}
+// resolveBestThumbURL probes upgraded YouTube video still URLs via HEAD and
+// returns the highest-resolution still that exists, falling back to rawURL.
+func (p *ytmProvider) resolveBestThumbURL(ctx context.Context, rawURL string) string {
+	if rawURL == "" || p == nil || p.http == nil || isUpgradedYTMVideoThumb(rawURL) {
+		return rawURL
+	}
+	cands := thumbCandidates(rawURL)
+	if len(cands) <= 1 {
+		return rawURL
+	}
+	for _, cand := range cands[:len(cands)-1] {
+		req, err := http.NewRequestWithContext(ctx, http.MethodHead, cand, nil)
+		if err != nil {
+			continue
+		}
+		resp, err := p.http.Do(req)
+		if err != nil {
+			continue
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			return cand
+		}
+	}
+	return rawURL
 }
 
 // errYTMRefused marks a media request the host answered with 403, which
@@ -2134,7 +2218,7 @@ func (p *ytmProvider) doRange(
 			return fmt.Errorf("%w: %s", errYTMRefused, resp.Status)
 		}
 
-		return fmt.Errorf("ytm: media request returned %s", resp.Status)
+		return &ytmHTTPStatusError{code: resp.StatusCode, status: resp.Status}
 	}
 
 	return consume(resp)

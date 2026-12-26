@@ -3,7 +3,9 @@ package backend
 import (
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // A video-category track lists only its feed thumbnails (hqdefault at best,
@@ -18,9 +20,17 @@ func TestThumbCandidates(t *testing.T) {
 		{
 			"https://i.ytimg.com/vi/ARqP5ohiubY/hqdefault.jpg?sqp=x",
 			[]string{
-				"https://i.ytimg.com/vi/ARqP5ohiubY/maxresdefault.jpg?sqp=x",
-				"https://i.ytimg.com/vi/ARqP5ohiubY/sddefault.jpg?sqp=x",
+				"https://i.ytimg.com/vi/ARqP5ohiubY/maxresdefault.jpg",
+				"https://i.ytimg.com/vi/ARqP5ohiubY/sddefault.jpg",
 				"https://i.ytimg.com/vi/ARqP5ohiubY/hqdefault.jpg?sqp=x",
+			},
+		},
+		{
+			"https://i.ytimg.com/vi_webp/ARqP5ohiubY/mqdefault.webp?sqp=y",
+			[]string{
+				"https://i.ytimg.com/vi/ARqP5ohiubY/maxresdefault.jpg",
+				"https://i.ytimg.com/vi/ARqP5ohiubY/sddefault.jpg",
+				"https://i.ytimg.com/vi_webp/ARqP5ohiubY/mqdefault.webp?sqp=y",
 			},
 		},
 		{
@@ -29,6 +39,17 @@ func TestThumbCandidates(t *testing.T) {
 				"https://i.ytimg.com/vi/ARqP5ohiubY/maxresdefault.jpg",
 				"https://i.ytimg.com/vi/ARqP5ohiubY/sddefault.jpg",
 				"https://i.ytimg.com/vi/ARqP5ohiubY/hq720.jpg",
+			},
+		},
+		{
+			"https://i.ytimg.com/vi/ARqP5ohiubY/maxresdefault.jpg",
+			[]string{"https://i.ytimg.com/vi/ARqP5ohiubY/maxresdefault.jpg"},
+		},
+		{
+			"https://i.ytimg.com/vi/ARqP5ohiubY/sddefault.jpg",
+			[]string{
+				"https://i.ytimg.com/vi/ARqP5ohiubY/maxresdefault.jpg",
+				"https://i.ytimg.com/vi/ARqP5ohiubY/sddefault.jpg",
 			},
 		},
 		{
@@ -76,5 +97,48 @@ func TestThumbForFallsThroughTheCandidates(t *testing.T) {
 	}
 	if data := p.thumbFor(t.Context(), base+"EXxQmcbI-Bs/hqdefault.jpg"); string(data) != "maxres-still" {
 		t.Fatalf("thumb = %q, want the maxresdirect hit", data)
+	}
+}
+
+func TestThumbForRetriesTransientFailureAndSkips404(t *testing.T) {
+	prev := ytmThumbRetryBackoff
+	ytmThumbRetryBackoff = []time.Duration{time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { ytmThumbRetryBackoff = prev })
+
+	var transientHits atomic.Int32
+	var missingHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/transient.jpg":
+			if transientHits.Add(1) < 3 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = w.Write([]byte("recovered"))
+		case "/vi/ARqP5ohiubY/maxresdefault.jpg":
+			missingHits.Add(1)
+			w.WriteHeader(http.StatusNotFound)
+		case "/vi/ARqP5ohiubY/sddefault.jpg":
+			_, _ = w.Write([]byte("sd-fallback"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	p := &ytmProvider{http: srv.Client()}
+
+	if data := p.thumbFor(t.Context(), srv.URL+"/transient.jpg"); string(data) != "recovered" {
+		t.Fatalf("transient thumb = %q, want recovered", data)
+	}
+	if transientHits.Load() != 3 {
+		t.Fatalf("transientHits = %d, want 3", transientHits.Load())
+	}
+
+	if data := p.thumbFor(t.Context(), srv.URL+"/vi/ARqP5ohiubY/hqdefault.jpg"); string(data) != "sd-fallback" {
+		t.Fatalf("404 fallthrough thumb = %q, want sd-fallback", data)
+	}
+	if missingHits.Load() != 1 {
+		t.Fatalf("404 candidate should not retry, got %d hits", missingHits.Load())
 	}
 }

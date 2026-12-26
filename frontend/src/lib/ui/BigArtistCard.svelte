@@ -3,6 +3,7 @@
   import { artUrl, resizeRemoteArtUrl } from "../artwork";
   import { commands } from "../store";
   import type { Artist } from "../types";
+  import RetryImg from "./RetryImg.svelte";
   import { whenVisible } from "./visible-once";
 
   let {
@@ -33,12 +34,6 @@
   );
   const sub = $derived(subtitle || artist.subtitle || "");
 
-  let failed = $state(false);
-  $effect(() => {
-    void src;
-    failed = false;
-  });
-
   $effect(() => {
     const browseId = artist.browseId ?? "";
     avatarCoverId = "";
@@ -66,23 +61,13 @@
 
 {#snippet avatar(hoverable: boolean)}
   <span class="frame-zoom relative block {fluid ? 'w-full aspect-square' : 'size-[166px] shrink-0'} overflow-hidden rounded-full bg-surface">
-    {#if src && !failed}
-      <img
-        {src}
-        alt=""
-        loading="lazy"
-        decoding="async"
-        draggable="false"
-        class="size-full object-cover"
-        onerror={() => {
-          failed = true;
-        }}
-      />
-    {:else}
-      <span class="grid size-full place-items-center text-muted" aria-hidden="true">
-        <User size="52" weight="regular" />
-      </span>
-    {/if}
+    <RetryImg {src} class="size-full object-cover">
+      {#snippet fallback()}
+        <span class="grid size-full place-items-center text-muted" aria-hidden="true">
+          <User size="52" weight="regular" />
+        </span>
+      {/snippet}
+    </RetryImg>
   </span>
 {/snippet}
 

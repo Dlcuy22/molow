@@ -1,6 +1,7 @@
 <script lang="ts">
   import MusicNotes from "phosphor-svelte/lib/MusicNotes";
   import { artUrl, resizeRemoteArtUrl } from "../artwork";
+  import RetryImg from "./RetryImg.svelte";
 
   // Source by provenance: id = recorded art-cache cover, src = ephemeral remote thumbnail,
   // path = queue rows the art endpoint materializes on first request.
@@ -32,33 +33,16 @@
       ? `width:100%;height:auto;aspect-ratio:1;border-radius:${radius}px`
       : `width:${size}px;height:${size}px;border-radius:${radius}px`,
   );
-
-  let failed = $state(false);
-  $effect(() => {
-    void src;
-    failed = false;
-  });
 </script>
 
-{#if src && !failed}
-  <img
-    {src}
-    {alt}
-    loading="lazy"
-    decoding="async"
-    class="{cls} object-cover"
-    style={style}
-    draggable="false"
-    onerror={() => {
-      failed = true;
-    }}
-  />
-{:else}
-  <div
-    class="{cls} grid place-items-center bg-surface text-muted"
-    style={style}
-    aria-hidden="true"
-  >
-    <MusicNotes size={Math.max(12, Math.round(size * 0.42))} />
-  </div>
-{/if}
+<RetryImg {src} {alt} class="{cls} object-cover" {style}>
+  {#snippet fallback()}
+    <div
+      class="{cls} grid place-items-center bg-surface text-muted"
+      style={style}
+      aria-hidden="true"
+    >
+      <MusicNotes size={Math.max(12, Math.round(size * 0.42))} />
+    </div>
+  {/snippet}
+</RetryImg>

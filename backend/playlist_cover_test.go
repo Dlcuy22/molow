@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dlcuy22/molow/internal/library"
 	"github.com/dlcuy22/molow/internal/library/sqlite"
@@ -77,12 +78,19 @@ func TestEnsurePlaylistCoverDownloadsAndRecords(t *testing.T) {
 
 // A miss is not cached, so the next call retries the download.
 func TestEnsurePlaylistCoverRetriesAfterMiss(t *testing.T) {
+	prev := ytmThumbRetryBackoff
+	ytmThumbRetryBackoff = []time.Duration{time.Millisecond}
+	t.Cleanup(func() { ytmThumbRetryBackoff = prev })
+
 	svc, store := albumCoverTestService(t)
 
+	var fail atomic.Bool
+	fail.Store(true)
 	var hits int32
 	img := seedPNG(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if atomic.AddInt32(&hits, 1) == 1 {
+		atomic.AddInt32(&hits, 1)
+		if fail.Load() {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
@@ -103,6 +111,8 @@ func TestEnsurePlaylistCoverRetriesAfterMiss(t *testing.T) {
 	if cid := svc.EnsurePlaylistCover(defaultLibraryID, pl.ID); cid != "" {
 		t.Fatalf("EnsurePlaylistCover = %q, want miss", cid)
 	}
+	fail.Store(false)
+	hitsAfterMiss := atomic.LoadInt32(&hits)
 	cid := svc.EnsurePlaylistCover(defaultLibraryID, pl.ID)
 	if cid == "" || !svc.art.Has(cid) {
 		t.Fatalf("retry = %q, want a recorded cover", cid)
@@ -110,7 +120,7 @@ func TestEnsurePlaylistCoverRetriesAfterMiss(t *testing.T) {
 	if again := svc.EnsurePlaylistCover(defaultLibraryID, pl.ID); again != cid {
 		t.Fatalf("third call = %q, want cached %q", again, cid)
 	}
-	if got := atomic.LoadInt32(&hits); got != 2 {
-		t.Fatalf("thumbnail downloads = %d, want 2", got)
+	if got := atomic.LoadInt32(&hits); got != hitsAfterMiss+1 {
+		t.Fatalf("thumbnail downloads = %d, want %d", got, hitsAfterMiss+1)
 	}
 }

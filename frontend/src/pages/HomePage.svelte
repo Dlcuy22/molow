@@ -15,6 +15,7 @@
   import CardPlayButton from "../lib/ui/CardPlayButton.svelte";
   import HorizontalShelf from "../lib/ui/HorizontalShelf.svelte";
   import LoadingSpinner from "../lib/ui/LoadingSpinner.svelte";
+  import RetryImg from "../lib/ui/RetryImg.svelte";
   import ScrollBar from "../lib/ui/ScrollBar.svelte";
   import { SmoothScroll } from "../lib/ui/smooth-scroll";
   import PlayButton from "../lib/ui/PlayButton.svelte";
@@ -240,16 +241,9 @@ function refsOf(tracks: Track[]): string[] {
       onclick={() => onplay(track)}
       oncontextmenu={(e) => openTrackMenu(e, track)}
     >
-      <img
+      <RetryImg
         src={track.imageUrl ? resizeRemoteArtUrl(track.imageUrl, 480) : artUrl(track.coverId, 480)}
-        alt=""
-        loading="lazy"
-        decoding="async"
-        draggable="false"
         class="absolute inset-0 size-full object-cover"
-        onerror={(e) => {
-          (e.currentTarget as HTMLImageElement).style.display = "none";
-        }}
       />
       <span class="pointer-events-none absolute inset-x-0 top-0 block bg-gradient-to-b from-black/70 to-transparent p-3 pr-14">
         <span class="block truncate font-display text-[18px] font-bold leading-tight text-fg">{track.title}</span>

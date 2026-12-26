@@ -9,6 +9,7 @@
   import { importYTM, libraries, libraryId } from "../library";
   import { matchQueue, hasTags, isPlaylistKind, playlistIDFromQuery, ytmKindLabel, ytmPlaylistResult, ytmResultRow, ytmSubtitle } from "../search";
   import { formatTime, isRemoteRef, subtitle } from "../format";
+  import RetryImg from "../ui/RetryImg.svelte";
   import ScrollBar from "../ui/ScrollBar.svelte";
   import Slider from "./settings/Slider.svelte";
   import type {
@@ -79,10 +80,6 @@
   // importing marks an import in flight, for the same reason: an album or a
   // playlist is a catalogue walk, and a second Enter must not start it twice.
   let importing = $state(false);
-
-  // failedCovers records row artwork URLs that 404ed in this open session so
-  // the row falls back cleanly to the music-note icon.
-  let failedCovers = $state<Record<string, true>>({});
 
   // ytmRows projects the current hits onto the queue row shape the list draws.
   // A playlist URL pasted into the field is prepended as a synthetic hit, so
@@ -217,7 +214,6 @@
     if (open && !wasOpen) {
       query = "";
       cursor = 0;
-      failedCovers = {};
       ytmResults = [];
       ytmLoading = false;
       ytmError = "";
@@ -797,22 +793,16 @@
               ></span>
               <!-- Art when the track has it, the note otherwise. The slot is
                    one fixed size so rows do not jump when a cover arrives. -->
-              {#if coverSrc !== "" && !failedCovers[coverSrc]}
-                <img
-                  src={coverSrc}
-                  alt=""
-                  loading="lazy"
-                  decoding="async"
-                  class="size-8 shrink-0 rounded-[4px] border border-line object-cover"
-                  onerror={() => {
-                    failedCovers[coverSrc] = true;
-                  }}
-                />
-              {:else}
-                <span class="grid size-8 shrink-0 place-items-center" aria-hidden="true">
-                  <MusicNote size="15" weight={row.active ? "fill" : "regular"} class="text-muted" />
-                </span>
-              {/if}
+              <RetryImg
+                src={coverSrc}
+                class="size-8 shrink-0 rounded-[4px] border border-line object-cover"
+              >
+                {#snippet fallback()}
+                  <span class="grid size-8 shrink-0 place-items-center" aria-hidden="true">
+                    <MusicNote size="15" weight={row.active ? "fill" : "regular"} class="text-muted" />
+                  </span>
+                {/snippet}
+              </RetryImg>
               <span class="min-w-0 flex-1">
                 <span class="block truncate text-sm text-fg">{rowLabel(row)}</span>
                 {#if rowLine(row) !== ""}

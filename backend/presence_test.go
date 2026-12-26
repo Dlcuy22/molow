@@ -7,6 +7,8 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -468,6 +470,64 @@ func TestSyncPresenceStreamedFallbackStillAvoidsDefaultLargeAsset(t *testing.T) 
 	want := "https://i.ytimg.com/vi/INnieyJ_QPE/hqdefault.jpg"
 	if updates[0].LargeImage != want {
 		t.Fatalf("LargeImage = %q, want %q", updates[0].LargeImage, want)
+	}
+}
+
+func TestSyncPresenceUpgradesVideoStillURL(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if r.URL.Path == "/vi/vidHD/maxresdefault.jpg" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+
+	index := newYTMIndex()
+	index.put(ytmTrack{
+		ID:             "vidHD",
+		Title:          "Video Track",
+		Artist:         "Artist",
+		ThumbnailURL:   srv.URL + "/vi/vidHD/hqdefault.jpg?sqp=signed",
+		ArtistID:       "UC1",
+		ArtistThumbURL: "https://lh3.googleusercontent.com/avatar1",
+		AlbumLoaded:    true,
+	})
+	prov := &ytmProvider{
+		index:   index,
+		artists: newYTMArtistIndex(),
+		http:    srv.Client(),
+	}
+	mgr := &fakePresenceManager{}
+	svc := &PlayerService{
+		ctx:     context.Background(),
+		ytm:     index,
+		ytmProv: prov,
+		presence: presenceState{
+			enabled: true,
+			manager: mgr,
+		},
+	}
+
+	svc.syncPresence(Snapshot{
+		State:  "playing",
+		Path:   "ytm:vidHD",
+		Title:  "Video Track",
+		Artist: "Artist",
+	})
+	svc.presence.wg.Wait()
+
+	updates := mgr.snapshot()
+	if len(updates) == 0 {
+		t.Fatal("expected at least one presence update")
+	}
+	want := srv.URL + "/vi/vidHD/maxresdefault.jpg"
+	if got := updates[len(updates)-1].LargeImage; got != want {
+		t.Fatalf("final LargeImage = %q, want %q", got, want)
 	}
 }
 

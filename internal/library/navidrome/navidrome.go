@@ -481,19 +481,9 @@ func (s *Source) ArtistTracks(_ context.Context, artist string) ([]library.Track
 	return s.store.ArtistTracks(s.lib.ID, artist)
 }
 
-// Search queries the synced FTS5 index for matching songs.
+// Search queries the synced catalogue across songs, albums, artists, and playlists.
 func (s *Source) Search(_ context.Context, query string, limit int) (library.Page, error) {
-	if limit <= 0 {
-		limit = 40
-	}
-	items, err := s.store.Search(s.lib.ID, query, limit)
-	if err != nil {
-		return library.Page{}, err
-	}
-
-	return library.Page{Shelves: []library.Shelf{{
-		ID: "search", Title: "Songs", Layout: "list", Kind: "tracks", Items: items,
-	}}}, nil
+	return s.store.SearchPage(s.lib.ID, query, limit)
 }
 
 // SetLiked stars or unstars a track on Navidrome and updates the local like table.

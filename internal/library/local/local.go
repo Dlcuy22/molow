@@ -211,19 +211,9 @@ func (l *Local) ArtistTracks(_ context.Context, artist string) ([]library.Track,
 	return l.store.ArtistTracks(l.lib.ID, artist)
 }
 
-// Search runs the catalogue's FTS index.
+// Search runs multi-kind catalogue search across songs, albums, artists, and playlists.
 func (l *Local) Search(_ context.Context, query string, limit int) (library.Page, error) {
-	if limit <= 0 {
-		limit = 40
-	}
-	items, err := l.store.Search(l.lib.ID, query, limit)
-	if err != nil {
-		return library.Page{}, err
-	}
-
-	return library.Page{Shelves: []library.Shelf{{
-		ID: "search", Title: "Songs", Layout: "list", Kind: "tracks", Items: items,
-	}}}, nil
+	return l.store.SearchPage(l.lib.ID, query, limit)
 }
 
 // SetLiked writes one like.

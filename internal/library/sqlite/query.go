@@ -326,6 +326,257 @@ func (s *Store) Search(libraryID, query string, limit int) ([]library.Track, err
 	return out, err
 }
 
+// SearchAlbums matches albums in libraryID whose album title or album artist
+// contains every word of query.
+func (s *Store) SearchAlbums(libraryID, query string, limit int) ([]library.Album, error) {
+	words := strings.Fields(query)
+	if len(words) == 0 {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	where := ` WHERE t.library_id = ? AND t.album <> ''`
+	args := []any{libraryID}
+	for _, w := range words {
+		where += ` AND instr(lower(t.album || ' ' || COALESCE(NULLIF(t.album_artist, ''), t.artist)), lower(?)) > 0`
+		args = append(args, w)
+	}
+	trimmed := strings.TrimSpace(query)
+	args = append(args, trimmed, trimmed, limit)
+
+	rows, err := s.db.Query(
+		`SELECT t.album,
+		        COALESCE(NULLIF(t.album_artist, ''), t.artist) AS album_artist,
+		        COUNT(*), COALESCE(SUM(t.duration_ms), 0),
+		        MIN(NULLIF(t.year, 0)),
+		        COALESCE((SELECT t2.cover_id FROM track t2
+		                  WHERE t2.library_id = t.library_id
+		                    AND t2.album = t.album
+		                    AND COALESCE(NULLIF(t2.album_artist, ''), t2.artist) = COALESCE(NULLIF(t.album_artist, ''), t.artist)
+		                    AND t2.cover_id <> ''
+		                  LIMIT 1), '') AS cover_id
+		 FROM track t`+where+`
+		 GROUP BY t.album, COALESCE(NULLIF(t.album_artist, ''), t.artist)
+		 ORDER BY CASE
+		            WHEN lower(t.album) = lower(?) THEN 0
+		            WHEN instr(lower(t.album), lower(?)) = 1 THEN 1
+		            ELSE 2
+		          END,
+		          MAX(t.added_at) DESC, t.album COLLATE NOCASE
+		 LIMIT ?`,
+		args...,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []library.Album
+	for rows.Next() {
+		var (
+			a     library.Album
+			year  sql.NullInt64
+			count int
+		)
+		if err := rows.Scan(&a.Name, &a.Artist, &count, &a.DurationMs, &year, &a.CoverID); err != nil {
+			return nil, err
+		}
+		a.LibraryID = libraryID
+		a.SongCount = count
+		if year.Valid {
+			a.Year = int(year.Int64)
+		}
+		a.ID = albumID(libraryID, a.Name, a.Artist)
+		out = append(out, a)
+	}
+
+	return out, rows.Err()
+}
+
+// SearchArtists matches artists in libraryID whose name contains every word of
+// query.
+func (s *Store) SearchArtists(libraryID, query string, limit int) ([]library.Artist, error) {
+	words := strings.Fields(query)
+	if len(words) == 0 {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	where := ` WHERE t.library_id = ? AND t.artist <> ''`
+	args := []any{libraryID}
+	for _, w := range words {
+		where += ` AND instr(lower(t.artist), lower(?)) > 0`
+		args = append(args, w)
+	}
+	trimmed := strings.TrimSpace(query)
+	args = append(args, trimmed, trimmed, limit)
+
+	rows, err := s.db.Query(
+		`SELECT t.artist, COUNT(*), COUNT(DISTINCT t.album),
+		        COALESCE((SELECT t2.cover_id FROM track t2
+		                  WHERE t2.library_id = t.library_id AND t2.artist = t.artist
+		                    AND t2.cover_id <> '' LIMIT 1), ''),
+		        COALESCE((SELECT t2.artist_id FROM track t2
+		                  WHERE t2.library_id = t.library_id AND t2.artist = t.artist
+		                    AND t2.artist_id <> '' LIMIT 1), '')
+		 FROM track t`+where+`
+		 GROUP BY t.artist
+		 ORDER BY CASE
+		            WHEN lower(t.artist) = lower(?) THEN 0
+		            WHEN instr(lower(t.artist), lower(?)) = 1 THEN 1
+		            ELSE 2
+		          END,
+		          COUNT(*) DESC, t.artist COLLATE NOCASE
+		 LIMIT ?`,
+		args...,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []library.Artist
+	for rows.Next() {
+		var a library.Artist
+		if err := rows.Scan(&a.Name, &a.SongCount, &a.AlbumCount, &a.CoverID, &a.BrowseID); err != nil {
+			return nil, err
+		}
+		a.LibraryID = libraryID
+		a.ID = libraryID + "\x00" + a.Name
+		out = append(out, a)
+	}
+
+	return out, rows.Err()
+}
+
+// SearchPlaylists matches playlists in libraryID whose name or description
+// contains every word of query.
+func (s *Store) SearchPlaylists(libraryID, query string, limit int) ([]library.Playlist, error) {
+	words := strings.Fields(query)
+	if len(words) == 0 {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	where := ` WHERE p.library_id = ?`
+	args := []any{libraryID}
+	for _, w := range words {
+		where += ` AND instr(lower(p.name || ' ' || p.description), lower(?)) > 0`
+		args = append(args, w)
+	}
+	trimmed := strings.TrimSpace(query)
+	args = append(args, trimmed, trimmed, limit)
+
+	rows, err := s.db.Query(
+		`SELECT p.id, p.name, p.description, p.remote_id, p.source_path, p.watched,
+		        p.cover_id, p.custom_cover, p.owned,
+		        (SELECT COUNT(*) FROM playlist_entry e WHERE e.playlist_id = p.id)
+		 FROM playlist p`+where+`
+		 ORDER BY CASE
+		            WHEN lower(p.name) = lower(?) THEN 0
+		            WHEN instr(lower(p.name), lower(?)) = 1 THEN 1
+		            ELSE 2
+		          END,
+		          p.updated_at DESC, p.name COLLATE NOCASE
+		 LIMIT ?`,
+		args...,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []library.Playlist
+	for rows.Next() {
+		var (
+			p           library.Playlist
+			watched     int
+			customCover int
+			owned       int
+		)
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.RemoteID, &p.SourcePath, &watched, &p.CoverID, &customCover, &owned, &p.TrackCount); err != nil {
+			return nil, err
+		}
+		p.LibraryID = libraryID
+		p.Watched = watched != 0
+		p.CustomCover = customCover != 0
+		p.Owned = owned != 0
+		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if out[i].CoverID != "" {
+			continue
+		}
+		covers, err := s.PlaylistCoverIDs(out[i].ID, 4)
+		if err != nil {
+			return nil, err
+		}
+		out[i].CoverIDs = covers
+	}
+
+	return out, nil
+}
+
+// SearchPage runs multi-kind catalogue search across tracks, albums, artists,
+// and playlists for libraryID and returns populated shelves.
+func (s *Store) SearchPage(libraryID, query string, limit int) (library.Page, error) {
+	if strings.TrimSpace(query) == "" {
+		return library.Page{}, nil
+	}
+	if limit <= 0 {
+		limit = 40
+	}
+	tracks, err := s.Search(libraryID, query, limit)
+	if err != nil {
+		return library.Page{}, err
+	}
+	albums, err := s.SearchAlbums(libraryID, query, limit)
+	if err != nil {
+		return library.Page{}, err
+	}
+	artists, err := s.SearchArtists(libraryID, query, limit)
+	if err != nil {
+		return library.Page{}, err
+	}
+	playlists, err := s.SearchPlaylists(libraryID, query, limit)
+	if err != nil {
+		return library.Page{}, err
+	}
+
+	var shelves []library.Shelf
+	if len(tracks) > 0 {
+		shelves = append(shelves, library.Shelf{
+			ID: "search-tracks", Title: "Songs", Layout: "list", Kind: "tracks", Items: tracks,
+		})
+	}
+	if len(albums) > 0 {
+		shelves = append(shelves, library.Shelf{
+			ID: "search-albums", Title: "Albums", Layout: "grid", Kind: "albums", Albums: albums,
+		})
+	}
+	if len(artists) > 0 {
+		shelves = append(shelves, library.Shelf{
+			ID: "search-artists", Title: "Artists", Layout: "grid", Kind: "artists", Artists: artists,
+		})
+	}
+	if len(playlists) > 0 {
+		shelves = append(shelves, library.Shelf{
+			ID: "search-playlists", Title: "Playlists", Layout: "grid", Kind: "playlists", Playlists: playlists,
+		})
+	}
+
+	return library.Page{Shelves: shelves}, nil
+}
+
 // rowQuerier is the read surface both a store and a transaction expose, so a
 // ref resolves the same way inside and outside a transaction.
 type rowQuerier interface {

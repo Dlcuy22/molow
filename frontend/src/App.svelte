@@ -108,7 +108,6 @@
   import Dock from "./lib/ui/Dock.svelte";
   import SelectionBar from "./lib/ui/SelectionBar.svelte";
   import { activeSelection } from "./lib/track-selection";
-  import SearchOverlay from "./lib/ui/SearchOverlay.svelte";
   import AddMenu from "./lib/ui/AddMenu.svelte";
   import QueueWindow from "./lib/ui/QueueWindow.svelte";
   import ContextMenu from "./lib/ui/ContextMenu.svelte";
@@ -137,6 +136,7 @@
   import { menuItemsFor, type MenuDeps } from "./lib/ui/menu-items";
   import HomePage from "./pages/HomePage.svelte";
   import LibraryPage from "./pages/LibraryPage.svelte";
+  import SearchPage from "./pages/SearchPage.svelte";
   import AlbumPlayer from "./pages/AlbumPlayer.svelte";
   import PlaylistView from "./lib/ui/PlaylistView.svelte";
   import YtmArtistView from "./lib/ui/YtmArtistView.svelte";
@@ -148,6 +148,7 @@
     backFromYtmArtist,
     closeYtmArtist,
     openYtmAlbumView,
+    openYtmPlaylistView,
     openYtmArtistById,
     openYtmArtistForAlbum,
     openYtmArtistForTrack,
@@ -189,7 +190,8 @@
   const queue = $derived(snap.queue ?? []);
   const hasQueue = $derived(queue.length > 0);
 
-  let tab = $state<"home" | "library">("home");
+  let tab = $state<"home" | "library" | "search">("home");
+  let searchFocusToken = $state(0);
   // The sidebar's size is session state, not a panel preference, so a restart
   // reopens the rail where the user left it. The store's copy is the truth;
   // the local state follows it and only commits back when the handle lets go.
@@ -205,7 +207,6 @@
     if (playerOpen) {
       closePlayer();
     }
-    searchOpen = false;
     void openYtmArtistForTrack(ref, artistName, artistId);
   }
 
@@ -214,7 +215,6 @@
   }
 
   let filter = $state("all");
-  let searchOpen = $state(false);
   let addOpen = $state(false);
   let settingsInitialTab = $state<SettingsTab>("general");
   let queueOpen = $state(false);
@@ -1062,17 +1062,6 @@
   function outside(e: PointerEvent) {
     const target = e.target as HTMLElement | null;
     const inside = (sel: string) => target?.closest(sel) != null;
-    // Each toggle and its panel are one unit: a click inside either one is not
-    // an outside click, and the toggle's own handler closes it.
-    if (
-      searchOpen &&
-      !inside('[data-selection-bar]') &&
-      !inside('[data-search]') &&
-      !inside('[data-context-menu]') &&
-      !inside('[data-context-submenu]')
-    ) {
-      searchOpen = false;
-    }
     if (addOpen && !inside('[data-add]')) {
       addOpen = false;
     }
@@ -1370,7 +1359,6 @@
         !e.ctrlKey &&
         !e.metaKey &&
         !e.altKey &&
-        !searchOpen &&
         !anyOverlayOpen() &&
         !shouldIgnoreTarget(e.target, e.key) &&
         $activeSelection?.remove
@@ -1416,8 +1404,6 @@
       playerVideoFullscreen = false;
     } else if (playerOpen) {
       closePlayer();
-    } else if (searchOpen) {
-      searchOpen = false;
     } else if ($activePlaylist !== null) {
       closePlaylist();
     }
@@ -1455,7 +1441,6 @@
       }}
       onopenplaylist={(list) => {
         closeYtmArtist();
-        searchOpen = false;
         void openPlaylist(list);
       }}
       onnewlibrary={() => openCreateLibrary("local")}
@@ -1468,16 +1453,11 @@
       onnav={(next) => {
         closeYtmArtist();
         closePlaylist();
-        if (next === "library") {
-          tab = "library";
-        } else {
-          tab = "home";
-        }
-        searchOpen = false;
-      }}
-      onsearch={() => {
-        searchOpen = !searchOpen;
         addOpen = false;
+        tab = next;
+        if (next === "search") {
+          searchFocusToken += 1;
+        }
       }}
       onsettings={() => {
         settingsInitialTab = "general";
@@ -1499,7 +1479,9 @@
               ? $activePlaylist.name
               : tab === "home"
                 ? "Home"
-                : "Your Library"}
+                : tab === "search"
+                  ? "Search"
+                  : "Your Library"}
           onback={backFromYtmArtist}
           onretry={() => void retryYtmArtist()}
           onshuffle={() => {
@@ -1538,7 +1520,9 @@
             ? $ytmArtistReturn.name
             : tab === "home"
               ? "Home"
-              : "Your Library"}
+              : tab === "search"
+                ? "Search"
+                : "Your Library"}
           onback={() => {
             closePlaylist();
             restoreYtmArtistFromAlbum();
@@ -1546,6 +1530,15 @@
           onretry={() => {
             if ($activePlaylist?.libraryId === "ytm" && $activePlaylist.album) {
               void openYtmAlbumView($activePlaylist.album);
+            } else if ($activePlaylist?.libraryId === "ytm" && $activePlaylist.remoteId) {
+              void openYtmPlaylistView({
+                id: $activePlaylist.remoteId,
+                name: $activePlaylist.name,
+                creator: $activePlaylist.creator,
+                trackCount: $activePlaylist.trackCount,
+                coverId: $activePlaylist.coverId,
+                imageUrl: $activePlaylist.imageUrl,
+              });
             } else if ($activePlaylist) {
               void openPlaylist($activePlaylist);
             }
@@ -1612,6 +1605,39 @@
           onadd={() => void addLibrary()}
           oncreateLibrary={openCreateLibrary}
         />
+      {:else if tab === "search"}
+        <SearchPage
+          library={activeLibraryInfo}
+          currentPath={snap.path}
+          focusToken={searchFocusToken}
+          onplay={playLibraryTrack}
+          onopenAlbum={openAlbum}
+          onopenArtist={(a) => void openArtistView(a)}
+          onopenPlaylist={(list) => void openPlaylist(list)}
+          onopenYtmArtist={(artistId, trackRef, artistName) => {
+            if (artistId) {
+              void openYtmArtistById(artistId);
+            } else if (trackRef) {
+              openYtmArtistFromTrack(trackRef, artistName ?? "");
+            }
+          }}
+          onopenYtmAlbum={(album) => void openYtmAlbumView(album)}
+          onopenYtmPlaylist={(pl) => void openYtmPlaylistView(pl)}
+          onplayYtmPlaylist={(id) => {
+            playlistPlayback = null;
+            void playYtmAlbum({
+              id,
+              libraryId: "ytm",
+              name: "",
+              artist: "",
+              coverId: "",
+              songCount: 0,
+              durationMs: 0,
+              year: 0,
+            });
+          }}
+          oncreateLibrary={() => openCreateLibrary("local")}
+        />
       {:else}
         <LibraryPage
           library={activeLibraryInfo}
@@ -1673,19 +1699,6 @@
           onloadMoreTracks={(minLoaded) => loadMoreLibraryTracks(minLoaded)}
           onloadMoreArtists={() => loadMoreLibraryArtists()}
           onloadMoreAlbums={() => loadMoreLibraryAlbums()}
-        />
-      {/if}
-
-      {#if searchOpen}
-        <SearchOverlay
-          left={12}
-          onclose={() => (searchOpen = false)}
-          onplay={(t) => {
-            playlistPlayback = null;
-            void playTrack(t);
-            searchOpen = false;
-          }}
-          onopenArtist={(t) => openYtmArtistFromTrack(t.ref, t.artist)}
         />
       {/if}
 
@@ -1910,7 +1923,6 @@
           if (created) req.afterCreate?.();
           if (req.open && created && created.id !== "" && $libraryId === targetLib) {
             closeYtmArtist();
-            searchOpen = false;
             void openPlaylist(created);
           }
         });

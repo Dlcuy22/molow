@@ -190,6 +190,7 @@ export const sessionState = writable<SessionState>({
   volume: 1,
   sidebarWidth: 200,
   pins: [],
+  searchHistory: {},
   defaultLibraryId: "",
   translateLyrics: false,
   autoMixDisabled: false,
@@ -931,6 +932,18 @@ export const commands = {
   },
   setPins: (pins: { libraryId: string; kind: string; id: string }[]) => {
     PlayerService.SetPins(pins as never).catch(() => {});
+  },
+  setSearchHistory: (libraryId: string, entries: string[]) => {
+    sessionState.update((s) => {
+      const next = { ...(s.searchHistory ?? {}) };
+      if (entries.length === 0) {
+        delete next[libraryId];
+      } else {
+        next[libraryId] = entries;
+      }
+      return { ...s, searchHistory: next };
+    });
+    PlayerService.SetSearchHistory(libraryId, entries).catch(() => {});
   },
   setDefaultLibraryId: (id: string) => {
     sessionState.update((s) => ({ ...s, defaultLibraryId: id }));

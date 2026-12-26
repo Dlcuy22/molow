@@ -36,7 +36,6 @@
     playlistsLoading = false,
     activePlaylistId = "",
     onnav = (_tab: "home" | "library" | "search") => {},
-    onsearch = () => {},
     onswitch = (_id: string) => {},
     onopenplaylist = (_list: Playlist) => {},
     onnewlibrary = () => {},
@@ -53,7 +52,6 @@
     playlistsLoading?: boolean;
     activePlaylistId?: string;
     onnav?: (tab: "home" | "library" | "search") => void;
-    onsearch?: () => void;
     onswitch?: (id: string) => void;
     onopenplaylist?: (list: Playlist) => void;
     onnewlibrary?: () => void;
@@ -404,7 +402,7 @@
         aria-current={isCurrent ? "page" : undefined}
         title={item.label}
         data-search={item.id === "search" ? true : undefined}
-        onclick={() => (item.id === "search" ? onsearch() : onnav(item.id))}
+        onclick={() => onnav(item.id)}
       >
         <item.icon size={SIDEBAR_ICON_SIZE} weight={isCurrent ? "fill" : "regular"} class="shrink-0" />
         {#if !collapsed}<span class="truncate">{item.label}</span>{/if}

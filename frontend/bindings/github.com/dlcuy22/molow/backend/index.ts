@@ -59,5 +59,9 @@ export type {
     YTMArtistViewData,
     YTMImport,
     YTMResult,
+    YTMSearchItem,
+    YTMSearchPageMoreResult,
+    YTMSearchPageResult,
+    YTMSearchSection,
     YTMSongTarget
 } from "./models.js";

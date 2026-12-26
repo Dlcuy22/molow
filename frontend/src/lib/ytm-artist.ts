@@ -308,6 +308,53 @@ export async function openYtmAlbumView(album: Album): Promise<void> {
   }
 }
 
+export async function openYtmPlaylistView(playlist: {
+  id: string;
+  name: string;
+  creator?: string;
+  trackCount?: number;
+  coverId?: string;
+  imageUrl?: string;
+}): Promise<void> {
+  if (playlist.id === "") {
+    return;
+  }
+  ytmArtistReturn.set(null);
+  artistSeq++;
+  activeYtmArtistOpen.set(false);
+
+  const meta: Playlist = {
+    id: playlist.id,
+    libraryId: "ytm",
+    name: playlist.name,
+    description: "",
+    remoteId: playlist.id,
+    owned: false,
+    creator: playlist.creator ?? "",
+    trackCount: playlist.trackCount ?? 0,
+    coverId: playlist.coverId ?? "",
+    imageUrl: playlist.imageUrl || undefined,
+  };
+
+  activePlaylist.set(meta);
+  activePlaylistTracks.set([]);
+  activePlaylistError.set("");
+  activePlaylistLoading.set(true);
+
+  try {
+    const rows = (await PlayerService.YTMPlaylistTracks(playlist.id)) ?? [];
+    const tracks = rows.map(mapTrack);
+    activePlaylistTracks.set(tracks);
+    activePlaylist.update((cur) =>
+      cur && cur.id === playlist.id ? { ...cur, trackCount: tracks.length } : cur,
+    );
+  } catch (err) {
+    activePlaylistError.set(errorMessage(err, "Could not load this playlist"));
+  } finally {
+    activePlaylistLoading.set(false);
+  }
+}
+
 export function shuffleYtmArtistTracks(tracks: Track[]): Promise<void> {
   const refs = tracks.map((t) => t.ref).filter((r) => r !== "");
   if (refs.length === 0) {

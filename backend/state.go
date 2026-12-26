@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -36,14 +37,15 @@ type Pin struct {
 // than silence. SidebarWidth is the navigation rail's width in pixels. Both
 // change often, so the document is written on a debounce, not on every step.
 type SessionState struct {
-	Version         int     `json:"version"`
-	Volume          float64 `json:"volume"`
-	SidebarWidth    int     `json:"sidebarWidth"`
-	Pins            []Pin   `json:"pins"`
-	DefaultLibrary  string  `json:"defaultLibraryId"`
-	TranslateLyrics bool           `json:"translateLyrics"`
-	AutoMixDisabled bool           `json:"autoMixDisabled"`
-	Preview         *PreviewConfig `json:"preview,omitempty"`
+	Version         int                 `json:"version"`
+	Volume          float64             `json:"volume"`
+	SidebarWidth    int                 `json:"sidebarWidth"`
+	Pins            []Pin               `json:"pins"`
+	SearchHistory   map[string][]string `json:"searchHistory,omitempty"`
+	DefaultLibrary  string              `json:"defaultLibraryId"`
+	TranslateLyrics bool                `json:"translateLyrics"`
+	AutoMixDisabled bool                `json:"autoMixDisabled"`
+	Preview         *PreviewConfig      `json:"preview,omitempty"`
 	// Decode effect stages separately so an incompatible plugin cannot reset other preferences.
 	Effects json.RawMessage `json:"effects,omitempty"`
 	// AppliedPresets joins each stage ID to the preset last applied to it.
@@ -140,6 +142,7 @@ func normalizeSessionState(s SessionState) SessionState {
 	}
 	s.SidebarWidth = clampSidebarWidth(s.SidebarWidth)
 	s.Pins = normalizePins(s.Pins)
+	s.SearchHistory = normalizeSearchHistoryMap(s.SearchHistory)
 	if len(s.AppliedPresets) > 0 {
 		clean := make(map[string]AppliedPreset, len(s.AppliedPresets))
 		for id, ap := range s.AppliedPresets {
@@ -245,6 +248,60 @@ const (
 	maxSidebarWidth     = 280
 	defaultSidebarWidth = 200
 )
+
+// searchHistoryMax bounds stored recent queries per library so state.json stays small.
+const searchHistoryMax = 20
+
+// normalizeSearchHistory trims whitespace, drops empties and case-insensitive
+// duplicates, and caps the list to searchHistoryMax entries.
+func normalizeSearchHistory(entries []string) []string {
+	if len(entries) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(entries))
+	out := make([]string, 0, min(len(entries), searchHistoryMax))
+	for _, raw := range entries {
+		q := strings.TrimSpace(raw)
+		if q == "" {
+			continue
+		}
+		key := strings.ToLower(q)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, q)
+		if len(out) >= searchHistoryMax {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func normalizeSearchHistoryMap(src map[string][]string) map[string][]string {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make(map[string][]string, len(src))
+	for libID, entries := range src {
+		id := strings.TrimSpace(libID)
+		if id == "" {
+			continue
+		}
+		clean := normalizeSearchHistory(entries)
+		if len(clean) == 0 {
+			continue
+		}
+		out[id] = clean
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
 
 // clampSidebarWidth bounds the persisted sidebar width to the handle's range.
 func clampSidebarWidth(px int) int {

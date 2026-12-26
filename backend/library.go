@@ -595,6 +595,7 @@ func (s *PlayerService) RemoveLibrary(id string) error {
 		return err
 	}
 	s.prunePins(func(p Pin) bool { return p.LibraryID == id })
+	s.pruneSearchHistory(id)
 
 	return nil
 }

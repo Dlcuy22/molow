@@ -457,20 +457,22 @@ type ytmProvider struct {
 	// apiMu guards the whole set: a sign-in swaps every call at once while a
 	// track may be opening or a search running, so readers take a snapshot
 	// through calls rather than touch the fields directly.
-	apiMu            sync.RWMutex
-	client           *ytm.Client
-	clientResolver   func(ref string) (*ytm.Client, error)
-	defaultClient    func() *ytm.Client
-	resolve          func(context.Context, string) (*ytm.Streams, error)
-	resolveVideo     func(context.Context, string, ytm.StreamOptions) (*ytm.Streams, error)
-	resolveMediaKind func(context.Context, string) (string, error)
-	search           func(context.Context, string, string, bool) (*ytm.SearchResults, error)
-	loadArtist       func(context.Context, string) (*ytm.Artist, error)
-	loadPlaylist     func(context.Context, string, *ytm.BuiltInContinuation) (*ytm.Playlist, error)
-	loadMix          func(context.Context, string, *ytm.BuiltInContinuation) (*ytm.Playlist, error)
-	songRadio        func(context.Context, string, *string, []ytm.RadioBuilderModifier) (*ytm.RadioData, error)
-	loadSong         func(context.Context, string) (*ytm.Song, error)
-	lyrics           func(context.Context, string) (*ytm.Lyrics, error)
+	apiMu              sync.RWMutex
+	client             *ytm.Client
+	clientResolver     func(ref string) (*ytm.Client, error)
+	defaultClient      func() *ytm.Client
+	resolve            func(context.Context, string) (*ytm.Streams, error)
+	resolveVideo       func(context.Context, string, ytm.StreamOptions) (*ytm.Streams, error)
+	resolveMediaKind   func(context.Context, string) (string, error)
+	search             func(context.Context, string, string, bool) (*ytm.SearchResults, error)
+	searchContinuation func(context.Context, string) ([]ytm.MediaItem, string, error)
+	searchSuggestions  func(context.Context, string) ([]ytm.SearchSuggestion, error)
+	loadArtist         func(context.Context, string) (*ytm.Artist, error)
+	loadPlaylist       func(context.Context, string, *ytm.BuiltInContinuation) (*ytm.Playlist, error)
+	loadMix            func(context.Context, string, *ytm.BuiltInContinuation) (*ytm.Playlist, error)
+	songRadio          func(context.Context, string, *string, []ytm.RadioBuilderModifier) (*ytm.RadioData, error)
+	loadSong           func(context.Context, string) (*ytm.Song, error)
+	lyrics             func(context.Context, string) (*ytm.Lyrics, error)
 
 	// retrying marks a resolve between connectivity retries, for the play button spinner.
 	retrying atomic.Bool
@@ -520,15 +522,17 @@ type mediaKindCall struct {
 // sign-in replaces the client, and a reader that mixed an old resolve with a
 // new search would be talking to two sessions at once.
 type ytmCalls struct {
-	resolve      func(context.Context, string) (*ytm.Streams, error)
-	resolveVideo func(context.Context, string, ytm.StreamOptions) (*ytm.Streams, error)
-	search       func(context.Context, string, string, bool) (*ytm.SearchResults, error)
-	loadArtist   func(context.Context, string) (*ytm.Artist, error)
-	loadPlaylist func(context.Context, string, *ytm.BuiltInContinuation) (*ytm.Playlist, error)
-	loadMix      func(context.Context, string, *ytm.BuiltInContinuation) (*ytm.Playlist, error)
-	songRadio    func(context.Context, string, *string, []ytm.RadioBuilderModifier) (*ytm.RadioData, error)
-	loadSong     func(context.Context, string) (*ytm.Song, error)
-	lyrics       func(context.Context, string) (*ytm.Lyrics, error)
+	resolve            func(context.Context, string) (*ytm.Streams, error)
+	resolveVideo       func(context.Context, string, ytm.StreamOptions) (*ytm.Streams, error)
+	search             func(context.Context, string, string, bool) (*ytm.SearchResults, error)
+	searchContinuation func(context.Context, string) ([]ytm.MediaItem, string, error)
+	searchSuggestions  func(context.Context, string) ([]ytm.SearchSuggestion, error)
+	loadArtist         func(context.Context, string) (*ytm.Artist, error)
+	loadPlaylist       func(context.Context, string, *ytm.BuiltInContinuation) (*ytm.Playlist, error)
+	loadMix            func(context.Context, string, *ytm.BuiltInContinuation) (*ytm.Playlist, error)
+	songRadio          func(context.Context, string, *string, []ytm.RadioBuilderModifier) (*ytm.RadioData, error)
+	loadSong           func(context.Context, string) (*ytm.Song, error)
+	lyrics             func(context.Context, string) (*ytm.Lyrics, error)
 }
 
 func callsFromClient(client *ytm.Client, log *slog.Logger) ytmCalls {
@@ -539,10 +543,12 @@ func callsFromClient(client *ytm.Client, log *slog.Logger) ytmCalls {
 		client.SetLogger(log)
 	}
 	return ytmCalls{
-		resolve:      client.GetStream,
-		resolveVideo: client.GetStreamWithOptions,
-		search:       client.Search,
-		loadArtist:   client.LoadArtist,
+		resolve:            client.GetStream,
+		resolveVideo:       client.GetStreamWithOptions,
+		search:             client.Search,
+		searchContinuation: client.GetSearchContinuation,
+		searchSuggestions:  client.GetSearchSuggestions,
+		loadArtist:         client.LoadArtist,
 		loadPlaylist: func(ctx context.Context, id string, cont *ytm.BuiltInContinuation) (*ytm.Playlist, error) {
 			return client.LoadPlaylist(ctx, id, cont, nil, nil, false)
 		},
@@ -562,6 +568,12 @@ func overlayCalls(base, over ytmCalls) ytmCalls {
 	}
 	if over.search != nil {
 		base.search = over.search
+	}
+	if over.searchContinuation != nil {
+		base.searchContinuation = over.searchContinuation
+	}
+	if over.searchSuggestions != nil {
+		base.searchSuggestions = over.searchSuggestions
 	}
 	if over.loadArtist != nil {
 		base.loadArtist = over.loadArtist
@@ -586,15 +598,17 @@ func overlayCalls(base, over ytmCalls) ytmCalls {
 
 func (p *ytmProvider) overridesLocked() ytmCalls {
 	return ytmCalls{
-		resolve:      p.resolve,
-		resolveVideo: p.resolveVideo,
-		search:       p.search,
-		loadArtist:   p.loadArtist,
-		loadPlaylist: p.loadPlaylist,
-		loadMix:      p.loadMix,
-		songRadio:    p.songRadio,
-		loadSong:     p.loadSong,
-		lyrics:       p.lyrics,
+		resolve:            p.resolve,
+		resolveVideo:       p.resolveVideo,
+		search:             p.search,
+		searchContinuation: p.searchContinuation,
+		searchSuggestions:  p.searchSuggestions,
+		loadArtist:         p.loadArtist,
+		loadPlaylist:       p.loadPlaylist,
+		loadMix:            p.loadMix,
+		songRadio:          p.songRadio,
+		loadSong:           p.loadSong,
+		lyrics:             p.lyrics,
 	}
 }
 

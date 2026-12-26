@@ -1811,6 +1811,50 @@ func (s *PlayerService) SetPins(pins []Pin) error {
 	return nil
 }
 
+// SetSearchHistory replaces the recent search queries for one library and
+// persists state.json immediately.
+func (s *PlayerService) SetSearchHistory(libraryID string, entries []string) error {
+	id := strings.TrimSpace(libraryID)
+	if id == "" {
+		return nil
+	}
+	clean := normalizeSearchHistory(entries)
+	s.stateMu.Lock()
+	if len(clean) == 0 {
+		delete(s.state.SearchHistory, id)
+		if len(s.state.SearchHistory) == 0 {
+			s.state.SearchHistory = nil
+		}
+	} else {
+		if s.state.SearchHistory == nil {
+			s.state.SearchHistory = make(map[string][]string)
+		}
+		s.state.SearchHistory[id] = clean
+	}
+	s.stateMu.Unlock()
+	s.saveStateNow()
+
+	return nil
+}
+
+func (s *PlayerService) pruneSearchHistory(libraryID string) {
+	if libraryID == "" {
+		return
+	}
+	s.stateMu.Lock()
+	_, exists := s.state.SearchHistory[libraryID]
+	if exists {
+		delete(s.state.SearchHistory, libraryID)
+		if len(s.state.SearchHistory) == 0 {
+			s.state.SearchHistory = nil
+		}
+	}
+	s.stateMu.Unlock()
+	if exists {
+		s.saveStateNow()
+	}
+}
+
 func (s *PlayerService) prunePins(drop func(Pin) bool) {
 	s.stateMu.Lock()
 	kept := make([]Pin, 0, len(s.state.Pins))

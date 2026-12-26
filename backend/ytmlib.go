@@ -531,16 +531,7 @@ func (y *ytmSource) ArtistTracks(_ context.Context, artist string) ([]library.Tr
 }
 
 func (y *ytmSource) Search(_ context.Context, query string, limit int) (library.Page, error) {
-	if limit <= 0 {
-		limit = 40
-	}
-	items, err := y.store.Search(y.id, query, limit)
-	if err != nil {
-		return library.Page{}, err
-	}
-	return library.Page{Shelves: []library.Shelf{{
-		ID: "search", Title: "Songs", Layout: "list", Kind: "tracks", Items: items,
-	}}}, nil
+	return y.store.SearchPage(y.id, query, limit)
 }
 
 func (y *ytmSource) Playlists(context.Context) ([]library.Playlist, error) {

@@ -121,15 +121,10 @@ func (s *PlayerService) YTMPlaylistTracks(playlistID string) ([]YTMArtistTrack, 
 	if s.ytmProv == nil {
 		return nil, fmt.Errorf("ytm: provider unavailable")
 	}
-	loadPlaylist := s.ytmProv.calls().loadPlaylist
-	if loadPlaylist == nil {
-		return nil, fmt.Errorf("ytm: playlist loader unavailable")
-	}
-
 	ctx, cancel := context.WithTimeout(s.ctx, ytmHTTPTimeout)
 	defer cancel()
 
-	pl, err := loadPlaylist(ctx, playlistID, nil)
+	pl, err := s.loadPlaylistOrMix(ctx, s.ytmProv.calls(), playlistID)
 	if err != nil {
 		return nil, err
 	}

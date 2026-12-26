@@ -111,6 +111,7 @@ export interface Playlist {
   coverIds?: string[];
   creator?: string;
   coverId?: string;
+  imageUrl?: string;
   customCover?: boolean;
   album?: Album;
   artist?: Artist;

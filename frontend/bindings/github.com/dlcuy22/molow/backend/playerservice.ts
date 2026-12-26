@@ -916,6 +916,21 @@ export function SaveEffectPreset(stageID: string, name: string): $CancellablePro
 }
 
 /**
+ * SearchYTMPage queries YouTube Music for the dedicated Search page. When query
+ * is a YouTube or YouTube Music link, it resolves the target directly.
+ */
+export function SearchYTMPage(query: string, filter: string): $CancellablePromise<$models.YTMSearchPageResult> {
+    return $Call.ByID(1289602396, query, filter);
+}
+
+/**
+ * SearchYTMPageMore loads the next page of a filtered YouTube Music search tab.
+ */
+export function SearchYTMPageMore(filter: string, continuation: string): $CancellablePromise<$models.YTMSearchPageMoreResult> {
+    return $Call.ByID(2269714085, filter, continuation);
+}
+
+/**
  * SearchYTMSongs queries YouTube Music and caches metadata for result and cover lookups.
  */
 export function SearchYTMSongs(query: string): $CancellablePromise<$models.YTMResult[] | null> {
@@ -1082,6 +1097,14 @@ export function SetPreviewConfig(cfg: $models.PreviewConfig): $CancellablePromis
  */
 export function SetRepeat(mode: string): $CancellablePromise<void> {
     return $Call.ByID(1676954632, mode);
+}
+
+/**
+ * SetSearchHistory replaces the recent search queries for one library and
+ * persists state.json immediately.
+ */
+export function SetSearchHistory(libraryID: string, entries: string[] | null): $CancellablePromise<void> {
+    return $Call.ByID(2930716801, libraryID, entries);
 }
 
 /**
@@ -1288,4 +1311,11 @@ export function YTMArtistForTrack(ref: string, artistName: string): $Cancellable
  */
 export function YTMPlaylistTracks(playlistID: string): $CancellablePromise<$models.YTMArtistTrack[] | null> {
     return $Call.ByID(746755357, playlistID);
+}
+
+/**
+ * YTMSearchSuggestions fetches live query autocomplete suggestions for YTM search.
+ */
+export function YTMSearchSuggestions(query: string): $CancellablePromise<string[] | null> {
+    return $Call.ByID(2041603552, query);
 }

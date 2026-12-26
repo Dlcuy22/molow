@@ -36,6 +36,7 @@ export const libraryId = writable<string>("");
 export const homePage = writable<Page>({ shelves: [], cursor: "" });
 export const libraryPage = writable<Page>({ shelves: [], cursor: "" });
 export const searchPage = writable<Page>({ shelves: [], cursor: "" });
+export const searchLibraryLoading = writable(false);
 export const libraryLoading = writable(false);
 export const homeLoading = writable(false);
 export const libraryPlaylists = writable<Playlist[]>([]);
@@ -1046,17 +1047,33 @@ export function ensurePlaylistCover(
   return task;
 }
 
+let searchLibrarySeq = 0;
+
 export async function searchLibrary(query: string): Promise<void> {
   const id = get(libraryId);
-  if (id === "" || query.trim() === "") {
+  const q = query.trim();
+  const seq = ++searchLibrarySeq;
+  if (id === "" || q === "") {
+    searchLibraryLoading.set(false);
     searchPage.set({ shelves: [], cursor: "" });
 
     return;
   }
+  searchLibraryLoading.set(true);
   try {
-    searchPage.set(toPage(await PlayerService.LibrarySearch(id, query.trim(), 40)));
+    const page = toPage(await PlayerService.LibrarySearch(id, q, 40));
+    if (seq !== searchLibrarySeq || get(libraryId) !== id) {
+      return;
+    }
+    searchPage.set(page);
   } catch {
-    searchPage.set({ shelves: [], cursor: "" });
+    if (seq === searchLibrarySeq) {
+      searchPage.set({ shelves: [], cursor: "" });
+    }
+  } finally {
+    if (seq === searchLibrarySeq) {
+      searchLibraryLoading.set(false);
+    }
   }
 }
 
@@ -1105,7 +1122,7 @@ export async function deleteHistoryEntries(ids: number[]): Promise<void> {
 
 /**
  * Searches tracks inside a single library for the Tracks tab filter without
- * altering the global SearchOverlay store.
+ * altering the global searchPage store.
  */
 export async function searchLibraryTracks(
   targetLibraryId: string,

@@ -529,6 +529,7 @@ export interface SessionState {
     "volume": number;
     "sidebarWidth": number;
     "pins": Pin[] | null;
+    "searchHistory"?: { [_ in string]?: string[] | null } | null;
     "defaultLibraryId": string;
     "translateLyrics": boolean;
     "autoMixDisabled": boolean;
@@ -840,6 +841,55 @@ export interface YTMResult {
      */
     "artistId": string;
     "playable": boolean;
+}
+
+/**
+ * YTMSearchItem is one entry rendered on the dedicated Search page.
+ */
+export interface YTMSearchItem {
+    "kind": string;
+    "id": string;
+    "ref"?: string;
+    "title": string;
+    "subtitle"?: string;
+    "artist"?: string;
+    "artistId"?: string;
+    "album"?: string;
+    "durationMs"?: number;
+    "year"?: number;
+    "trackCount"?: number;
+    "explicit"?: boolean;
+    "imageUrl"?: string;
+    "playable": boolean;
+}
+
+/**
+ * YTMSearchPageMoreResult is one continuation page for a filtered search tab.
+ */
+export interface YTMSearchPageMoreResult {
+    "items": YTMSearchItem[] | null;
+    "continuation"?: string;
+}
+
+/**
+ * YTMSearchPageResult is the payload returned by SearchYTMPage.
+ */
+export interface YTMSearchPageResult {
+    "topResult"?: YTMSearchItem | null;
+    "sections": YTMSearchSection[] | null;
+    "items": YTMSearchItem[] | null;
+    "continuation"?: string;
+    "suggestedCorrection"?: string;
+    "directUrl"?: boolean;
+}
+
+/**
+ * YTMSearchSection groups items of one kind on the Search page "All" tab.
+ */
+export interface YTMSearchSection {
+    "kind": string;
+    "title": string;
+    "items": YTMSearchItem[] | null;
 }
 
 /**

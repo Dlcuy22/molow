@@ -1,5 +1,9 @@
 <script module lang="ts">
   const searchScrollPositions = new Map<string, number>();
+  let lastDispatchedLibKey = "";
+  let lastDispatchedYtmKey = "";
+  let lastDispatchedSugKey = "";
+  let lastFocusToken = 0;
 </script>
 
 <script lang="ts">
@@ -187,9 +191,16 @@
   let libTimer: ReturnType<typeof setTimeout> | null = null;
   let ytmTimer: ReturnType<typeof setTimeout> | null = null;
   let sugTimer: ReturnType<typeof setTimeout> | null = null;
-  let lastDispatchedLibKey = "";
-  let lastDispatchedYtmKey = "";
-  let lastDispatchedSugKey = "";
+  let skipNextFocusDropdown = false;
+
+  function focusInputQuietly() {
+    if (!inputEl || document.activeElement === inputEl) return;
+    skipNextFocusDropdown = true;
+    inputEl.focus();
+    queueMicrotask(() => {
+      skipNextFocusDropdown = false;
+    });
+  }
 
   function clearTimers() {
     if (libTimer !== null) {
@@ -234,7 +245,9 @@
     } else {
       updateAvailableBelow();
     }
-    inputEl?.focus();
+    if (trimmedQuery === "") {
+      inputEl?.focus();
+    }
 
     const onResize = () => updateAvailableBelow();
     const onPointerDown = (e: PointerEvent) => {
@@ -254,8 +267,10 @@
   });
 
   $effect(() => {
-    void focusToken;
-    inputEl?.focus();
+    const nextToken = focusToken;
+    if (nextToken === lastFocusToken) return;
+    lastFocusToken = nextToken;
+    focusInputQuietly();
     updateAvailableBelow();
   });
 
@@ -470,6 +485,10 @@
 
   function handleInputFocus() {
     updateAvailableBelow();
+    if (skipNextFocusDropdown) {
+      skipNextFocusDropdown = false;
+      return;
+    }
     if (trimmedQuery !== "" && !isUrl) {
       dropdownOpen = true;
     }

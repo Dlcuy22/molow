@@ -1379,6 +1379,24 @@ func (s *Store) BackfillTrackMediaKind(ref, mediaKind string) error {
 	return err
 }
 
+// SetTrackMediaKind overwrites media_kind on catalogued rows matching ref,
+// healing stale misclassifications once InnerTube confirms the authoritative kind.
+func (s *Store) SetTrackMediaKind(ref, mediaKind string) error {
+	kind, _, native, ok := library.ParseRemoteRef(ref)
+	if !ok || mediaKind == "" {
+		return nil
+	}
+	_, err := s.db.Exec(
+		`UPDATE track
+		 SET media_kind = ?,
+		     updated_at = ?
+		 WHERE kind = ? AND native_id = ?`,
+		mediaKind, time.Now().Unix(), string(kind), native,
+	)
+
+	return err
+}
+
 // MarkMissing flags every file row in libraryID that a scan did not see.
 func (s *Store) MarkMissing(libraryID string, scanStart int64) error {
 	_, err := s.db.Exec(

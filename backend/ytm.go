@@ -1617,27 +1617,7 @@ func (p *ytmProvider) resolveTrackMediaKind(ctx context.Context, ref string) str
 		p.mediaKindMu.Unlock()
 	}()
 
-	kind := ytmMediaUnknown
-	p.apiMu.RLock()
-	custom := p.resolveMediaKind
-	hasOverrideLoadSong := p.loadSong != nil
-	hasClient := p.client != nil || p.defaultClient != nil || p.clientResolver != nil
-	p.apiMu.RUnlock()
-
-	switch {
-	case custom != nil:
-		if k, err := custom(ctx, id); err == nil {
-			kind = normalizeYTMMediaKind(k)
-		}
-	case hasOverrideLoadSong:
-		if calls, err := p.callsFor(ref); err == nil && calls.loadSong != nil {
-			if song, lerr := calls.loadSong(ctx, id); lerr == nil && song != nil {
-				kind = ytmSongMediaKind(song.Type)
-			}
-		}
-	case hasClient:
-		kind = p.fetchInnerTubeMediaKind(ctx, id)
-	}
+	kind := p.queryTrackMediaKind(ctx, ref, id)
 
 	if kind != ytmMediaUnknown {
 		if p.index != nil {
@@ -1649,6 +1629,45 @@ func (p *ytmProvider) resolveTrackMediaKind(ctx context.Context, ref string) str
 	}
 	call.kind = kind
 	return kind
+}
+
+// verifyTrackMediaKind queries InnerTube directly, bypassing cached media_kind,
+// so stale cached misclassifications can be confirmed and healed.
+func (p *ytmProvider) verifyTrackMediaKind(ctx context.Context, ref string) string {
+	if p == nil || !isYTMRef(ref) {
+		return ytmMediaUnknown
+	}
+	id := ytmID(ref)
+	if id == "" {
+		return ytmMediaUnknown
+	}
+
+	return p.queryTrackMediaKind(ctx, ref, id)
+}
+
+func (p *ytmProvider) queryTrackMediaKind(ctx context.Context, ref, id string) string {
+	p.apiMu.RLock()
+	custom := p.resolveMediaKind
+	hasOverrideLoadSong := p.loadSong != nil
+	hasClient := p.client != nil || p.defaultClient != nil || p.clientResolver != nil
+	p.apiMu.RUnlock()
+
+	switch {
+	case custom != nil:
+		if k, err := custom(ctx, id); err == nil {
+			return normalizeYTMMediaKind(k)
+		}
+	case hasOverrideLoadSong:
+		if calls, err := p.callsFor(ref); err == nil && calls.loadSong != nil {
+			if song, lerr := calls.loadSong(ctx, id); lerr == nil && song != nil {
+				return ytmSongMediaKind(song.Type)
+			}
+		}
+	case hasClient:
+		return p.fetchInnerTubeMediaKind(ctx, id)
+	}
+
+	return ytmMediaUnknown
 }
 
 func (p *ytmProvider) fetchInnerTubeMediaKind(ctx context.Context, videoID string) string {

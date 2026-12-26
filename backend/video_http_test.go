@@ -4,10 +4,15 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"runtime"
 	"sync/atomic"
 	"testing"
 
+	"github.com/dlcuy22/molow/internal/library"
+	"github.com/dlcuy22/molow/internal/library/sqlite"
+	"github.com/dlcuy22/molow/internal/trackcache"
 	ytm "github.com/dlcuy22/ytm-go"
 )
 
@@ -415,5 +420,100 @@ func TestSnapshotHasVideo(t *testing.T) {
 	}
 	if svc.trackHasVideo("/music/song.flac") {
 		t.Fatal("trackHasVideo(local) = true, want false")
+	}
+}
+
+func TestResolveVideoHealsStaleCachedArtTrack(t *testing.T) {
+	store, err := sqlite.OpenMemory()
+	if err != nil {
+		t.Fatalf("sqlite.OpenMemory: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	const (
+		libID = "ytm_lib1"
+		vid   = "iLOq3u5LH0U"
+	)
+	ref := library.ScopedRemoteRef(library.KindYTM, libID, vid)
+	if _, err := store.AddLibrary(library.Library{ID: libID, Kind: library.KindYTM, Name: "YTM"}); err != nil {
+		t.Fatalf("AddLibrary: %v", err)
+	}
+	if _, err := store.UpsertRemoteTrack(libID, library.KindYTM, sqlite.TrackRow{
+		NativeID:  vid,
+		Title:     "Tarot",
+		Artist:    ".Feast",
+		MediaKind: ytmMediaVideo,
+	}); err != nil {
+		t.Fatalf("UpsertRemoteTrack: %v", err)
+	}
+
+	tracks, err := trackcache.Open(t.TempDir(), 4<<20)
+	if err != nil {
+		t.Fatalf("trackcache.Open: %v", err)
+	}
+	tmp := filepath.Join(t.TempDir(), "audio.opus")
+	if err := os.WriteFile(tmp, []byte("opus-data"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	if _, err := tracks.CommitFileExtMeta(vid, ".opus", tmp, &trackcache.Meta{
+		Ref:       ref,
+		LibraryID: libID,
+		Kind:      string(library.KindYTM),
+		NativeID:  vid,
+		Title:     "Tarot",
+		Artist:    ".Feast",
+		MediaKind: ytmMediaVideo,
+	}); err != nil {
+		t.Fatalf("CommitFileExtMeta: %v", err)
+	}
+
+	idx := newYTMIndex()
+	idx.put(ytmTrack{ID: vid, Title: "Tarot", Artist: ".Feast", MediaKind: ytmMediaVideo})
+
+	svc := &PlayerService{
+		ytm:      idx,
+		libStore: store,
+		tracks:   tracks,
+		ytmProv: &ytmProvider{
+			index: idx,
+			resolveMediaKind: func(_ context.Context, songID string) (string, error) {
+				if songID == vid {
+					return ytmMediaSong, nil
+				}
+				return ytmMediaVideo, nil
+			},
+			resolveVideo: func(_ context.Context, songID string, _ ytm.StreamOptions) (*ytm.Streams, error) {
+				return &ytm.Streams{
+					VideoID: songID,
+					VideoFormats: []ytm.VideoFormat{{
+						Itag:     136,
+						MimeType: `video/mp4; codecs="avc1.4D401F"`,
+						Codec:    "avc1",
+						Width:    720,
+						Height:   720,
+						URL:      "https://example.invalid/square",
+					}},
+				}, nil
+			},
+		},
+	}
+
+	handler := svc.assetMiddleware()(http.NotFoundHandler())
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/video/"+ref+"?q=720p", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("stale cached Art Track status = %d, want 404", rec.Code)
+	}
+	if got := svc.ytmProv.cachedMediaKind(ref); got != ytmMediaSong {
+		t.Fatalf("in-memory cachedMediaKind = %q, want %q", got, ytmMediaSong)
+	}
+	if svc.trackHasVideo(ref) {
+		t.Fatal("trackHasVideo = true after healing, want false")
+	}
+	if meta, ok := tracks.Meta(vid); !ok || meta.MediaKind != ytmMediaSong {
+		t.Fatalf("trackcache Meta.MediaKind = %q (ok=%v), want %q", meta.MediaKind, ok, ytmMediaSong)
+	}
+	if rm, ok, err := store.TrackRemoteMeta(ref); err != nil || !ok || rm.MediaKind != ytmMediaSong {
+		t.Fatalf("sqlite media_kind = %q (ok=%v, err=%v), want %q", rm.MediaKind, ok, err, ytmMediaSong)
 	}
 }

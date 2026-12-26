@@ -39,17 +39,38 @@ type videoResolveCall struct {
 }
 
 type videoFormatCache struct {
-	mu       sync.Mutex
-	entries  map[videoCacheKey]ytm.VideoFormat
-	order    []videoCacheKey
-	inflight map[videoCacheKey]*videoResolveCall
+	mu             sync.Mutex
+	entries        map[videoCacheKey]ytm.VideoFormat
+	order          []videoCacheKey
+	inflight       map[videoCacheKey]*videoResolveCall
+	squareVerified map[string]struct{}
 }
 
 func newVideoFormatCache() *videoFormatCache {
 	return &videoFormatCache{
-		entries:  make(map[videoCacheKey]ytm.VideoFormat),
-		inflight: make(map[videoCacheKey]*videoResolveCall),
+		entries:        make(map[videoCacheKey]ytm.VideoFormat),
+		inflight:       make(map[videoCacheKey]*videoResolveCall),
+		squareVerified: make(map[string]struct{}),
 	}
+}
+
+func (c *videoFormatCache) isSquareVerified(videoID string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.squareVerified[videoID]
+	return ok
+}
+
+func (c *videoFormatCache) markSquareVerified(videoID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.squareVerified) > 512 {
+		clear(c.squareVerified)
+	}
+	if c.squareVerified == nil {
+		c.squareVerified = make(map[string]struct{})
+	}
+	c.squareVerified[videoID] = struct{}{}
 }
 
 func (c *videoFormatCache) get(key videoCacheKey, now time.Time) (ytm.VideoFormat, bool) {
@@ -273,9 +294,22 @@ func (s *PlayerService) resolveVideoFormat(ctx context.Context, ref, videoID str
 		call.err = err
 		return ytm.VideoFormat{}, err
 	}
-	if mediaKind == ytmMediaUnknown && onlySquareVideoFormats(streams.VideoFormats) {
-		call.err = ytm.ErrStreamNotFound
-		return ytm.VideoFormat{}, ytm.ErrStreamNotFound
+	if onlySquareVideoFormats(streams.VideoFormats) {
+		if mediaKind == ytmMediaUnknown {
+			call.err = ytm.ErrStreamNotFound
+			return ytm.VideoFormat{}, ytm.ErrStreamNotFound
+		}
+		if mediaKind == ytmMediaVideo && s.ytmProv.hasMediaKindResolver() && !cache.isSquareVerified(videoID) {
+			verified := s.ytmProv.verifyTrackMediaKind(ctx, ref)
+			if verified == ytmMediaSong {
+				s.healTrackMediaKind(ref, ytmMediaSong)
+				call.err = ytm.ErrStreamNotFound
+				return ytm.VideoFormat{}, ytm.ErrStreamNotFound
+			}
+			if verified == ytmMediaVideo {
+				cache.markSquareVerified(videoID)
+			}
+		}
 	}
 	vf, ok := pickVideoFormatForOS(streams.VideoFormats, maxHeight, runtime.GOOS)
 	if !ok || vf.URL == "" {

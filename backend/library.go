@@ -1335,6 +1335,39 @@ func (s *PlayerService) backfillYTMTrackMediaKind(ref, mediaKind string) {
 	}
 }
 
+func (s *PlayerService) healTrackMediaKind(ref, mediaKind string) {
+	if !isYTMRef(ref) || mediaKind == "" {
+		return
+	}
+	s.logger().Debug("video: healed stale media kind", "ref", ref, "mediaKind", mediaKind)
+	if s.ytm != nil {
+		s.ytm.setMediaKind(ref, mediaKind)
+	}
+	if store, ok := s.libraryStore(); ok {
+		if err := store.SetTrackMediaKind(ref, mediaKind); err != nil {
+			s.logger().Debug("library: heal remote media kind failed", "ref", ref, "error", err)
+		}
+	}
+	if s.tracks != nil {
+		if id := ytmID(ref); id != "" {
+			if meta, ok := s.tracks.Meta(id); ok && meta.MediaKind != mediaKind {
+				meta.MediaKind = mediaKind
+				if err := s.tracks.PutMeta(id, meta); err != nil {
+					s.logger().Debug("trackcache: heal media kind failed", "id", id, "error", err)
+				}
+			}
+		}
+	}
+	if s.player != nil {
+		cur := s.player.Snapshot().Path
+		if cur != "" && canonicalYTMIndexKey(cur) == canonicalYTMIndexKey(ref) {
+			snap := s.Snapshot()
+			s.syncMusicVideo(snap)
+			s.emitState(snap)
+		}
+	}
+}
+
 func (s *PlayerService) resolveRemoteLikeTarget(path string) (library.Likable, string, bool) {
 	kind, libID, nativeID, ok := library.ParseRemoteRef(path)
 	if !ok || (kind != library.KindYTM && kind != library.KindNavidrome) || nativeID == "" {

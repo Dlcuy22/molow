@@ -108,10 +108,12 @@ type PlayerService struct {
 	videoKindMu        sync.Mutex
 	videoKindInflight  map[string]struct{}
 	videoKindChecked   map[string]struct{}
-	musicVideoMu       sync.Mutex
-	musicVideoByRef    map[string]string
-	musicVideoInflight map[string]struct{}
-	musicVideoChecked  map[string]struct{}
+	musicVideoMu         sync.Mutex
+	musicVideoByRef      map[string]string
+	musicVideoMeta       map[string]musicVideoResolution
+	musicVideoInflight   map[string]struct{}
+	musicVideoChecked    map[string]struct{}
+	musicVideoLastLogged string
 
 	// queueHydrateDone remembers attempted refs: queueRows runs inside Snapshot on every
 	// emit, so an unremembered miss would retry the song lookup every tick.

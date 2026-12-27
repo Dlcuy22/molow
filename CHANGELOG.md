@@ -17,6 +17,20 @@ without a deprecation cycle.
   personal taste and offline cache support.
 - Up Next reordering (single and multi-select drag), drag-into-queue, and
   play transition animations.
+- New dedicated Search Page (sidebar item).
+- New redesigned Settings modal.
+- [EXPERIMENTAL] Immersive theater MV: uses a blurred copy of the video stream
+  as the background and blends the main player into the view.
+- [EXPERIMENTAL] Search MV for a YouTube Music track.
+- YouTube Music guest account type.
+- Per-tab search and sort controls across library tabs.
+- `Copy link` action in the track context menu, including queue and Up Next
+  tracks.
+- Stock and random cached backdrop images for the Settings previews.
+- `CTRL + P` track preview support for YouTube Music tracks.
+- In-app update progress UI and toast actions.
+- Linux self-update support and nightly Linux packaging.
+- Simple UI support for Linux (GTK4 purego).
 
 ### Changed
 
@@ -24,12 +38,45 @@ without a deprecation cycle.
 - Up Next loading indicator uses a centered inline spinner.
 - Moved detailed Acknowledgements out of [README.md](README.md) into
   [NOTICE](NOTICE), adding credit for Mochy Desktop.
+- Standardized colors, hover states, shadows, and animations across the UI.
+- Removed the cookie header paste field from the create library modal.
+- Removed duplicate tracks between Home Speed Dial and Recently Played.
+- Reduced wasted redraws while smooth-scrolling long track lists.
+- Tinted debug log lines blue.
+- Centered loading spinners on the Search page.
 
 ### Fixed
 
 - Navidrome playlist creation now sets the signed-in owner and private
   visibility.
 - Window resize cursors no longer stick across drags on Windows.
+- Inline video fullscreen button in Album Player now hides when the cursor
+  goes idle.
+- Plain-clicking anywhere on a track row plays the track; selection now
+  requires `Shift`, `Ctrl`, or `Meta` (click or drag).
+- Search page keeps its state on return and displays saved thumbnails for
+  recent results.
+- Prevented edge shelf cards in Home from clipping when zoomed on hover.
+- Video thumbnails now request higher-resolution artwork, and failed artwork
+  fetches stop retrying after a fixed limit.
+- Trimmed the ` - Topic` suffix from Up Next artist names in Automix.
+- In immersive theater mode: zoomed past baked letterbox bars, kept the
+  layout active when lyrics are hidden, cleared space when the queue is open,
+  and removed the buffering backdrop.
+- Persisted the applied EQ preset and fixed the presets folder path on Windows.
+- Paced YouTube Music stream refusal retries before rotating the session.
+- Fixed the Linux updater to ignore package archives when matching release
+  assets.
+- Fixed the GTK program name in Simple UI on Linux.
+- Terminated idle WebKit processes when closing the window on Linux.
+- Kept playback controls and track metadata above the video in immersive
+  theater mode so the like button is no longer clipped.
+- Right-clicking an unselected track row opens its context menu without
+  selecting the row.
+- Added `Clear queue` to each queued track's context menu.
+- Moved the scrollbar in the `Add to playlist` submenu into its own space so
+  it no longer overlaps playlist counts.
+- Virtualized rows in the docked Queue window to match the Album Player queue.
 
 ## [0.10.0] - 2026-12-20
 

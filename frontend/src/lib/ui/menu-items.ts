@@ -408,22 +408,42 @@ function queueTrackItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
       run: () => deps.likeQueueTrack?.(target.id),
     },
   ];
+  const videoId = ytmVideoId(target.id);
+  if (videoId !== "" && deps.copyLink) {
+    items.push({
+      kind: "item",
+      label: "Copy link",
+      icon: LinkIcon,
+      weight: "bold",
+      run: () => deps.copyLink?.(`https://music.youtube.com/watch?v=${videoId}`),
+    });
+  }
   const addPlaylist = addToPlaylistItem([target.id], deps, target.id === "");
   if (addPlaylist) {
     items.push(addPlaylist, { kind: "separator" });
   }
-  items.push({
-    kind: "item",
-    label: "Remove",
-    icon: Trash,
-    weight: "bold",
-    danger: true,
-    run: () => {
-      if (target.queueIndex !== undefined) {
-        deps.removeQueueTrack?.(target.queueIndex);
-      }
+  items.push(
+    {
+      kind: "item",
+      label: "Remove",
+      icon: Trash,
+      weight: "bold",
+      danger: true,
+      run: () => {
+        if (target.queueIndex !== undefined) {
+          deps.removeQueueTrack?.(target.queueIndex);
+        }
+      },
     },
-  });
+    {
+      kind: "item",
+      label: "Clear queue",
+      icon: Trash,
+      weight: "bold",
+      danger: true,
+      run: () => deps.clearQueue?.(),
+    },
+  );
   return items;
 }
 
@@ -452,6 +472,16 @@ function upNextTrackItems(target: MenuTarget, deps: MenuDeps): MenuItem[] {
       },
     },
   ];
+  const videoId = ytmVideoId(target.id);
+  if (videoId !== "" && deps.copyLink) {
+    items.push({
+      kind: "item",
+      label: "Copy link",
+      icon: LinkIcon,
+      weight: "bold",
+      run: () => deps.copyLink?.(`https://music.youtube.com/watch?v=${videoId}`),
+    });
+  }
   const addPlaylist = addToPlaylistItem([target.id], deps, target.id === "");
   if (addPlaylist) {
     items.push(addPlaylist);

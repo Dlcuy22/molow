@@ -2,6 +2,8 @@
   import MusicNote from "phosphor-svelte/lib/MusicNote";
   import { commands } from "../store";
   import { baseName, isRemoteRef } from "../format";
+  import { isLiked } from "../library";
+  import { contextMenu, openContextMenu } from "../ui/context-menu.svelte";
   import ScrollBar from "../ui/ScrollBar.svelte";
   import type { QueueRow } from "../../../bindings/github.com/dlcuy22/molow/backend/models";
 
@@ -25,6 +27,24 @@
       .querySelector<HTMLElement>(`[data-row="${queueIdx}"]`)
       ?.scrollIntoView({ block: "nearest" });
   });
+
+  function openRowMenu(e: MouseEvent, row: QueueRow) {
+    const label = row.title || row.name || baseName(row.path);
+    openContextMenu(e, {
+      kind: "queueTrack",
+      id: row.path,
+      label,
+      libraryId: "",
+      queueIndex: row.index,
+      liked: undefined,
+    });
+    const target = contextMenu.target;
+    void isLiked(row.path).then((on) => {
+      if (contextMenu.open && contextMenu.target === target) {
+        contextMenu.target = { ...target!, liked: on };
+      }
+    });
+  }
 </script>
 
 <!--
@@ -50,6 +70,7 @@
             aria-current={row.active ? "true" : undefined}
             title={isRemoteRef(row.path) ? undefined : row.path}
             onclick={() => commands.playIndex(row.index)}
+            oncontextmenu={(e) => openRowMenu(e, row)}
           >
             <!-- The accent bar is the active marker; the reserved width keeps
                  every row's text aligned whether or not the bar is present. -->

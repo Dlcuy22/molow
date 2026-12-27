@@ -662,24 +662,29 @@ describe("menuItemsFor library", () => {
 });
 
 describe("queue and up next context menus", () => {
-  it("builds Like and Remove for a queued track", () => {
+  it("builds Like, Remove, and Clear queue for a queued track", () => {
     const likedCalls: string[] = [];
     const removedIndices: number[] = [];
+    let cleared = false;
     const items = menuItemsFor(
       { kind: "queueTrack", id: "ytm:abc", label: "Song A", libraryId: "", queueIndex: 2, liked: true },
       deps({
         likeQueueTrack: (ref) => likedCalls.push(ref),
         removeQueueTrack: (i) => removedIndices.push(i),
+        clearQueue: () => { cleared = true; },
       }),
     );
 
-    expect(labels(items)).toEqual(["Like", "Remove"]);
+    expect(labels(items)).toEqual(["Like", "Remove", "Clear queue"]);
     expect(items[0].checked).toBe(true);
     expect(items[1].danger).toBe(true);
+    expect(items[2].danger).toBe(true);
     items[0].run?.();
     items[1].run?.();
+    items[2].run?.();
     expect(likedCalls).toEqual(["ytm:abc"]);
     expect(removedIndices).toEqual([2]);
+    expect(cleared).toBe(true);
   });
 
   it("builds Add to next, Add to Queue, and Remove for an Up Next track", () => {
@@ -726,7 +731,7 @@ describe("queue and up next context menus", () => {
       { kind: "queueTrack", id: "ytm:q1", label: "Queued", libraryId: "", queueIndex: 0 },
       sharedDeps,
     );
-    expect(labels(qItems)).toEqual(["Like", "Add to playlist", "Remove"]);
+    expect(labels(qItems)).toEqual(["Like", "Add to playlist", "Remove", "Clear queue"]);
     const qAdd = qItems.find((i) => i.label === "Add to playlist");
     qAdd?.submenu?.items[0]?.run?.();
     qAdd?.submenu?.action?.run?.();

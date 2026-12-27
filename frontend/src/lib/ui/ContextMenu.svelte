@@ -420,7 +420,7 @@
 {#if activeSubmenu !== null}
   <div
     bind:this={submenuEl}
-    class="fixed z-50 w-56 p-1 {menuSurfaceClass}"
+    class="fixed z-50 w-60 p-1 {menuSurfaceClass}"
     class:invisible={!submenuPlaced}
     class:motion-popover={submenuPlaced}
     style="left:{submenuLeft}px; top:{submenuTop}px"
@@ -488,7 +488,7 @@
     <div
       id="context-submenu-scroll"
       bind:this={scrollEl}
-      class="scroll-none max-h-[240px] overflow-y-auto"
+      class="scroll-none max-h-[240px] overflow-y-auto pr-[18px]"
     >
       {#if filteredSubmenuItems.length === 0}
         <p class="px-2 py-2 text-xs {translucent ? 'text-fg/65' : 'text-muted'}">

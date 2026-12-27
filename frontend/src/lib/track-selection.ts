@@ -236,10 +236,12 @@ export function trackList(node: HTMLElement, list: List) {
   node.addEventListener("contextmenu", e => {
     const el = row(e.target);
     if (!el) return;
+    const i = index(el);
+    if (state.selected.size < 2 || !state.selected.has(i)) {
+      clear();
+      return;
+    }
     expectedPaths = null;
-    const indices = state.context(index(el));
-    publish();
-    if (indices.length < 2) return;
     e.preventDefault();
     e.stopPropagation();
     void actions?.menu(e);

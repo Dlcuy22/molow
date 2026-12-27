@@ -184,6 +184,7 @@ import { showShuffleToast } from "../lib/shuffle";
   const videoSrc = $derived(!$windowMinimized ? trackVideoSrc : null);
 
   let stageEl = $state<HTMLDivElement | null>(null);
+  let mediaEl = $state<HTMLDivElement | null>(null);
   let videoWrapEl = $state<HTMLDivElement | null>(null);
   let videoEl = $state<HTMLVideoElement | null>(null);
   let videoReady = $state(false);
@@ -264,6 +265,7 @@ import { showShuffleToast } from "../lib/shuffle";
     const skipDissolveFlip = dissolveAtToggle;
     dissolveAtToggle = false;
     const stage = stageEl;
+    const media = mediaEl;
     const wrap = videoWrapEl;
     const el = videoEl;
 
@@ -314,11 +316,13 @@ import { showShuffleToast } from "../lib/shuffle";
     const scale = fromW / toW;
 
     if (!nextFs) {
+      if (media) media.style.overflow = "visible";
       if (wrap) wrap.style.overflow = "visible";
       if (stage) stage.style.zIndex = "20";
       el.style.position = "relative";
       el.style.zIndex = "10";
       cleanupVideoFlip = () => {
+        if (media) media.style.overflow = "";
         if (wrap) wrap.style.overflow = "";
         if (stage) stage.style.zIndex = "";
         el.style.position = "";
@@ -880,9 +884,9 @@ import { showShuffleToast } from "../lib/shuffle";
   );
   const playerStageX = $derived.by(() => {
     if (centerPlayer) {
-      return queueVisible ? "calc(-50% - var(--queue-pane-w) / 2)" : "-50%";
+      return queueVisible ? "calc(50vw - 50% - var(--queue-pane-w) / 2)" : "calc(50vw - 50%)";
     }
-    return queueVisible && !lyricsPaneHidden ? "calc(-50% - 28vw)" : "calc(-50% - 25vw)";
+    return queueVisible && !lyricsPaneHidden ? "calc(22vw - 50%)" : "calc(25vw - 50%)";
   });
   const spectrumStageX = $derived.by(() => {
     if (centerPlayer) {
@@ -956,6 +960,9 @@ import { showShuffleToast } from "../lib/shuffle";
     }
   });
 
+  // Keep left-0 top-0 fixed across all non-fullscreen states so cover and
+  // immersive theater mode share one CSS origin and transition smoothly in both
+  // directions without jumping across the viewport.
   const stageWidthClass = $derived.by(() => {
     if (videoFullscreen) {
       return "absolute inset-0 z-10";
@@ -966,12 +973,12 @@ import { showShuffleToast } from "../lib/shuffle";
     if (videoActive) {
       if (centerPlayer) {
         return queueVisible
-          ? "player-stage absolute left-1/2 top-1/2 w-[clamp(320px,42vw,760px)]"
-          : "player-stage absolute left-1/2 top-1/2 w-[clamp(320px,48vw,820px)]";
+          ? "player-stage absolute left-0 top-0 w-[clamp(320px,42vw,760px)]"
+          : "player-stage absolute left-0 top-0 w-[clamp(320px,48vw,820px)]";
       }
-      return "player-stage absolute left-1/2 top-1/2 w-[clamp(300px,38vw,700px)]";
+      return "player-stage absolute left-0 top-0 w-[clamp(300px,38vw,700px)]";
     }
-    return "player-stage absolute left-1/2 top-1/2 w-[clamp(240px,min(28.2vw,50vh),520px)]";
+    return "player-stage absolute left-0 top-0 w-[clamp(240px,min(28.2vw,50vh),520px)]";
   });
   const videoMaxH = $derived(
     centerPlayer ? "clamp(240px, 56vh, 560px)" : "clamp(220px, 52vh, 520px)",
@@ -1368,29 +1375,66 @@ import { showShuffleToast } from "../lib/shuffle";
     style={videoFullscreen
       ? undefined
       : mvDissolve
-        ? "transform: translate3d(0, 0, 0);"
-        : `transform: translate3d(${playerStageX}, -50%, 0)`}
+        ? "transform: translate3d(0px, 0px, 0);"
+        : `transform: translate3d(${playerStageX}, calc(50vh - 50%), 0)`}
   >
-      {#if !videoActive}
-        {#if videoFullscreen}
+      <div
+        bind:this={mediaEl}
+        class={videoFullscreen
+          ? "contents"
+          : `stage-media relative mx-auto overflow-hidden ${mvDissolve ? "" : inlineVideo ? "bg-black/40" : ""}`}
+        style:width={videoFullscreen
+          ? undefined
+          : mvDissolve
+            ? "100%"
+            : inlineVideo
+              ? `min(100%, calc(${videoMaxH} * ${videoAspectRatio}))`
+              : "100%"}
+        style:height={videoFullscreen
+          ? undefined
+          : mvDissolve
+            ? "min(47.5vw, 63vh)"
+            : !videoActive
+              ? "clamp(240px, min(28.2vw, 50vh), 520px)"
+              : undefined}
+        style:aspect-ratio={videoFullscreen
+          ? undefined
+          : mvDissolve
+            ? "auto"
+            : inlineVideo
+              ? videoAspect
+              : undefined}
+        style:border-radius={videoFullscreen
+          ? undefined
+          : mvDissolve || inlineVideo
+            ? "0px"
+            : "16px"}
+      >
+      {#if videoFullscreen}
+        {#if !videoActive}
           <div class="grid h-full w-full place-items-center" aria-hidden={!videoLoading}>
             {#if videoLoading}
               <LoadingSpinner size={32} label="Loading video" />
             {/if}
           </div>
-        {:else}
-          <div class="relative w-full">
-            <Cover id={heldCoverId} alt={snap.album} size={520} radius={16} fill class="w-full" />
-            {#if videoLoading}
-              <div
-                class="pointer-events-none absolute inset-0 grid place-items-center rounded-[16px] bg-black/35"
-                aria-hidden="true"
-              >
-                <LoadingSpinner size={28} label="Loading video" />
-              </div>
-            {/if}
-          </div>
         {/if}
+      {:else}
+        <div
+          class="absolute inset-0 transition-opacity duration-300 {videoActive
+            ? 'pointer-events-none opacity-0'
+            : 'opacity-100'}"
+          aria-hidden={videoActive}
+        >
+          <Cover id={heldCoverId} alt={snap.album} size={520} radius={0} fill class="h-full w-full" />
+          {#if videoLoading && !videoActive}
+            <div
+              class="pointer-events-none absolute inset-0 grid place-items-center bg-black/35"
+              aria-hidden="true"
+            >
+              <LoadingSpinner size={28} label="Loading video" />
+            </div>
+          {/if}
+        </div>
       {/if}
       {#if videoSrc && !videoFailed}
         <div
@@ -1399,16 +1443,9 @@ import { showShuffleToast } from "../lib/shuffle";
             ? videoActive
               ? "absolute inset-0 overflow-hidden"
               : "pointer-events-none absolute h-px w-px overflow-hidden opacity-0"
-            : videoActive
-              ? `group relative ${mvDissolve ? "" : "mx-auto "}max-w-full overflow-hidden ${mvDissolve ? "" : "bg-black/40"}`
-              : "pointer-events-none absolute h-px w-px overflow-hidden opacity-0"}
-          style:aspect-ratio={mvDissolve ? "auto" : inlineVideo ? videoAspect : undefined}
-          style:width={mvDissolve
-            ? "100%"
-            : inlineVideo
-              ? `min(100%, calc(${videoMaxH} * ${videoAspectRatio}))`
-              : undefined}
-          style:height={mvDissolve ? "min(47.5vw, 63vh)" : undefined}
+            : `group absolute inset-0 overflow-hidden transition-opacity duration-300 ${
+                videoActive ? "opacity-100" : "pointer-events-none opacity-0"
+              }`}
         >
         <div class={mvDissolve ? "mv-mask-bottom absolute inset-0" : "h-full w-full"}>
           <div class={mvDissolve ? "mv-mask-right h-full w-full" : "h-full w-full"}>
@@ -1512,13 +1549,12 @@ import { showShuffleToast } from "../lib/shuffle";
           {/if}
         </div>
       {/if}
+      </div>
 
       <div
         class={videoFullscreen
           ? `video-fs-hud absolute bottom-0 left-0 z-10 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-6 pt-16 pb-5 ${cursorIdle ? 'pointer-events-none opacity-0' : 'opacity-100'}`
-          : mvDissolve
-            ? "relative z-10 px-6"
-            : "relative z-10"}
+          : `stage-controls relative z-10 ${mvDissolve ? 'px-6' : 'px-0'}`}
         class:queue-open={videoFullscreen && queueVisible}
       >
       <div class="{videoFullscreen ? '' : 'mt-[clamp(10px,1.2vh,16px)]'} flex items-center gap-2">
@@ -2016,7 +2052,17 @@ import { showShuffleToast } from "../lib/shuffle";
     backface-visibility: hidden;
     transition:
       transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
-      width 300ms cubic-bezier(0.22, 1, 0.36, 1);
+      width 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .stage-media {
+    transition:
+      height 420ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-radius 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .stage-controls {
+    transition: padding 420ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .mv-mask-right {
@@ -2025,15 +2071,17 @@ import { showShuffleToast } from "../lib/shuffle";
       #000 0,
       #000 calc(100% - 280px),
       rgb(0 0 0 / 0.5) calc(100% - 140px),
-      transparent 100%
+      transparent calc(100% - 2px)
     );
     mask-image: linear-gradient(
       to right,
       #000 0,
       #000 calc(100% - 280px),
       rgb(0 0 0 / 0.5) calc(100% - 140px),
-      transparent 100%
+      transparent calc(100% - 2px)
     );
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
   }
 
   .mv-mask-bottom {
@@ -2042,15 +2090,17 @@ import { showShuffleToast } from "../lib/shuffle";
       #000 0,
       #000 calc(100% - clamp(48px, 10vh, 88px)),
       rgb(0 0 0 / 0.45) calc(100% - clamp(24px, 5vh, 44px)),
-      transparent 100%
+      transparent calc(100% - 2px)
     );
     mask-image: linear-gradient(
       to bottom,
       #000 0,
       #000 calc(100% - clamp(48px, 10vh, 88px)),
       rgb(0 0 0 / 0.45) calc(100% - clamp(24px, 5vh, 44px)),
-      transparent 100%
+      transparent calc(100% - 2px)
     );
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
   }
 
   .lyrics-pane {
@@ -2081,6 +2131,8 @@ import { showShuffleToast } from "../lib/shuffle";
     .video-fs-hud,
     .video-fs-lyrics,
     .player-stage,
+    .stage-media,
+    .stage-controls,
     .lyrics-pane {
       transition: none;
     }

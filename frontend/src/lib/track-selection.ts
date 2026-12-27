@@ -282,17 +282,13 @@ export function trackList(node: HTMLElement, list: List) {
       if (e.target instanceof Element && e.target.closest("[data-picked] button:not([data-pick])")) clear();
       return;
     }
-    if (e.target instanceof Element && e.target.closest("[data-play]") && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+    if (!e.ctrlKey && !e.metaKey && !e.shiftKey) {
       if (e.detail <= 1) playRow(index(el));
       return;
     }
     expectedPaths = null;
     state.pick(index(el), e.ctrlKey || e.metaKey, e.shiftKey);
     publish();
-  }, options);
-  node.addEventListener("dblclick", e => {
-    const el = pickTarget(e);
-    if (el && e.target instanceof Element && !e.target.closest("[data-play]")) playRow(index(el));
   }, options);
 
   let drag: AbortController | undefined;
@@ -302,7 +298,7 @@ export function trackList(node: HTMLElement, list: List) {
   }
   node.addEventListener("pointerdown", e => {
     dragged = false;
-    if (list.shiftDrag && !e.shiftKey) return;
+    if (!e.shiftKey && !e.ctrlKey && !e.metaKey) return;
     const el = pickTarget(e);
     if (!el || e.button !== 0 || e.pointerType === "touch") return;
     stop();

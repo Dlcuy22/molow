@@ -7,7 +7,7 @@
   import CoverBars from "./CoverBars.svelte";
   import Marquee from "./Marquee.svelte";
   import ScrollBar from "./ScrollBar.svelte";
-  import { QUEUE_ROW_STEP, rowScrollTopForCenter } from "./album-player-queue";
+  import { computeVirtualRange, QUEUE_ROW_STEP, rowScrollTopForCenter, type VirtualRange } from "./album-player-queue";
   import { contextMenu, openContextMenu } from "./context-menu.svelte";
   import { isLiked } from "../library";
   import { QueueDragController } from "./queue-drag.svelte";
@@ -50,24 +50,80 @@
   let queueRowsEl: HTMLDivElement | undefined = $state();
   let lastOpen = untrack(() => open);
   let wasOpen = false;
+  let range = $state<VirtualRange>(computeVirtualRange(untrack(() => rows.length), 0, 0));
 
   const drag = new QueueDragController({
     initialRows: untrack(() => rows),
     selection,
     getRows: () => rows,
     getRowsContainer: () => queueRowsEl,
-    onBeforeGroupCollapse: (grabbedIdx, slotIdx) => {
+    getIndexOffset: () => range.start,
+    onBeforeGroupCollapse: (grabbedIdx, slotIdx, collapsedLen) => {
       const delta = grabbedIdx - slotIdx;
       if (listEl && delta > 0) {
         listEl.scrollTop = Math.max(0, listEl.scrollTop - delta * QUEUE_ROW_STEP);
       }
+      range = computeVirtualRange(collapsedLen, listEl?.scrollTop ?? 0, listEl?.clientHeight ?? 0);
     },
     onMove: (from, to) => onmove(from, to),
     onMoveGroup: (indices, to) => onmoveGroup(indices, to),
   });
 
+  const visibleRows = $derived(drag.displayRows.slice(range.start, range.end));
+
   $effect(() => {
     drag.syncRows(rows);
+  });
+
+  function syncRange(total: number) {
+    // A pending press freezes the virtual window too, so a snapshot landing
+    // between press and drag-start cannot re-window rows under the pointer.
+    if (drag.isGestureActive) {
+      return;
+    }
+    const next = computeVirtualRange(total, listEl?.scrollTop ?? 0, listEl?.clientHeight ?? 0);
+    if (
+      next.start !== range.start ||
+      next.end !== range.end ||
+      next.topPad !== range.topPad ||
+      next.bottomPad !== range.bottomPad
+    ) {
+      range = next;
+    }
+  }
+
+  $effect(() => {
+    const list = listEl;
+    const isRendered = rendered;
+    const total = drag.displayRows.length;
+    if (!isRendered || !list) {
+      syncRange(total);
+      return;
+    }
+
+    let rafId: number | undefined;
+    const update = () => syncRange(total);
+    const scheduleUpdate = () => {
+      if (rafId !== undefined) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = undefined;
+        update();
+      });
+    };
+
+    update();
+    list.addEventListener("scroll", scheduleUpdate, { passive: true });
+    let ro: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(scheduleUpdate);
+      ro.observe(list);
+    }
+
+    return () => {
+      list.removeEventListener("scroll", scheduleUpdate);
+      ro?.disconnect();
+      if (rafId !== undefined) cancelAnimationFrame(rafId);
+    };
   });
 
   $effect(() => {
@@ -240,9 +296,11 @@
             }}
             role="list"
             class="relative flex flex-col gap-0.5 select-none"
+            style="padding-top: {range.topPad}px; padding-bottom: {range.bottomPad}px;"
             onlostpointercapture={() => drag.onLostPointerCapture()}
           >
-            {#each drag.displayRows as row, i (drag.keyList[i])}
+            {#each visibleRows as row, localIdx (drag.keyList[range.start + localIdx])}
+              {@const i = range.start + localIdx}
               {@const key = drag.keyList[i]}
               {@const isDragging = drag.draggingKey === key}
               {@const isPressed = drag.pressedKey === key}

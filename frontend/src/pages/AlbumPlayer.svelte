@@ -961,7 +961,7 @@ import { showShuffleToast } from "../lib/shuffle";
       return "absolute inset-0 z-10";
     }
     if (mvDissolve) {
-      return "player-stage absolute left-0 top-0 w-[47.5vw]";
+      return "player-stage absolute left-0 top-0 z-10 w-[47.5vw]";
     }
     if (videoActive) {
       if (centerPlayer) {
@@ -1517,8 +1517,8 @@ import { showShuffleToast } from "../lib/shuffle";
         class={videoFullscreen
           ? `video-fs-hud absolute bottom-0 left-0 z-10 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-6 pt-16 pb-5 ${cursorIdle ? 'pointer-events-none opacity-0' : 'opacity-100'}`
           : mvDissolve
-            ? "px-6"
-            : ""}
+            ? "relative z-10 px-6"
+            : "relative z-10"}
         class:queue-open={videoFullscreen && queueVisible}
       >
       <div class="{videoFullscreen ? '' : 'mt-[clamp(10px,1.2vh,16px)]'} flex items-center gap-2">

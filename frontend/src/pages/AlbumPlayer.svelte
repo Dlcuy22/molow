@@ -1500,7 +1500,9 @@ import { showShuffleToast } from "../lib/shuffle";
           {#if videoActive && !videoFullscreen}
             <button
               type="button"
-              class="dock-btn dock-chip absolute right-2 bottom-2 z-10 grid size-8 place-items-center rounded-md bg-black/55 text-fg opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+              class="dock-btn dock-chip absolute right-2 bottom-2 z-10 grid size-8 place-items-center rounded-md bg-black/55 text-fg opacity-0 transition-opacity {cursorIdle
+                ? 'pointer-events-none'
+                : 'group-hover:opacity-100'} focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
               aria-label="Fullscreen video"
               title="Fullscreen (F)"
               onclick={() => (videoFullscreen = true)}

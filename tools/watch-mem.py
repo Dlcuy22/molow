@@ -78,15 +78,45 @@ def render_target_list(data: dict) -> str:
     return "\n".join(lines)
 
 
-def render_timeline(data: dict, targets: list[str] | None = None) -> str:
-    samples = data.get("samples") or []
+def format_elapsed(sample: dict) -> str:
+    elapsed = sample.get("elapsed_s")
+    if isinstance(elapsed, (int, float)):
+        return f"{elapsed:.1f}s"
+    return format_ts(str(sample.get("timestamp", "")))
+
+
+def filter_samples(
+    samples: list[dict], start_s: float | None = None, end_s: float | None = None
+) -> list[dict]:
+    if start_s is None and end_s is None:
+        return samples
+    out: list[dict] = []
+    for sample in samples:
+        elapsed = sample.get("elapsed_s")
+        if not isinstance(elapsed, (int, float)):
+            continue
+        if start_s is not None and elapsed < start_s:
+            continue
+        if end_s is not None and elapsed > end_s:
+            continue
+        out.append(sample)
+    return out
+
+
+def render_timeline(
+    data: dict,
+    targets: list[str] | None = None,
+    start_s: float | None = None,
+    end_s: float | None = None,
+) -> str:
+    samples = filter_samples(data.get("samples") or [], start_s, end_s)
     if not samples:
         return "No samples found."
 
     first = samples[0]
     last = samples[-1]
-    start_ts = format_ts(str(first.get("timestamp", "")))
-    end_ts = format_ts(str(last.get("timestamp", "")))
+    start_ts = format_elapsed(first)
+    end_ts = format_elapsed(last)
     start_uss = (first.get("totals") or {}).get("uss_mb")
     end_uss = (last.get("totals") or {}).get("uss_mb")
 
@@ -144,6 +174,20 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="List available targets in the profile and exit",
     )
+    parser.add_argument(
+        "--from",
+        dest="start_s",
+        type=float,
+        default=None,
+        help="Start of elapsed-seconds window (inclusive)",
+    )
+    parser.add_argument(
+        "--to",
+        dest="end_s",
+        type=float,
+        default=None,
+        help="End of elapsed-seconds window (inclusive)",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -159,7 +203,7 @@ def main(argv: list[str] | None = None) -> int:
         print(render_target_list(data))
         return 0
 
-    print(render_timeline(data, args.target))
+    print(render_timeline(data, args.target, args.start_s, args.end_s))
     return 0
 
 

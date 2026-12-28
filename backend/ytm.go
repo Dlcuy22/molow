@@ -52,6 +52,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strconv"
@@ -1783,7 +1784,48 @@ func (p *ytmProvider) thumbFor(ctx context.Context, url string) []byte {
 // ytvStillURL matches video-host still forms (".../vi/ID/NAME.jpg" and
 // ".../vi_webp/ID/NAME.webp"), whose filename can be traded for a higher-res
 // still. Signed song-artwork and avatar URLs must not be touched.
-var ytvStillURL = regexp.MustCompile(`^(https?://[^/]+)/vi(?:_webp)?/([^/?]+)/[a-z0-9]+\.(?:jpg|webp)(?:[?#].*)?$`)
+var (
+	ytvStillURL      = regexp.MustCompile(`^(https?://[^/]+)/vi(?:_webp)?/([^/?]+)/[a-z0-9]+\.(?:jpg|webp)(?:[?#].*)?$`)
+	googleArtHostRE  = regexp.MustCompile(`(?:^|\.)(?:googleusercontent\.com|ggpht\.com)$`)
+	googleArtSizeRE  = regexp.MustCompile(`=(?:w\d+-h\d+|s\d+)([^/?#]*)(?:[?#]|$)`)
+)
+
+// sizedYTMThumbURL rewrites a YouTube CDN thumbnail URL to match edge so the
+// server can proxy the bytes straight through without decoding or resizing.
+func sizedYTMThumbURL(rawURL string, edge int) (string, bool) {
+	if rawURL == "" {
+		return "", false
+	}
+	edge = artwork.NormalizeThumbEdge(edge)
+	if m := ytvStillURL.FindStringSubmatch(rawURL); m != nil {
+		if edge <= 256 {
+			return m[1] + "/vi/" + m[2] + "/mqdefault.jpg", true
+		}
+
+		return "", false
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil || !googleArtHostRE.MatchString(strings.ToLower(parsed.Hostname())) {
+		return "", false
+	}
+	loc := googleArtSizeRE.FindStringSubmatchIndex(rawURL)
+	if loc == nil {
+		return "", false
+	}
+	tail := rawURL[loc[2]:loc[3]]
+	end := loc[1]
+	if end > loc[0] && (rawURL[end-1] == '?' || rawURL[end-1] == '#') {
+		end--
+	}
+	var replacement string
+	if strings.HasPrefix(rawURL[loc[0]:], "=w") {
+		replacement = fmt.Sprintf("=w%d-h%d%s", edge, edge, tail)
+	} else {
+		replacement = fmt.Sprintf("=s%d%s", edge, tail)
+	}
+
+	return rawURL[:loc[0]] + replacement + rawURL[end:], true
+}
 
 func isYTMVideoThumb(url string) bool {
 	if url == "" {
@@ -2584,43 +2626,56 @@ func (c *memThumbLRU) put(key string, data []byte, mime string) {
 	c.items[key] = elem
 }
 
-// searchThumbBytes fetches and downscales a search result thumbnail into the
-// bounded in-memory LRU without writing to artwork.Store on disk.
-func (p *ytmProvider) searchThumbBytes(ctx context.Context, ref, url string) ([]byte, string, bool) {
-	if ref == "" || url == "" {
+// searchThumbBytes fetches a search result thumbnail into the bounded in-memory
+// LRU without writing to artwork.Store on disk. When YouTube's CDN supports
+// the requested edge directly, the bytes are cached verbatim without decoding
+// or resizing.
+func (p *ytmProvider) searchThumbBytes(ctx context.Context, ref, rawURL string, edge int) ([]byte, string, bool) {
+	if ref == "" || rawURL == "" {
 		return nil, "", false
 	}
+	edge = artwork.NormalizeThumbEdge(edge)
+	key := ref + "@" + strconv.Itoa(edge)
 
 	p.searchThumbMu.Lock()
 	if p.searchThumbs == nil {
 		p.searchThumbs = newMemThumbLRU(ytmSearchThumbMax)
 	}
-	if data, mime, ok := p.searchThumbs.get(ref); ok {
+	if data, mime, ok := p.searchThumbs.get(key); ok {
 		p.searchThumbMu.Unlock()
-		p.logger().Debug("artwork: search thumb hit", "ref", ref)
+		p.logger().Debug("artwork: search thumb hit", "ref", ref, "edge", edge)
 
 		return data, mime, true
 	}
 	p.searchThumbMu.Unlock()
 
-	raw := p.thumbFor(ctx, url)
-	if len(raw) == 0 {
-		return nil, "", false
+	var encoded []byte
+	var mime string
+	if sizedURL, ok := sizedYTMThumbURL(rawURL, edge); ok {
+		if raw, err := p.fetch(ctx, nil, sizedURL, ytmMaxThumbBytes); err == nil && len(raw) > 0 {
+			encoded = raw
+			mime = http.DetectContentType(raw)
+		}
 	}
-
-	encoded := raw
-	mime := http.DetectContentType(raw)
-	if img, err := artwork.Decode(raw); err == nil {
-		if out, m, err := artwork.Encode(artwork.Resize(img, ytmSearchThumbEdge)); err == nil {
-			encoded = out
-			mime = m
+	if len(encoded) == 0 {
+		raw := p.thumbFor(ctx, rawURL)
+		if len(raw) == 0 {
+			return nil, "", false
+		}
+		encoded = raw
+		mime = http.DetectContentType(raw)
+		if img, err := artwork.Decode(raw); err == nil {
+			if out, m, err := artwork.Encode(artwork.Resize(img, edge)); err == nil {
+				encoded = out
+				mime = m
+			}
 		}
 	}
 
 	p.searchThumbMu.Lock()
-	p.searchThumbs.put(ref, encoded, mime)
+	p.searchThumbs.put(key, encoded, mime)
 	p.searchThumbMu.Unlock()
-	p.logger().Debug("artwork: search thumb cached in memory", "ref", ref, "bytes", len(encoded))
+	p.logger().Debug("artwork: search thumb cached in memory", "ref", ref, "edge", edge, "bytes", len(encoded))
 
 	return encoded, mime, true
 }

@@ -281,33 +281,7 @@ func (s *PlayerService) ytmSearchCoverBytes(ctx context.Context, ref string, edg
 		}
 	}
 
-	data, mime, ok := s.ytmProv.searchThumbBytes(ctx, ref, t.ThumbnailURL)
-	if !ok {
-		return nil, "", false
-	}
-	data, mime = resizeEncodedForEdge(data, mime, edge)
-
-	return data, mime, true
-}
-
-func resizeEncodedForEdge(data []byte, mime string, edge int) ([]byte, string) {
-	edge = artwork.NormalizeThumbEdge(edge)
-	if edge >= artwork.MaxEdge || len(data) == 0 {
-		return data, mime
-	}
-	img, err := artwork.Decode(data)
-	if err != nil {
-		return data, mime
-	}
-	if b := img.Bounds(); b.Dx() <= edge && b.Dy() <= edge {
-		return data, mime
-	}
-	out, outMime, err := artwork.Encode(artwork.Resize(img, edge))
-	if err != nil {
-		return data, mime
-	}
-
-	return out, outMime
+	return s.ytmProv.searchThumbBytes(ctx, ref, t.ThumbnailURL, edge)
 }
 
 func writeImageBytes(w http.ResponseWriter, r *http.Request, data []byte, mime, cacheControl string) {

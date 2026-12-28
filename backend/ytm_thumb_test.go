@@ -142,3 +142,55 @@ func TestThumbForRetriesTransientFailureAndSkips404(t *testing.T) {
 		t.Fatalf("404 candidate should not retry, got %d hits", missingHits.Load())
 	}
 }
+
+func TestSizedYTMThumbURL(t *testing.T) {
+	cases := []struct {
+		url    string
+		edge   int
+		want   string
+		wantOK bool
+	}{
+		{
+			"https://yt3.googleusercontent.com/abc=w720-h720-l90-rj",
+			64,
+			"https://yt3.googleusercontent.com/abc=w64-h64-l90-rj",
+			true,
+		},
+		{
+			"https://yt3.googleusercontent.com/abc=w120-h120-p-l90-rj",
+			256,
+			"https://yt3.googleusercontent.com/abc=w256-h256-p-l90-rj",
+			true,
+		},
+		{
+			"https://yt3.googleusercontent.com/abc=s1200",
+			128,
+			"https://yt3.googleusercontent.com/abc=s128",
+			true,
+		},
+		{
+			"https://i.ytimg.com/vi/RzXTe-QfWTw/hqdefault.jpg?sqp=abc",
+			128,
+			"https://i.ytimg.com/vi/RzXTe-QfWTw/mqdefault.jpg",
+			true,
+		},
+		{
+			"https://i.ytimg.com/vi/RzXTe-QfWTw/hqdefault.jpg?sqp=abc",
+			512,
+			"",
+			false,
+		},
+		{
+			"http://127.0.0.1:8080/thumb.png",
+			128,
+			"",
+			false,
+		},
+	}
+	for _, c := range cases {
+		got, ok := sizedYTMThumbURL(c.url, c.edge)
+		if ok != c.wantOK || got != c.want {
+			t.Fatalf("sizedYTMThumbURL(%q, %d) = (%q, %v), want (%q, %v)", c.url, c.edge, got, ok, c.want, c.wantOK)
+		}
+	}
+}

@@ -77,6 +77,12 @@ without a deprecation cycle.
 - Moved the scrollbar in the `Add to playlist` submenu into its own space so
   it no longer overlaps playlist counts.
 - Virtualized rows in the docked Queue window to match the Album Player queue.
+- Smoothed the transition between cover art and immersive theater video mode
+  and removed the thin vertical seam along the blended video edge.
+- Reduced memory spikes during YouTube Music search and library sync by
+  requesting matching thumbnail sizes directly from YouTube's CDN (skipping
+  double decoding and resizing) and limiting how many artwork resizes run at
+  once.
 
 ## [0.10.0] - 2026-12-20
 

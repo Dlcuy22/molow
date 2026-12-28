@@ -460,17 +460,37 @@ func (s *PlayerService) trackLyricsMeta(row QueueRow) (ref string, meta lyrics.T
 	return "", meta
 }
 
+func (s *PlayerService) preferredTranslationLang() string {
+	s.appSettingsMu.Lock()
+	defer s.appSettingsMu.Unlock()
+
+	return s.appSettings.Playback.Lyrics.TranslationLanguage
+}
+
 func (s *PlayerService) remoteSheetTier(ctx context.Context, path string) (*lyrics.Document, bool) {
 	if ctx != nil && ctx.Err() != nil {
 		return nil, false
 	}
+	var doc *lyrics.Document
 	if s.sources != nil {
-		if doc, err := s.sources.FetchLyrics(ctx, path); err == nil && doc != nil {
-			return doc, true
+		if d, err := s.sources.FetchLyrics(ctx, path); err == nil && d != nil {
+			doc = d
+		}
+	} else if isYTMRef(path) {
+		if d, ok := s.ytmSheetTierCtx(ctx, path); ok {
+			doc = d
 		}
 	}
-	if s.sources == nil && isYTMRef(path) {
-		return s.ytmSheetTierCtx(ctx, path)
+	if doc != nil && doc.Synced && len(doc.Lines) > 0 {
+		return doc, true
+	}
+	if isYTMRef(path) && (ctx == nil || ctx.Err() == nil) {
+		if ytDoc, ok := fetchYouTubeCaptions(ctx, lyricsHTTP, ytmID(path), s.preferredTranslationLang()); ok {
+			return ytDoc, true
+		}
+	}
+	if doc != nil && len(doc.Lines) > 0 {
+		return doc, true
 	}
 
 	return nil, false

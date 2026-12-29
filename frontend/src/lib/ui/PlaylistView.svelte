@@ -419,7 +419,7 @@
         onpointerdown={() => smoothScroll.stop()}
         ontouchstart={() => smoothScroll.stop()}
       >
-        <div bind:this={smoothInnerEl} class="min-h-full w-full will-change-transform">
+        <div bind:this={smoothInnerEl} class="min-h-full w-full">
         {#if loading && tracks.length === 0}
           <div class="flex h-full min-h-[200px] items-center justify-center">
             <LoadingSpinner label="Sit back while it loads..." />

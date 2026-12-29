@@ -112,14 +112,18 @@
     open,
     livePreview = false,
     initialTab = "general",
+    devEmptyHome = false,
     onclose,
     onaddlibrary,
+    ontoggleDevEmptyHome,
   }: {
     open: boolean;
     livePreview?: boolean;
     initialTab?: SettingsTab | "integration";
+    devEmptyHome?: boolean;
     onclose: () => void;
     onaddlibrary?: (kind?: "local" | "ytm") => void;
+    ontoggleDevEmptyHome?: () => void;
   } = $props();
 
   const TAB_ICONS = {
@@ -1443,7 +1447,7 @@
             class="scroll-none min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-1"
             role="tabpanel"
           >
-          <div bind:this={smoothInnerEl} class="w-full will-change-transform">
+          <div bind:this={smoothInnerEl} class="w-full">
           {#if tab === "general"}
             <div class="scrub-groups flex flex-col gap-5">
               <SettingGroup id="sec-window" label="Window" icon={Monitor}>
@@ -2734,7 +2738,18 @@
               </SettingGroup>
 
               {#if import.meta.env.DEV}
-                <SettingGroup id="sec-about-dev" label="Dev update testing" icon={Flask}>
+                <SettingGroup id="sec-about-dev" label="Dev testing" icon={Flask}>
+                  <SettingRow label="Homepage empty state" description={null}>
+                    {#snippet control()}
+                      <div class="flex max-w-[380px] flex-wrap justify-end gap-1.5">
+                        <Button
+                          label={devEmptyHome ? "Exit app empty state" : "Test app empty state"}
+                          onclick={() => ontoggleDevEmptyHome?.()}
+                        />
+                      </div>
+                    {/snippet}
+                  </SettingRow>
+
                   <SettingRow label="Download edge cases" description={null}>
                     {#snippet control()}
                       <div class="flex max-w-[380px] flex-wrap justify-end gap-1.5">

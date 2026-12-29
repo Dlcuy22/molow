@@ -15,6 +15,7 @@
   import CardPlayButton from "../lib/ui/CardPlayButton.svelte";
   import HorizontalShelf from "../lib/ui/HorizontalShelf.svelte";
   import LoadingSpinner from "../lib/ui/LoadingSpinner.svelte";
+  import OnboardingBg from "../lib/ui/OnboardingBg.svelte";
   import RetryImg from "../lib/ui/RetryImg.svelte";
   import ScrollBar from "../lib/ui/ScrollBar.svelte";
   import { SmoothScroll } from "../lib/ui/smooth-scroll";
@@ -258,6 +259,13 @@ function refsOf(tracks: Track[]): string[] {
   <div class="flex h-full items-center justify-center">
     <LoadingSpinner label="Building your homepage ../\/\/\...." />
   </div>
+{:else if !hasLibraries}
+  <div class="relative flex h-full flex-col overflow-hidden bg-bg-dark">
+    <OnboardingBg />
+    <div class="relative z-10 flex flex-1 flex-col">
+      {@render freshEmpty()}
+    </div>
+  </div>
 {:else}
   <div class="relative h-full" onpointerdown={() => smoothScroll.stop()}>
   <div
@@ -268,75 +276,73 @@ function refsOf(tracks: Track[]): string[] {
     ontouchstart={() => smoothScroll.stop()}
     class="scroll-none @container flex h-full flex-col overflow-y-auto px-6 pb-10 pt-6"
   >
-  <div bind:this={smoothInnerEl} class="flex min-h-full w-full shrink-0 flex-col will-change-transform">
-    <div class="flex items-center justify-between gap-4">
-      <h1 class="min-w-0 truncate font-display text-[40px] font-bold leading-none tracking-tight text-fg">{greeting}</h1>
-      <div class="flex shrink-0 items-center gap-2">
-        <button
-          type="button"
-          class="grid size-8 shrink-0 cursor-pointer place-items-center rounded-md border border-line/60 bg-surface text-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-          aria-label="Refresh home"
-          title="Refresh home"
-          onclick={onrefresh}
-        >
-          <ArrowsClockwise size="15" weight="bold" />
-        </button>
-        {#if heroShelf && heroTrack}
-          {@render shelfPlayAll(refsOf(heroShelf.items))}
-          <button
-            type="button"
-            class="grid size-8 place-items-center rounded-full border border-line bg-bg text-fg transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-default disabled:opacity-35 disabled:hover:bg-bg"
-            aria-label="Scroll mix left"
-            disabled={!heroControls?.canPrev}
-            onclick={() => heroControls?.prev()}
-          >
-            <CaretLeft size="15" weight="bold" />
-          </button>
-          <button
-            type="button"
-            class="grid size-8 place-items-center rounded-full border border-line bg-bg text-fg transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-default disabled:opacity-35 disabled:hover:bg-bg"
-            aria-label="Scroll mix right"
-            disabled={!heroControls?.canNext}
-            onclick={() => heroControls?.next()}
-          >
-            <CaretRight size="15" weight="bold" />
-          </button>
-        {/if}
-      </div>
-    </div>
-
-    {#if failed && !bannerDismissed && shelves.length > 0}
-      <div class="mt-4 flex items-center gap-3 rounded-md border border-line bg-surface px-3.5 py-2.5" role="alert">
-        <p class="min-w-0 flex-1 text-[12px] text-muted">
-          Could not build your YouTube Music homepage. Showing your library instead.
-        </p>
-        <button
-          type="button"
-          class="h-7 shrink-0 cursor-pointer rounded-md bg-fg px-3 text-[12px] font-medium text-bg-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-          onclick={onretry}
-        >
-          Retry
-        </button>
-        <button
-          type="button"
-          class="grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-          aria-label="Dismiss"
-          onclick={() => (bannerDismissed = true)}
-        >
-          <X size="14" weight="bold" />
-        </button>
-      </div>
-    {/if}
-
-    {#if !hasLibraries}
-      {@render freshEmpty()}
-    {:else if shelves.length === 0}
+  <div bind:this={smoothInnerEl} class="flex min-h-full w-full shrink-0 flex-col">
+    {#if shelves.length === 0}
       {@render centeredEmpty(
         "Nothing in this library yet. Import a folder from your computer and its albums, tracks, and playlists will appear here.",
         "Import from computer",
         onadd,
       )}
     {:else}
+      <div class="flex items-center justify-between gap-4">
+        <h1 class="min-w-0 truncate font-display text-[40px] font-bold leading-none tracking-tight text-fg">{greeting}</h1>
+        <div class="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            class="grid size-8 shrink-0 cursor-pointer place-items-center rounded-md border border-line/60 bg-surface text-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+            aria-label="Refresh home"
+            title="Refresh home"
+            onclick={onrefresh}
+          >
+            <ArrowsClockwise size="15" weight="bold" />
+          </button>
+          {#if heroShelf && heroTrack}
+            {@render shelfPlayAll(refsOf(heroShelf.items))}
+            <button
+              type="button"
+              class="grid size-8 place-items-center rounded-full border border-line bg-bg text-fg transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-default disabled:opacity-35 disabled:hover:bg-bg"
+              aria-label="Scroll mix left"
+              disabled={!heroControls?.canPrev}
+              onclick={() => heroControls?.prev()}
+            >
+              <CaretLeft size="15" weight="bold" />
+            </button>
+            <button
+              type="button"
+              class="grid size-8 place-items-center rounded-full border border-line bg-bg text-fg transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-default disabled:opacity-35 disabled:hover:bg-bg"
+              aria-label="Scroll mix right"
+              disabled={!heroControls?.canNext}
+              onclick={() => heroControls?.next()}
+            >
+              <CaretRight size="15" weight="bold" />
+            </button>
+          {/if}
+        </div>
+      </div>
+
+      {#if failed && !bannerDismissed}
+        <div class="mt-4 flex items-center gap-3 rounded-md border border-line bg-surface px-3.5 py-2.5" role="alert">
+          <p class="min-w-0 flex-1 text-[12px] text-muted">
+            Could not build your YouTube Music homepage. Showing your library instead.
+          </p>
+          <button
+            type="button"
+            class="h-7 shrink-0 cursor-pointer rounded-md bg-fg px-3 text-[12px] font-medium text-bg-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+            onclick={onretry}
+          >
+            Retry
+          </button>
+          <button
+            type="button"
+            class="grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+            aria-label="Dismiss"
+            onclick={() => (bannerDismissed = true)}
+          >
+            <X size="14" weight="bold" />
+          </button>
+        </div>
+      {/if}
+
       {#if heroShelf && heroTrack}
         {#snippet lead()}{@render heroCard(heroTrack)}{/snippet}
         <div class="mt-4">

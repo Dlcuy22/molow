@@ -192,6 +192,7 @@
 
   let tab = $state<"home" | "library" | "search">("home");
   let searchFocusToken = $state(0);
+  let devEmptyHome = $state(false);
   // The sidebar's size is session state, not a panel preference, so a restart
   // reopens the rail where the user left it. The store's copy is the truth;
   // the local state follows it and only commits back when the handle lets go.
@@ -1554,14 +1555,17 @@
         />
       {:else if tab === "home"}
         <HomePage
-          hasLibraries={$libraries.length > 0}
+          hasLibraries={!(import.meta.env.DEV && devEmptyHome) && $libraries.length > 0}
           shelves={$homePage.shelves}
           {greeting}
           loading={$homeLoading}
           failed={$homePage.directFailed ?? false}
           libraryId={$libraryId}
           onretry={() => void loadHome({ showLoading: true })}
-          onrefresh={() => void refreshHome()}
+          onrefresh={() => {
+            devEmptyHome = false;
+            void refreshHome();
+          }}
           onplay={playLibraryTrack}
           onopenAlbum={(a) => {
             if ($libraries.find((l) => l.id === a.libraryId)?.kind === "ytm" && a.id.startsWith("MPRE")) {
@@ -1801,6 +1805,17 @@
   open={settingsOpen}
   initialTab={settingsInitialTab}
   livePreview={playerOpen}
+  {devEmptyHome}
+  ontoggleDevEmptyHome={() => {
+    if (!import.meta.env.DEV) return;
+    devEmptyHome = !devEmptyHome;
+    if (devEmptyHome) {
+      closeYtmArtist();
+      closePlaylist();
+      tab = "home";
+      settingsOpen = false;
+    }
+  }}
   onaddlibrary={(kind) => {
     settingsOpen = false;
     openCreateLibrary(kind ?? "ytm");

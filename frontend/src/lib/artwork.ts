@@ -3,6 +3,8 @@ export type ArtBucket = 64 | 128 | 256 | 512;
 const ART_BUCKETS: readonly ArtBucket[] = [64, 128, 256, 512];
 const GOOGLE_ART_HOST = /(?:^|\.)(?:googleusercontent\.com|ggpht\.com)$/i;
 const GOOGLE_SIZE_SUFFIX = /=(?:w\d+-h\d+|s\d+)([^/?#]*)(?=[?#]|$)/;
+const YTIMG_STILL_URL =
+  /^(https?:\/\/(?:[^/]+\.)?ytimg\.com)\/vi\/([^/?#]+)\/(?:maxresdefault|sddefault|hq720|hqdefault)\.(?:jpg|webp)(?:[?#].*)?$/i;
 
 export function deviceDpr(): number {
   if (typeof window === "undefined") {
@@ -80,6 +82,11 @@ export function resizeRemoteArtUrl(
   if (url === "") {
     return "";
   }
+  const edge = snapArtSize(cssPx, dpr);
+  const ytimg = YTIMG_STILL_URL.exec(url);
+  if (ytimg) {
+    return edge <= 256 ? `${ytimg[1]}/vi/${ytimg[2]}/mqdefault.jpg` : url;
+  }
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -89,7 +96,6 @@ export function resizeRemoteArtUrl(
   if (!GOOGLE_ART_HOST.test(parsed.hostname)) {
     return url;
   }
-  const edge = snapArtSize(cssPx, dpr);
   return url.replace(
     GOOGLE_SIZE_SUFFIX,
     (_m, tail: string) => `=w${edge}-h${edge}${tail}`,

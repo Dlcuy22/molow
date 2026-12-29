@@ -195,6 +195,11 @@
     };
   });
 
+  // Release decoded image reference on component teardown.
+  $effect(() => () => {
+    lastLoadedImg = null;
+  });
+
   // Load each new backdrop image and crossfade (or swap in static mode).
   $effect(() => {
     const nextSrc = src;
@@ -224,6 +229,9 @@
       syncLoop();
     };
     img.src = nextSrc;
+    return () => {
+      img.onload = null;
+    };
   });
 
   // Unmount the static fallback layer once the WebGL canvas has faded in.

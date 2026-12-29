@@ -113,7 +113,7 @@
   onpointerdown={() => smoothScroll.stop()}
   ontouchstart={() => smoothScroll.stop()}
 >
-  <div bind:this={smoothInnerEl} class="flex min-h-full w-full shrink-0 flex-col will-change-transform">
+  <div bind:this={smoothInnerEl} class="flex min-h-full w-full shrink-0 flex-col">
   {#if loading && !artist}
     <div class="px-[50px] pt-6">
       <button

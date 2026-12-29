@@ -86,6 +86,10 @@
       cancelled = true;
       cancelAnimationFrame(rafId);
       hasFrame = false;
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
     };
   });
 </script>

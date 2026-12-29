@@ -908,6 +908,18 @@ import { showShuffleToast } from "../lib/shuffle";
     $appSettings.playback.noLyricsBehaviour === "center" && !showSpinner && lines.length === 0,
   );
   const mvDissolve = $derived(inlineVideo && immersiveTheaterMv && !centerForNoLyrics);
+  const mvBackdropActive = $derived(immersiveTheaterMv && videoActive && !videoFullscreen);
+  let mvBackdropSettled = $state(false);
+  $effect(() => {
+    if (!mvBackdropActive) {
+      mvBackdropSettled = false;
+      return;
+    }
+    const timer = setTimeout(() => {
+      mvBackdropSettled = true;
+    }, 600);
+    return () => clearTimeout(timer);
+  });
   const videoTransform = $derived.by(() => {
     if (!mvDissolve || !videoCrop || !videoDims || !winSize.w) return undefined;
     const W = videoDims.width;
@@ -1314,15 +1326,15 @@ import { showShuffleToast } from "../lib/shuffle";
   onanimationend={handleSheetAnimationEnd}
   ontransitionend={handleSheetTransitionEnd}
 >
-  {#if bgGenerator === "image" && (heldCoverId !== "" || (immersiveTheaterMv && videoActive && !videoFullscreen))}
-    {#if heldCoverId !== ""}
+  {#if bgGenerator === "image" && (heldCoverId !== "" || mvBackdropActive)}
+    {#if heldCoverId !== "" && !videoFullscreen && !mvBackdropSettled}
       <PlayerBackdrop
         src={`/art/bg/${heldCoverId}`}
-        active={open && snap.state === "playing" && !videoFullscreen && !$windowMinimized}
+        active={open && snap.state === "playing" && !videoFullscreen && !mvBackdropActive && !$windowMinimized}
         useShader={bgShader}
       />
     {/if}
-    {#if immersiveTheaterMv && videoActive && !videoFullscreen}
+    {#if mvBackdropActive}
       <VideoBackdrop
         video={videoEl}
         active={open && !videoFullscreen && !$windowMinimized}

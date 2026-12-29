@@ -1578,7 +1578,7 @@
         <span class="w-8 shrink-0"></span>
       </div>
     {/if}
-    <div bind:this={smoothInnerEl} class="w-full shrink-0 will-change-transform">
+    <div bind:this={smoothInnerEl} class="w-full shrink-0">
     {#if showSpinner}
       <div
         class="flex h-full min-h-[240px] items-center justify-center transition-opacity duration-[180ms] ease-out"

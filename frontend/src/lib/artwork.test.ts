@@ -97,9 +97,26 @@ describe("resizeRemoteArtUrl", () => {
     ).toBe("https://lh3.googleusercontent.com/abc=w128-h128-c-k-no?authuser=0");
   });
 
+  it("maps small YouTube video stills to 16:9 mqdefault and keeps large slots untouched", () => {
+    expect(
+      resizeRemoteArtUrl(
+        "https://i.ytimg.com/vi/abc123/hq720.jpg?sqp=-oaymwExCNAFEJQDSFryq4qp",
+        240,
+        1,
+      ),
+    ).toBe("https://i.ytimg.com/vi/abc123/mqdefault.jpg");
+
+    expect(
+      resizeRemoteArtUrl("https://i.ytimg.com/vi/abc123/hqdefault.jpg", 240, 1),
+    ).toBe("https://i.ytimg.com/vi/abc123/mqdefault.jpg");
+
+    const hiDpi = "https://i.ytimg.com/vi/abc123/hq720.jpg?sqp=signed";
+    expect(resizeRemoteArtUrl(hiDpi, 240, 2)).toBe(hiDpi);
+  });
+
   it("leaves non-Google and non-HTTP URLs untouched", () => {
-    const ytImg = "https://i.ytimg.com/vi/abc123/hqdefault.jpg";
-    expect(resizeRemoteArtUrl(ytImg, 240, 1)).toBe(ytImg);
+    const other = "https://example.com/cover/full.jpg";
+    expect(resizeRemoteArtUrl(other, 240, 1)).toBe(other);
     expect(resizeRemoteArtUrl("/art/local?s=64", 40, 1)).toBe("/art/local?s=64");
     expect(resizeRemoteArtUrl("data:image/png;base64,AAAA", 40, 1)).toBe(
       "data:image/png;base64,AAAA",

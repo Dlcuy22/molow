@@ -361,6 +361,32 @@ func (s *PlayerService) handleUpdaterError(info updater.ErrorInfo) {
 	})
 }
 
+// updateHTTPClient omits http.Client.Timeout so slow downloads are bounded by
+// each caller's context deadline instead of the GitHub provider's 30s default.
+var updateHTTPClient = newUpdateHTTPClient()
+
+func newUpdateHTTPClient() *http.Client {
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		tr := base.Clone()
+		tr.ResponseHeaderTimeout = 30 * time.Second
+		return &http.Client{Transport: tr}
+	}
+
+	return &http.Client{}
+}
+
+func githubUpdateConfig(apiBaseURL, method string) github.Config {
+	return github.Config{
+		Repository:    updateRepo,
+		BaseURL:       apiBaseURL,
+		ChecksumAsset: "SHA256SUMS",
+		HTTPClient:    updateHTTPClient,
+		AssetMatcher: func(req updater.CheckRequest, assets []github.ReleaseAsset) int {
+			return updateAssetMatcherForMethod(method, req, assets)
+		},
+	}
+}
+
 // initUpdater arms app.Updater for CI nightly builds, or dev builds when
 // MOLOW_UPDATE_BASE_URL points at a local test release server. Server builds
 // and normal local builds stay unconfigured so update checks report unavailable.
@@ -380,14 +406,7 @@ func (s *PlayerService) initUpdater(app *application.App) {
 		}
 	}
 	method := detectLinuxInstallMethod()
-	gh, err := github.New(github.Config{
-		Repository:    updateRepo,
-		BaseURL:       apiBaseURL,
-		ChecksumAsset: "SHA256SUMS",
-		AssetMatcher: func(req updater.CheckRequest, assets []github.ReleaseAsset) int {
-			return updateAssetMatcherForMethod(method, req, assets)
-		},
-	})
+	gh, err := github.New(githubUpdateConfig(apiBaseURL, method))
 	if err != nil {
 		s.logger().Warn("update: provider", "error", err)
 
@@ -1096,8 +1115,7 @@ func httpGetBytes(ctx context.Context, url string, limit int64) ([]byte, error) 
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "molow-updater")
 
-	client := &http.Client{}
-	resp, err := client.Do(req)
+	resp, err := updateHTTPClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -1139,8 +1157,7 @@ func downloadUpdateFileWithProgress(ctx context.Context, url, dst string, onProg
 	}
 	req.Header.Set("User-Agent", "molow-updater")
 
-	client := &http.Client{}
-	resp, err := client.Do(req)
+	resp, err := updateHTTPClient.Do(req)
 	if err != nil {
 		return "", err
 	}

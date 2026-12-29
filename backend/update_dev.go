@@ -234,14 +234,7 @@ func (s *PlayerService) runDevDownloadSimulation(scenario, version string) (Upda
 	}
 
 	u := updater.New(&devUpdaterHost{svc: s})
-	gh, err := github.New(github.Config{
-		Repository:    updateRepo,
-		BaseURL:       baseURL,
-		ChecksumAsset: "SHA256SUMS",
-		AssetMatcher: func(req updater.CheckRequest, assets []github.ReleaseAsset) int {
-			return updateAssetMatcherForMethod("", req, assets)
-		},
-	})
+	gh, err := github.New(githubUpdateConfig(baseURL, ""))
 	if err != nil {
 		cleanup()
 		return s.updateStatus(), err

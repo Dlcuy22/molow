@@ -357,14 +357,7 @@ func newUpdateIntegrationService(t *testing.T, srvURL, installMethod string, dow
 	}
 
 	u := updater.New(&testUpdaterHost{svc: svc})
-	gh, err := github.New(github.Config{
-		Repository:    updateRepo,
-		BaseURL:       srvURL,
-		ChecksumAsset: "SHA256SUMS",
-		AssetMatcher: func(req updater.CheckRequest, assets []github.ReleaseAsset) int {
-			return updateAssetMatcherForMethod(installMethod, req, assets)
-		},
-	})
+	gh, err := github.New(githubUpdateConfig(srvURL, installMethod))
 	if err != nil {
 		t.Fatalf("github.New: %v", err)
 	}
@@ -565,5 +558,22 @@ func TestIntegrationLinuxPackageDownloadTimeoutAndDisconnect(t *testing.T) {
 	t.Cleanup(func() { svc.discardStagedPackage() })
 	if _, err := os.Stat(svc.updater.stagedPkgPath); err != nil {
 		t.Fatalf("expected staged .deb at %s: %v", svc.updater.stagedPkgPath, err)
+	}
+}
+
+func TestGitHubUpdateConfigDisablesClientTimeout(t *testing.T) {
+	cfg := githubUpdateConfig("https://example.invalid", "")
+	if cfg.HTTPClient == nil {
+		t.Fatal("githubUpdateConfig must set HTTPClient so Wails does not apply its 30s default Client.Timeout")
+	}
+	if cfg.HTTPClient.Timeout != 0 {
+		t.Fatalf("HTTPClient.Timeout = %v, want 0 so slow downloads are bounded by context only", cfg.HTTPClient.Timeout)
+	}
+	tr, ok := cfg.HTTPClient.Transport.(*http.Transport)
+	if !ok || tr == nil {
+		t.Fatalf("HTTPClient.Transport = %T, want *http.Transport", cfg.HTTPClient.Transport)
+	}
+	if tr.ResponseHeaderTimeout <= 0 {
+		t.Fatalf("ResponseHeaderTimeout = %v, want > 0", tr.ResponseHeaderTimeout)
 	}
 }

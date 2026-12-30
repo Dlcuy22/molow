@@ -12,9 +12,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { trackList } from "../lib/track-selection";
-  import { fade, scale } from "svelte/transition";
-  import { flip } from "svelte/animate";
-  import { cubicIn, cubicOut } from "svelte/easing";
+  import { fade } from "svelte/transition";
   import CaretDown from "phosphor-svelte/lib/CaretDown";
   import Clock from "phosphor-svelte/lib/Clock";
   import Heart from "phosphor-svelte/lib/Heart";
@@ -602,9 +600,13 @@
 
   // Albums measure the scroller like tracks: grid geometry derives from the
   // content width.
+  const isCardGridFilter = $derived(
+    filter === "all" || filter === "albums" || filter === "playlists" || filter === "artists",
+  );
+
   $effect(() => {
     const el = scroller;
-    if (!el || filter !== "albums") {
+    if (!el || !isCardGridFilter) {
       return;
     }
     const measure = () => {
@@ -763,7 +765,7 @@
     } else if (tab === "all") {
       allQuery = value;
     }
-    if (filter === "albums") {
+    if (isCardGridFilter) {
       albumsScrollTop = 0;
     }
     if (scroller) {
@@ -925,19 +927,37 @@
     const el = e.currentTarget as HTMLDivElement;
     const top = el.scrollTop;
     rememberScroll(top);
-    if (filter === "albums") {
+    if (isCardGridFilter) {
+      const grid =
+        filter === "albums"
+          ? albumsGrid
+          : filter === "all"
+            ? allGrid
+            : filter === "playlists"
+              ? playlistsGrid
+              : artistsGrid;
+      const win =
+        filter === "albums"
+          ? albumsWindow
+          : filter === "all"
+            ? allWindow
+            : filter === "playlists"
+              ? playlistsWindow
+              : artistsWindow;
       if (
-        virtualWindowChanged(albumsWindow, {
+        virtualWindowChanged(win, {
           scrollTop: top,
           viewportHeight: albumsViewportHeight,
-          itemHeight: albumsGrid.rowHeight,
-          totalCount: albumsGrid.rowCount,
+          itemHeight: grid.rowHeight,
+          totalCount: grid.rowCount,
           overscan: 2,
         })
       ) {
         albumsScrollTop = top;
       }
-      return;
+      if (filter !== "artists") {
+        return;
+      }
     }
     if (filter === "tracks") {
       if (
@@ -1014,7 +1034,7 @@
       if (maxScroll >= saved || attempts >= 60) {
         scrollRestored = true;
         tracksScrollTop = saved;
-        if (filter === "albums") {
+        if (isCardGridFilter) {
           albumsScrollTop = saved;
         }
         if (filter === "history") {
@@ -1126,6 +1146,15 @@
     return [...kept, ...sorted];
   });
 
+  function sliceGridRows<T>(items: T[], cols: number, startRow: number, endRow: number): T[][] {
+    const rows: T[][] = [];
+    const stride = Math.max(1, cols);
+    for (let r = startRow; r < endRow; r++) {
+      rows.push(items.slice(r * stride, (r + 1) * stride));
+    }
+    return rows;
+  }
+
   const albumsGrid = $derived(albumGridMetrics(albumsContentWidth, sortedAlbums.length));
   const albumsWindow = $derived(
     filter === "albums"
@@ -1138,14 +1167,41 @@
         })
       : { startIndex: 0, endIndex: 0, offsetY: 0, totalHeight: 0 },
   );
-  const visibleAlbumRows = $derived.by(() => {
-    const rows: Album[][] = [];
-    const cols = Math.max(1, albumsGrid.columns);
-    for (let r = albumsWindow.startIndex; r < albumsWindow.endIndex; r++) {
-      rows.push(sortedAlbums.slice(r * cols, (r + 1) * cols));
-    }
-    return rows;
-  });
+  const visibleAlbumRows = $derived(
+    sliceGridRows(sortedAlbums, albumsGrid.columns, albumsWindow.startIndex, albumsWindow.endIndex),
+  );
+
+  const playlistsGrid = $derived(albumGridMetrics(albumsContentWidth, displayedPlaylists.length));
+  const playlistsWindow = $derived(
+    filter === "playlists"
+      ? computeVirtualWindow({
+          scrollTop: albumsScrollTop,
+          viewportHeight: albumsViewportHeight,
+          itemHeight: playlistsGrid.rowHeight,
+          totalCount: playlistsGrid.rowCount,
+          overscan: 2,
+        })
+      : { startIndex: 0, endIndex: 0, offsetY: 0, totalHeight: 0 },
+  );
+  const visiblePlaylistRows = $derived(
+    sliceGridRows(displayedPlaylists, playlistsGrid.columns, playlistsWindow.startIndex, playlistsWindow.endIndex),
+  );
+
+  const artistsGrid = $derived(albumGridMetrics(albumsContentWidth, filteredArtists.length));
+  const artistsWindow = $derived(
+    filter === "artists"
+      ? computeVirtualWindow({
+          scrollTop: albumsScrollTop,
+          viewportHeight: albumsViewportHeight,
+          itemHeight: artistsGrid.rowHeight,
+          totalCount: artistsGrid.rowCount,
+          overscan: 2,
+        })
+      : { startIndex: 0, endIndex: 0, offsetY: 0, totalHeight: 0 },
+  );
+  const visibleArtistRows = $derived(
+    sliceGridRows(filteredArtists, artistsGrid.columns, artistsWindow.startIndex, artistsWindow.endIndex),
+  );
 
   type AllGridItem =
     | { key: string; kind: "playlist"; list: Playlist }
@@ -1178,30 +1234,21 @@
     ),
   );
 
-  const prefersReducedMotion =
-    typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
-  const EXIT_GAP_MS = 50;
-  const flipDuration = prefersReducedMotion ? 0 : 250;
-  const exitDuration = prefersReducedMotion ? 0 : 200;
-  let pendingExitDelay = 0;
-
-  function cardExit(node: Element) {
-    if (exitDuration > 0) {
-      pendingExitDelay = exitDuration + EXIT_GAP_MS;
-      queueMicrotask(() => {
-        pendingExitDelay = 0;
-      });
-    }
-    return scale(node, { start: 0.9, opacity: 0, duration: exitDuration, easing: cubicIn });
-  }
-
-  function cardFlip(node: Element, animation: { from: DOMRect; to: DOMRect }) {
-    return flip(node, animation, {
-      delay: pendingExitDelay,
-      duration: flipDuration,
-      easing: cubicOut,
-    });
-  }
+  const allGrid = $derived(albumGridMetrics(albumsContentWidth, orderedAllGridItems.length));
+  const allWindow = $derived(
+    filter === "all"
+      ? computeVirtualWindow({
+          scrollTop: albumsScrollTop,
+          viewportHeight: albumsViewportHeight,
+          itemHeight: allGrid.rowHeight,
+          totalCount: allGrid.rowCount,
+          overscan: 2,
+        })
+      : { startIndex: 0, endIndex: 0, offsetY: 0, totalHeight: 0 },
+  );
+  const visibleAllRows = $derived(
+    sliceGridRows(orderedAllGridItems, allGrid.columns, allWindow.startIndex, allWindow.endIndex),
+  );
 </script>
 
 <svelte:window
@@ -1597,21 +1644,25 @@
             {:else if artists.length === 0}
               <p class="text-[12px] text-muted">No artists in this library yet.</p>
             {:else}
-              <div class="relative grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-x-2 gap-y-3">
-                {#each filteredArtists as artist (artist.id)}
-                  <div
-                    animate:cardFlip
-                    out:cardExit
-                  >
-                    <BigArtistCard
-                      {artist}
-                      fluid
-                      lazyAvatar
-                      subtitle="{artist.songCount} {artist.songCount === 1 ? 'song' : 'songs'}"
-                      onopen={onopenArtist}
-                    />
-                  </div>
-                {/each}
+              <div class="relative w-full" style="height: {artistsWindow.totalHeight}px;">
+                <div style="transform: translateY({artistsWindow.offsetY}px);">
+                  {#each visibleArtistRows as rowArtists (rowArtists[0]?.id ?? "")}
+                    <div
+                      class="grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-x-2"
+                      style="height: {artistsGrid.rowHeight}px;"
+                    >
+                      {#each rowArtists as artist (artist.id)}
+                        <BigArtistCard
+                          {artist}
+                          fluid
+                          lazyAvatar
+                          subtitle="{artist.songCount} {artist.songCount === 1 ? 'song' : 'songs'}"
+                          onopen={onopenArtist}
+                        />
+                      {/each}
+                    </div>
+                  {/each}
+                </div>
               </div>
             {/if}
           {:else if filter === "playlists"}
@@ -1620,15 +1671,19 @@
             {:else if playlists.length === 0}
               <p class="text-[12px] text-muted">No playlists yet.</p>
             {:else}
-              <div class="relative grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-x-2 gap-y-3">
-                {#each displayedPlaylists as list (list.id)}
-                  <div
-                    animate:cardFlip
-                    out:cardExit
-                  >
-                    {@render playlistCard(list)}
-                  </div>
-                {/each}
+              <div class="relative w-full" style="height: {playlistsWindow.totalHeight}px;">
+                <div style="transform: translateY({playlistsWindow.offsetY}px);">
+                  {#each visiblePlaylistRows as rowLists (rowLists[0]?.id ?? "")}
+                    <div
+                      class="grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-x-2"
+                      style="height: {playlistsGrid.rowHeight}px;"
+                    >
+                      {#each rowLists as list (list.id)}
+                        {@render playlistCard(list)}
+                      {/each}
+                    </div>
+                  {/each}
+                </div>
               </div>
             {/if}
           {:else if filter === "all"}
@@ -1655,27 +1710,31 @@
                 </div>
               </div>
             {:else}
-              <div class="relative grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-x-2 gap-y-3">
-                {#each orderedAllGridItems as item (item.key)}
-                  <div
-                    animate:cardFlip
-                    out:cardExit
-                  >
-                    {#if item.kind === "playlist"}
-                      {@render playlistCard(item.list)}
-                    {:else if item.kind === "album"}
-                      <AlbumCard
-                        album={item.album}
-                        variant="library"
-                        fluid
-                        onopen={onopenAlbum}
-                        onplay={onplayAlbum}
-                      />
-                    {:else}
-                      <TrackTile track={item.track} fluid onplay={onplay} onopenArtist={onopenTrackArtist} />
-                    {/if}
-                  </div>
-                {/each}
+              <div class="relative w-full" style="height: {allWindow.totalHeight}px;">
+                <div style="transform: translateY({allWindow.offsetY}px);">
+                  {#each visibleAllRows as rowItems (rowItems[0]?.key ?? "")}
+                    <div
+                      class="grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-x-2"
+                      style="height: {allGrid.rowHeight}px;"
+                    >
+                      {#each rowItems as item (item.key)}
+                        {#if item.kind === "playlist"}
+                          {@render playlistCard(item.list)}
+                        {:else if item.kind === "album"}
+                          <AlbumCard
+                            album={item.album}
+                            variant="library"
+                            fluid
+                            onopen={onopenAlbum}
+                            onplay={onplayAlbum}
+                          />
+                        {:else}
+                          <TrackTile track={item.track} fluid onplay={onplay} onopenArtist={onopenTrackArtist} />
+                        {/if}
+                      {/each}
+                    </div>
+                  {/each}
+                </div>
               </div>
             {/if}
           {:else if filter === "tracks"}

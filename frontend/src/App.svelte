@@ -279,6 +279,35 @@
     commands.setAlbumPlayerOpen(playerMounted);
   });
 
+  let lastLoggedRoute = "";
+  $effect(() => {
+    const route = $activeYtmArtistOpen
+      ? `ytm-artist:${$activeYtmArtist?.id ?? "loading"}`
+      : $activePlaylist
+        ? `playlist:${$activePlaylist.id}`
+        : tab;
+    if (route !== lastLoggedRoute) {
+      lastLoggedRoute = route;
+      commands.logUIEvent("route", route);
+    }
+  });
+
+  let lastPaletteOpen = false;
+  $effect(() => {
+    if (paletteOpen !== lastPaletteOpen) {
+      lastPaletteOpen = paletteOpen;
+      commands.logUIEvent(paletteOpen ? "search modal: opened" : "search modal: closed", paletteSource);
+    }
+  });
+
+  let lastSettingsOpen = false;
+  $effect(() => {
+    if (settingsOpen !== lastSettingsOpen) {
+      lastSettingsOpen = settingsOpen;
+      commands.logUIEvent(settingsOpen ? "settings: opened" : "settings: closed");
+    }
+  });
+
   // The lyric column and the backdrop follow the track, not the page.
   let lyricPath = "";
   let lyricsFetchedWithMeta = "";
@@ -1554,7 +1583,8 @@
           onopenTrackArtist={(t) => openYtmArtistFromTrack(t.ref, t.artist)}
         />
       {:else if tab === "home"}
-        <HomePage
+        {#if !playerCovered}
+          <HomePage
           hasLibraries={!(import.meta.env.DEV && devEmptyHome) && $libraries.length > 0}
           shelves={$homePage.shelves}
           {greeting}
@@ -1609,6 +1639,7 @@
           onadd={() => void addLibrary()}
           oncreateLibrary={openCreateLibrary}
         />
+        {/if}
       {:else if tab === "search"}
         <SearchPage
           library={activeLibraryInfo}

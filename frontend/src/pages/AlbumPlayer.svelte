@@ -908,7 +908,7 @@ import { showShuffleToast } from "../lib/shuffle";
     $appSettings.playback.noLyricsBehaviour === "center" && !showSpinner && lines.length === 0,
   );
   const mvDissolve = $derived(inlineVideo && immersiveTheaterMv && !centerForNoLyrics);
-  const mvBackdropActive = $derived(immersiveTheaterMv && videoActive && !videoFullscreen);
+  const mvBackdropActive = $derived(immersiveTheaterMv && videoActive && !videoFullscreen && !$windowMinimized);
   let mvBackdropSettled = $state(false);
   $effect(() => {
     if (!mvBackdropActive) {
@@ -1004,7 +1004,23 @@ import { showShuffleToast } from "../lib/shuffle";
 
   let viewport: HTMLDivElement | undefined = $state();
   let lyricsListEl: HTMLDivElement | undefined = $state();
-  let pairEls: HTMLDivElement[] = [];
+  const pairEls: Array<HTMLDivElement | undefined> = [];
+
+  function registerPair(node: HTMLDivElement, index: number) {
+    let idx = index;
+    pairEls[idx] = node;
+    return {
+      update(nextIndex: number) {
+        if (nextIndex === idx) return;
+        if (pairEls[idx] === node) pairEls[idx] = undefined;
+        idx = nextIndex;
+        pairEls[idx] = node;
+      },
+      destroy() {
+        if (pairEls[idx] === node) pairEls[idx] = undefined;
+      },
+    };
+  }
 
   // The lyric column scrolls like a document: any wheel, touch drag or scroll
   // key hands control to the user for as long as they keep moving, and two
@@ -1327,7 +1343,7 @@ import { showShuffleToast } from "../lib/shuffle";
   ontransitionend={handleSheetTransitionEnd}
 >
   {#if bgGenerator === "image" && (heldCoverId !== "" || mvBackdropActive)}
-    {#if heldCoverId !== "" && !videoFullscreen && !mvBackdropSettled}
+    {#if heldCoverId !== "" && !videoFullscreen && !mvBackdropSettled && !$windowMinimized}
       <PlayerBackdrop
         src={`/art/bg/${heldCoverId}`}
         active={open && snap.state === "playing" && !videoFullscreen && !mvBackdropActive && !$windowMinimized}
@@ -1468,7 +1484,7 @@ import { showShuffleToast } from "../lib/shuffle";
             src={videoSrc}
             muted
             playsinline
-            preload="auto"
+            preload="metadata"
             class={`h-full w-full ${mvDissolve ? "object-cover" : "object-contain"}`}
             ondblclick={() => {
               if (videoActive) {
@@ -1770,7 +1786,7 @@ import { showShuffleToast } from "../lib/shuffle";
             {@const tiers = lyricTiers(line)}
             {@const align = lineAlign(line.agent)}
             <div
-              bind:this={pairEls[i]}
+              use:registerPair={i}
               class="flex flex-col gap-[2px]"
               class:items-end={align === "right"}
               class:items-center={align === "center"}

@@ -17,7 +17,23 @@
 
   const levelBuf = new Array<number>(BAR_COUNT).fill(IDLE_LEVEL);
   const lastPainted = new Array<number>(BAR_COUNT).fill(-1);
-  let barEls: Array<HTMLSpanElement | undefined> = [];
+  const barEls: Array<HTMLSpanElement | undefined> = [];
+
+  function registerBar(node: HTMLSpanElement, index: number) {
+    let idx = index;
+    barEls[idx] = node;
+    return {
+      update(nextIndex: number) {
+        if (nextIndex === idx) return;
+        if (barEls[idx] === node) barEls[idx] = undefined;
+        idx = nextIndex;
+        barEls[idx] = node;
+      },
+      destroy() {
+        if (barEls[idx] === node) barEls[idx] = undefined;
+      },
+    };
+  }
 
   function paint(levels: number[]) {
     for (let i = 0; i < BAR_COUNT; i++) {
@@ -105,7 +121,7 @@
 >
   {#each STATIC_LEVELS as initial, i (i)}
     <span
-      bind:this={barEls[i]}
+      use:registerBar={i}
       class="h-full w-[3.5px] origin-center rounded-full bg-fg shadow-[0_1px_2px_rgba(0,0,0,0.45)]"
       class:cover-bar-random={playing && !useSpectrum}
       style="transform: scaleY({playing ? initial : IDLE_LEVEL})"

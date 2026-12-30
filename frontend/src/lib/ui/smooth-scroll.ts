@@ -26,6 +26,7 @@ export class SmoothScroll {
   private maxScroll = 0;
   private clientHeight = 0;
   private lastTransform = "";
+  private willChangeActive = false;
   private reducedMotion = false;
   private ro: ResizeObserver | null = null;
   private mql: MediaQueryList | null = null;
@@ -77,6 +78,7 @@ export class SmoothScroll {
     this.mql?.removeEventListener?.("change", this.onReducedMotionChange);
     this.mql = null;
     this.cancelFrame();
+    this.setWillChange(false);
     this.el = null;
     this.inner = null;
     this.lastTransform = "";
@@ -86,12 +88,14 @@ export class SmoothScroll {
   stop = () => {
     this.cancelFrame();
     this.velocity = 0;
+    this.setWillChange(false);
     this.sync();
   };
 
   restore(pos: number) {
     this.cancelFrame();
     this.velocity = 0;
+    this.setWillChange(false);
     if (!this.el) return;
     this.el.scrollTop = pos;
     this.residual = 0;
@@ -101,6 +105,14 @@ export class SmoothScroll {
     }
     this.current = this.target = pos;
     this.refreshMetrics();
+  }
+
+  private setWillChange(active: boolean) {
+    if (this.willChangeActive === active) return;
+    this.willChangeActive = active;
+    if (this.inner) {
+      this.inner.style.willChange = active ? "transform" : "";
+    }
   }
 
   private onReducedMotionChange = (e: MediaQueryListEvent) => {
@@ -128,12 +140,19 @@ export class SmoothScroll {
     this.refreshMetrics();
   }
 
-  private apply() {
+  private apply(active: boolean) {
     if (!this.el) return;
     this.el.scrollTop = this.current;
     this.residual = this.el.scrollTop - this.current;
     if (this.inner) {
-      const next = this.residual !== 0 ? "translate3d(0, " + this.residual.toFixed(3) + "px, 0)" : "";
+      // Keep the composited layer alive across integer-pixel crossings while
+      // gliding, then drop both transform and will-change once settled.
+      const next =
+        this.residual !== 0
+          ? "translate3d(0, " + this.residual.toFixed(3) + "px, 0)"
+          : active
+            ? "translate3d(0, 0px, 0)"
+            : "";
       if (next !== this.lastTransform) {
         this.inner.style.transform = next;
         this.lastTransform = next;
@@ -153,13 +172,14 @@ export class SmoothScroll {
       this.current += this.velocity * h;
     }
     if (Math.abs(this.target - this.current) < 0.05 && Math.abs(this.velocity) < 2) {
-      this.current = this.target;
+      this.current = Math.round(this.target);
       this.velocity = 0;
-      this.apply();
+      this.apply(false);
+      this.setWillChange(false);
       this.last = 0;
       return;
     }
-    this.apply();
+    this.apply(true);
     this.raf = this.reqFrame(this.step);
   };
 
@@ -175,6 +195,7 @@ export class SmoothScroll {
     const unit = e.deltaMode === 1 ? 48 : e.deltaMode === 2 ? this.clientHeight || el.clientHeight : 1;
     this.target = Math.min(this.maxScroll, Math.max(0, this.target + e.deltaY * unit));
     if (this.raf === 0) {
+      this.setWillChange(true);
       this.last = 0;
       this.raf = this.reqFrame(this.step);
     }

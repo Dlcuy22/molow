@@ -7,6 +7,7 @@ function makeFakeScroller(clientHeight = 400, scrollHeight = 2000) {
   let layoutReads = 0;
   let transformWrites = 0;
   let transformBacking = "";
+  let willChangeBacking = "";
 
   const el = {
     get clientHeight() {
@@ -40,6 +41,12 @@ function makeFakeScroller(clientHeight = 400, scrollHeight = 2000) {
       set transform(v: string) {
         transformWrites++;
         transformBacking = v;
+      },
+      get willChange() {
+        return willChangeBacking;
+      },
+      set willChange(v: string) {
+        willChangeBacking = v;
       },
     },
   } as unknown as HTMLElement;
@@ -86,6 +93,7 @@ describe("SmoothScroll", () => {
 
     ss.attach(scroller.el, scroller.inner);
     expect(scroller.dispatchWheel(120)).toBe(true);
+    expect(scroller.inner.style.willChange).toBe("transform");
     scroller.resetLayoutReads();
 
     let now = 16;
@@ -101,6 +109,7 @@ describe("SmoothScroll", () => {
     expect(scroller.getLayoutReads()).toBe(0);
     expect(scroller.el.scrollTop).toBe(120);
     expect(scroller.inner.style.transform).toBe("");
+    expect(scroller.inner.style.willChange).toBe("");
     ss.destroy();
   });
 

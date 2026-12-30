@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 While the major version stays at 0, a minor release may break the settings file
 without a deprecation cycle.
 
-## [UNRELEASED]
+## [0.11.0] - 2026-12-30
 
 ### Added
 
@@ -493,7 +493,8 @@ First release.
 - Builds for Linux, Windows, and macOS, plus a server build that runs the same
   backend as an HTTP server.
 
-[Unreleased]: https://github.com/Dlcuy22/molow/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/Dlcuy22/molow/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/Dlcuy22/molow/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Dlcuy22/molow/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/Dlcuy22/molow/releases/tag/v0.9.0
 [0.6.0]: https://github.com/Dlcuy22/molow/releases/tag/v0.6.0

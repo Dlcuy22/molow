@@ -44,6 +44,10 @@ without a deprecation cycle.
 - Reduced wasted redraws while smooth-scrolling long track lists.
 - Tinted debug log lines blue.
 - Centered loading spinners on the Search page.
+- Significantly reduced memory usage across the app by fixing player memory
+  leaks, loading Library grids on demand, freeing unused background views and
+  visual effects while in the full-screen player or minimized, trimming video
+  pre-buffering, and using lighter cover art scaling.
 
 ### Fixed
 

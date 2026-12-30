@@ -25,6 +25,11 @@ func TestIsProfileEnabled(t *testing.T) {
 }
 
 func TestProfileMuxEndpoints(t *testing.T) {
+	setRuntimeCacheStatsFunc(func() map[string]int64 {
+		return map[string]int64{"ytm_index_entries": 7}
+	})
+	defer setRuntimeCacheStatsFunc(nil)
+
 	srv := httptest.NewServer(newProfileMux())
 	defer srv.Close()
 
@@ -44,6 +49,12 @@ func TestProfileMuxEndpoints(t *testing.T) {
 	}
 	if snap.Goroutines <= 0 {
 		t.Fatalf("goroutines = %d, want > 0", snap.Goroutines)
+	}
+	if snap.TotalAlloc == 0 {
+		t.Fatal("total_alloc_bytes = 0, want > 0")
+	}
+	if snap.AppCaches["ytm_index_entries"] != 7 {
+		t.Fatalf("app_caches[ytm_index_entries] = %d, want 7", snap.AppCaches["ytm_index_entries"])
 	}
 	if snap.Timestamp == "" {
 		t.Fatal("timestamp is empty")

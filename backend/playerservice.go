@@ -744,6 +744,58 @@ func (s *PlayerService) SetAlbumPlayerOpen(open bool) {
 	}
 }
 
+// LogUIEvent records a frontend UI lifecycle event at debug level so profiler
+// runs can correlate page switches, search modals, and WebGL lifecycle with
+// memory and CPU samples.
+func (s *PlayerService) LogUIEvent(event, detail string) {
+	event = strings.TrimSpace(event)
+	if event == "" {
+		return
+	}
+	detail = strings.TrimSpace(detail)
+	if detail != "" {
+		s.logger().Debug("ui: "+event, "detail", detail)
+		return
+	}
+	s.logger().Debug("ui: " + event)
+}
+
+func (s *PlayerService) runtimeCacheStats() map[string]int64 {
+	stats := make(map[string]int64, 6)
+	if s.ytm != nil {
+		s.ytm.mu.Lock()
+		stats["ytm_index_entries"] = int64(len(s.ytm.entries))
+		s.ytm.mu.Unlock()
+	}
+	if s.ytmProv != nil {
+		s.ytmProv.searchThumbMu.Lock()
+		if s.ytmProv.searchThumbs != nil {
+			var count, totalBytes int64
+			for e := s.ytmProv.searchThumbs.order.Front(); e != nil; e = e.Next() {
+				count++
+				totalBytes += int64(len(e.Value.(*memThumb).data))
+			}
+			stats["ytm_search_thumbs"] = count
+			stats["ytm_search_thumb_bytes"] = totalBytes
+		}
+		s.ytmProv.searchThumbMu.Unlock()
+
+		s.ytmProv.sheetMu.Lock()
+		stats["ytm_lyric_sheets"] = int64(len(s.ytmProv.sheets))
+		s.ytmProv.sheetMu.Unlock()
+	}
+	s.videoCacheMu.Lock()
+	vc := s.videoCache
+	s.videoCacheMu.Unlock()
+	if vc != nil {
+		vc.mu.Lock()
+		stats["video_cache_entries"] = int64(len(vc.entries))
+		stats["video_cache_inflight"] = int64(len(vc.inflight))
+		vc.mu.Unlock()
+	}
+	return stats
+}
+
 func queueBarsMode(show bool, accuracy string, visualizer bool) string {
 	if !show {
 		return "off"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render an indented memory timeline from a process_monitor JSON profile."""
+"""Render an indented memory timeline from a profiler.py JSON profile."""
 
 from __future__ import annotations
 
@@ -158,7 +158,7 @@ def render_timeline(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Visualize per-process memory timeline from a process_monitor profile."
+        description="Visualize per-process memory timeline from a profiler.py profile."
     )
     parser.add_argument("profile", type=Path, help="Path to profile JSON file")
     parser.add_argument(

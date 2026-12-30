@@ -89,6 +89,7 @@ func Run(assets embed.FS, trayIcon, stockBackdrop []byte) {
 	defer stopProfiler()
 
 	service := newPlayerService()
+	setRuntimeCacheStatsFunc(service.runtimeCacheStats)
 	service.stockBackdrop = stockBackdrop
 	if !isServerBuild {
 		service.effectWindowPresent = desktopEffectWindowPresent

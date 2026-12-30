@@ -4,6 +4,7 @@
   // (https://github.com/grapedjuice/ytm-rs, GPL-3.0-only).
   import { untrack } from "svelte";
   import { clampBackdropSize, createBackdropGL, type BackdropGL } from "../backdrop-gl";
+  import { commands } from "../store";
 
   let {
     src,
@@ -134,6 +135,7 @@
       glFailed = true;
       return;
     }
+    commands.logUIEvent("backdrop: webgl init");
     applyCanvasSize();
     if (lastLoadedImg) {
       gl.setTexture(0, lastLoadedImg);
@@ -151,8 +153,11 @@
     const el = canvas;
     if (renderStatic || !el) {
       stopLoop();
-      gl?.dispose();
-      gl = null;
+      if (gl) {
+        gl.dispose();
+        gl = null;
+        commands.logUIEvent("backdrop: webgl dispose");
+      }
       glPainted = false;
       return;
     }
@@ -189,8 +194,11 @@
       mq?.removeEventListener?.("change", onMotionChange);
       document.removeEventListener("visibilitychange", onVisibility);
       stopLoop();
-      gl?.dispose();
-      gl = null;
+      if (gl) {
+        gl.dispose();
+        gl = null;
+        commands.logUIEvent("backdrop: webgl dispose");
+      }
       glPainted = false;
     };
   });

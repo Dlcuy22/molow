@@ -508,6 +508,15 @@ export function LoadPaths(paths: string[] | null): $CancellablePromise<void> {
 }
 
 /**
+ * LogUIEvent records a frontend UI lifecycle event at debug level so profiler
+ * runs can correlate page switches, search modals, and WebGL lifecycle with
+ * memory and CPU samples.
+ */
+export function LogUIEvent(event: string, detail: string): $CancellablePromise<void> {
+    return $Call.ByID(609761161, event, detail);
+}
+
+/**
  * Lyrics returns the lyric sheet of a track. The sidecar loader is the only
  * read path; when its winner has not landed yet, the prefetch is joined. No
  * sheet renders ahead of the chain, so the embedded sheet arrives with the

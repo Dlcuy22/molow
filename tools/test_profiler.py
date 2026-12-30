@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for stdlib CDP WebSocket client and RuntimeProbe in process_monitor.py."""
+"""Tests for stdlib CDP WebSocket client and RuntimeProbe in profiler.py."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import process_monitor as pm
+import profiler as pm
 
 
 def _ws_accept(key: str) -> str:
@@ -108,20 +108,29 @@ class _MockServer:
                     self.end_headers()
                     self.wfile.write(body)
                 elif self.path == "/debug/runtime":
+                    parent._runtime_polls += 1
                     body = json.dumps({
                         "timestamp": "2026-11-25T00:00:00Z",
                         "goroutines": 17,
                         "heap_alloc_bytes": 12 * 1024 * 1024,
                         "heap_inuse_bytes": 16 * 1024 * 1024,
+                        "heap_idle_bytes": 24 * 1024 * 1024,
+                        "heap_released_bytes": 10 * 1024 * 1024,
+                        "total_alloc_bytes": (50 + parent._runtime_polls * 10) * 1024 * 1024,
                         "stack_inuse_bytes": 1024 * 1024,
                         "num_gc": 4,
                         "pause_total_ns": 2_500_000,
+                        "app_caches": {"ytm_index_entries": 42},
                     }).encode("utf-8")
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                     self.end_headers()
                     self.wfile.write(body)
-                elif self.path.startswith("/debug/pprof/heap") or self.path.startswith("/debug/pprof/profile"):
+                elif self.path.startswith("/debug/pprof/goroutine"):
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"goroutine 1 [running]:\nmain.main()\n")
+                elif self.path.startswith("/debug/pprof/heap") or self.path.startswith("/debug/pprof/profile") or self.path.startswith("/debug/pprof/allocs"):
                     self.send_response(200)
                     self.end_headers()
                     self.wfile.write(b"fake-pprof-gzip-bytes")
@@ -131,6 +140,7 @@ class _MockServer:
 
         self.http_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.http_port = self.http_srv.server_address[1]
+        self._runtime_polls = 0
         self._stop = False
         self._threads = [
             threading.Thread(target=self.http_srv.serve_forever, daemon=True),
@@ -190,7 +200,12 @@ class _MockServer:
                     result = {
                         "metrics": [
                             {"name": "Nodes", "value": 420},
+                            {"name": "Documents", "value": 2},
+                            {"name": "Frames", "value": 1},
                             {"name": "JSEventListeners", "value": 33},
+                            {"name": "LayoutCount", "value": 19},
+                            {"name": "RecalcStyleCount", "value": 27},
+                            {"name": "RecalcStyleDuration", "value": 0.008},
                             {"name": "ScriptDuration", "value": 0.125},
                             {"name": "LayoutDuration", "value": 0.015},
                             {"name": "TaskDuration", "value": 0.25},
@@ -200,6 +215,13 @@ class _MockServer:
                 elif method == "Runtime.getHeapUsage":
                     result = {"usedSize": 8 * 1024 * 1024, "totalSize": 16 * 1024 * 1024}
                     _send_ws_text(conn, json.dumps({"id": req_id, "result": result}))
+                elif method == "Runtime.evaluate":
+                    result = {"result": {"value": {"domNodes": 420, "images": {"total": 3}, "videos": [], "canvases": {"total": 1}}}}
+                    _send_ws_text(conn, json.dumps({"id": req_id, "result": result}))
+                elif method == "Tracing.end":
+                    _send_ws_text(conn, json.dumps({"id": req_id, "result": {}}))
+                    _send_ws_text(conn, json.dumps({"method": "Tracing.dataCollected", "params": {"value": [{"name": "Paint", "ph": "X"}]}}))
+                    _send_ws_text(conn, json.dumps({"method": "Tracing.tracingComplete", "params": {}}))
                 elif method == "HeapProfiler.takeHeapSnapshot":
                     _send_ws_text(conn, json.dumps({
                         "method": "HeapProfiler.addHeapSnapshotChunk",
@@ -245,21 +267,65 @@ class ProcessMonitorProfilerTests(unittest.TestCase):
                     pprof_url=base_url,
                     cdp_url=base_url,
                     artifacts_dir=Path(tmp),
+                    mem_spike_mb=100.0,
                 )
                 go_rt, wv = probe.sample()
                 self.assertIsNotNone(go_rt)
                 self.assertEqual(go_rt["goroutines"], 17)
                 self.assertEqual(go_rt["heap_alloc_mb"], 12.0)
+                self.assertEqual(go_rt["heap_idle_mb"], 24.0)
+                self.assertEqual(go_rt["heap_released_mb"], 10.0)
+                self.assertEqual(go_rt["heap_unscavenged_mb"], 14.0)
+                self.assertEqual(go_rt["app_caches"], {"ytm_index_entries": 42})
+
+                go_rt2, _ = probe.sample()
+                self.assertIsNotNone(go_rt2["alloc_rate_mb_s"])
+                self.assertGreater(go_rt2["alloc_rate_mb_s"], 0)
 
                 self.assertIsNotNone(wv)
                 self.assertIn("main", wv)
                 self.assertEqual(wv["main"]["dom_nodes"], 420)
+                self.assertEqual(wv["main"]["documents"], 2)
+                self.assertEqual(wv["main"]["layout_count"], 19)
+                self.assertEqual(wv["main"]["recalc_style_count"], 27)
                 self.assertEqual(wv["main"]["js_event_listeners"], 33)
                 self.assertEqual(wv["main"]["js_heap_used_mb"], 8.0)
 
                 heap_cap = probe.capture_go_pprof("heap", tag="test")
                 self.assertIsNotNone(heap_cap)
                 self.assertTrue(Path(heap_cap["path"]).exists())
+
+                gor_cap = probe.capture_go_pprof("goroutine", tag="test")
+                self.assertIsNotNone(gor_cap)
+                self.assertTrue(Path(gor_cap["path"]).name.endswith(".txt"))
+
+                alloc_cap = probe.capture_go_pprof("allocs", tag="test")
+                self.assertIsNotNone(alloc_cap)
+                self.assertTrue(Path(alloc_cap["path"]).exists())
+
+                dom_caps = probe.capture_webview_dom_inventory(tag="test")
+                self.assertEqual(len(dom_caps), 1)
+                self.assertEqual(json.loads(Path(dom_caps[0]["path"]).read_text(encoding="utf-8"))["domNodes"], 420)
+
+                trace_caps = probe.capture_webview_trace(tag="test", seconds=1)
+                self.assertEqual(len(trace_caps), 1)
+                trace_doc = json.loads(Path(trace_caps[0]["path"]).read_text(encoding="utf-8"))
+                self.assertEqual(len(trace_doc["traceEvents"]), 1)
+
+                # Two consecutive high-USS samples trigger mem-spike captures once per side.
+                spike_sample = {
+                    "processes": [
+                        {"role": "target", "cpu_percent": 1.0, "uss_mb": 120.0},
+                        {"role": "renderer", "cpu_percent": 2.0, "uss_mb": 250.0},
+                    ]
+                }
+                before_caps = len(probe.captures)
+                probe.maybe_capture_on_spike(spike_sample)
+                self.assertEqual(len(probe.captures), before_caps)
+                probe.maybe_capture_on_spike(spike_sample)
+                self.assertEqual(len(probe.captures), before_caps + 3)
+                probe.maybe_capture_on_spike(spike_sample)
+                self.assertEqual(len(probe.captures), before_caps + 3)
 
                 snaps = probe.capture_webview_heap_snapshots(tag="test")
                 self.assertEqual(len(snaps), 1)
@@ -292,6 +358,84 @@ class ProcessMonitorProfilerTests(unittest.TestCase):
                 self.assertEqual(pm.resolve_out_target("-", started), "-")
             finally:
                 os.chdir(cwd)
+
+    def test_log_capturer_captures_only_window_and_handles_truncation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "molow.log"
+            out = Path(tmp) / "artifacts" / "molow.log"
+            src.write_bytes(b"old-line-before-start\n")
+
+            cap = pm.LogCapturer(src, out)
+            with src.open("ab") as fh:
+                fh.write(b"line-1\n")
+            self.assertGreater(cap.poll(), 0)
+
+            # Simulate ClearLogFile truncating molow.log in place.
+            src.write_bytes(b"line-after-truncate\n")
+            rec = cap.finalize()
+
+            self.assertEqual(rec["kind"], "molow-log")
+            self.assertEqual(rec["tag"], "run")
+            self.assertEqual(Path(rec["path"]), out.resolve())
+            self.assertEqual(cap.truncations, 1)
+            self.assertEqual(out.read_bytes(), b"line-1\nline-after-truncate\n")
+            self.assertEqual(rec["bytes"], out.stat().st_size)
+
+    def test_parse_args_capture_logs_flag(self) -> None:
+        args = pm.parse_args([
+            "-p",
+            "--capture-logs",
+            "--capture-go-goroutines",
+            "--capture-go-allocs",
+            "--dom-inventory",
+            "both",
+            "--capture-trace",
+            "3",
+            "--mem-spike-mb",
+            "350",
+        ])
+        self.assertTrue(args.capture_logs)
+        self.assertTrue(args.capture_go_goroutines)
+        self.assertTrue(args.capture_go_allocs)
+        self.assertEqual(args.dom_inventory, "both")
+        self.assertEqual(args.capture_trace, 3)
+        self.assertEqual(args.mem_spike_mb, 350.0)
+        self.assertEqual(pm.categorize_event("ui: route", {}), "ui")
+        self.assertFalse(pm.parse_args([]).capture_logs)
+
+    def test_presets_simple_and_profile(self) -> None:
+        simple = pm.parse_args(["-pr", "simple"])
+        self.assertEqual(simple.preset, "simple")
+        self.assertFalse(simple.profiler)
+        self.assertFalse(simple.capture_logs)
+        self.assertFalse(simple.capture_go_heap)
+        self.assertEqual(simple.heap_snapshot, "none")
+        self.assertEqual(simple.dom_inventory, "none")
+        self.assertIsNone(simple.mem_spike_mb)
+        self.assertIsNone(simple.cpu_spike_pct)
+
+        prof = pm.parse_args(["--preset", "profile"])
+        self.assertEqual(prof.preset, "profile")
+        self.assertTrue(prof.profiler)
+        self.assertTrue(prof.capture_logs)
+        self.assertTrue(prof.capture_go_heap)
+        self.assertTrue(prof.capture_go_goroutines)
+        self.assertTrue(prof.capture_go_allocs)
+        self.assertEqual(prof.heap_snapshot, "both")
+        self.assertEqual(prof.dom_inventory, "both")
+        self.assertEqual(prof.mem_spike_mb, 350.0)
+        self.assertEqual(prof.cpu_spike_pct, 50.0)
+
+        # Explicit flags override preset defaults.
+        override = pm.parse_args(["-pr", "profile", "--heap-snapshot", "none", "--mem-spike-mb", "500"])
+        self.assertEqual(override.heap_snapshot, "none")
+        self.assertEqual(override.mem_spike_mb, 500.0)
+        self.assertTrue(override.profiler)
+
+        # -p still works alongside -pr.
+        p_only = pm.parse_args(["-p"])
+        self.assertTrue(p_only.profiler)
+        self.assertIsNone(p_only.preset)
 
 
 if __name__ == "__main__":

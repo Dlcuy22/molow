@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -23,16 +24,31 @@ const (
 	webview2ArgsEnvVar = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"
 )
 
+var (
+	runtimeCacheStatsMu sync.RWMutex
+	runtimeCacheStatsFn func() map[string]int64
+)
+
+func setRuntimeCacheStatsFunc(fn func() map[string]int64) {
+	runtimeCacheStatsMu.Lock()
+	runtimeCacheStatsFn = fn
+	runtimeCacheStatsMu.Unlock()
+}
+
 type runtimeSnapshot struct {
-	Timestamp    string `json:"timestamp"`
-	Goroutines   int    `json:"goroutines"`
-	HeapAlloc    uint64 `json:"heap_alloc_bytes"`
-	HeapInuse    uint64 `json:"heap_inuse_bytes"`
-	HeapSys      uint64 `json:"heap_sys_bytes"`
-	StackInuse   uint64 `json:"stack_inuse_bytes"`
-	NumGC        uint32 `json:"num_gc"`
-	PauseTotalNs uint64 `json:"pause_total_ns"`
-	NextGC       uint64 `json:"next_gc_bytes"`
+	Timestamp    string           `json:"timestamp"`
+	Goroutines   int              `json:"goroutines"`
+	HeapAlloc    uint64           `json:"heap_alloc_bytes"`
+	HeapInuse    uint64           `json:"heap_inuse_bytes"`
+	HeapIdle     uint64           `json:"heap_idle_bytes"`
+	HeapReleased uint64           `json:"heap_released_bytes"`
+	HeapSys      uint64           `json:"heap_sys_bytes"`
+	TotalAlloc   uint64           `json:"total_alloc_bytes"`
+	StackInuse   uint64           `json:"stack_inuse_bytes"`
+	NumGC        uint32           `json:"num_gc"`
+	PauseTotalNs uint64           `json:"pause_total_ns"`
+	NextGC       uint64           `json:"next_gc_bytes"`
+	AppCaches    map[string]int64 `json:"app_caches,omitempty"`
 }
 
 // startProfiler arms the loopback pprof server and WebView2 remote debugging
@@ -144,16 +160,28 @@ func handleRuntimeSnapshot(w http.ResponseWriter, r *http.Request) {
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
 
+	runtimeCacheStatsMu.RLock()
+	statsFn := runtimeCacheStatsFn
+	runtimeCacheStatsMu.RUnlock()
+	var appCaches map[string]int64
+	if statsFn != nil {
+		appCaches = statsFn()
+	}
+
 	snap := runtimeSnapshot{
 		Timestamp:    time.Now().UTC().Format(time.RFC3339Nano),
 		Goroutines:   runtime.NumGoroutine(),
 		HeapAlloc:    ms.HeapAlloc,
 		HeapInuse:    ms.HeapInuse,
+		HeapIdle:     ms.HeapIdle,
+		HeapReleased: ms.HeapReleased,
 		HeapSys:      ms.HeapSys,
+		TotalAlloc:   ms.TotalAlloc,
 		StackInuse:   ms.StackInuse,
 		NumGC:        ms.NumGC,
 		PauseTotalNs: ms.PauseTotalNs,
 		NextGC:       ms.NextGC,
+		AppCaches:    appCaches,
 	}
 
 	w.Header().Set("Content-Type", "application/json")

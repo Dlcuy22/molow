@@ -3,10 +3,10 @@
 
 Targets "molow" by default so common runs need no flags:
 
-    python tools/process_monitor.py
-    python tools/process_monitor.py --duration 30 --out stats.json
-    python tools/process_monitor.py --profiler --duration 60
-    python tools/process_monitor.py -p --config-dir /path/to/molow -nn
+    python tools/profiler.py -pr simple
+    python tools/profiler.py -pr profile
+    python tools/profiler.py --duration 30 --out stats.json
+    python tools/profiler.py -p --config-dir /path/to/molow -nn
 
 cpu_percent is normalized to the whole machine (100 = all cores busy);
 cpu_percent_per_core keeps the raw psutil per-core value. Newly seen processes
@@ -446,7 +446,7 @@ def parse_logfmt_line(line: str) -> dict | None:
 
 
 def categorize_event(msg: str, attrs: dict) -> str:
-    if msg.startswith(("album player:", "window:", "visualizer:")):
+    if msg.startswith(("ui:", "album player:", "window:", "visualizer:")):
         return "ui"
     if attrs.get("kind") in {"state", "track", "probe", "seek"}:
         return "playback"
@@ -897,6 +897,82 @@ class LogTailer:
         return events
 
 
+class LogCapturer:
+    """Copy raw bytes appended to MoLow's log file during the monitoring window."""
+
+    def __init__(self, log_path: Path, out_path: Path) -> None:
+        self.log_path = log_path
+        self.out_path = out_path
+        self.offset = self._current_size()
+        self.bytes_written = 0
+        self.truncations = 0
+        self._fh = None
+
+    def _current_size(self) -> int:
+        try:
+            return self.log_path.stat().st_size
+        except OSError:
+            return 0
+
+    def _ensure_open(self):
+        if self._fh is None:
+            self.out_path.parent.mkdir(parents=True, exist_ok=True)
+            self._fh = self.out_path.open("wb")
+        return self._fh
+
+    def set_log_path(self, new_path: Path) -> None:
+        if new_path == self.log_path:
+            return
+        self.poll()
+        self.log_path = new_path
+        self.offset = self._current_size()
+
+    def poll(self) -> int:
+        try:
+            size = self.log_path.stat().st_size
+        except OSError:
+            return 0
+
+        if size < self.offset:
+            # ClearLogFile truncates molow.log in place; resume from offset zero.
+            self.offset = 0
+            self.truncations += 1
+
+        if size == self.offset:
+            return 0
+
+        try:
+            with self.log_path.open("rb") as src:
+                src.seek(self.offset)
+                chunk = src.read(size - self.offset)
+        except OSError:
+            return 0
+
+        if not chunk:
+            return 0
+
+        self.offset += len(chunk)
+        fh = self._ensure_open()
+        fh.write(chunk)
+        fh.flush()
+        self.bytes_written += len(chunk)
+        return len(chunk)
+
+    def finalize(self) -> dict:
+        self.poll()
+        fh = self._ensure_open()
+        fh.flush()
+        fh.close()
+        self._fh = None
+        return {
+            "kind": "molow-log",
+            "tag": "run",
+            "source": str(self.log_path),
+            "path": str(self.out_path.resolve()),
+            "bytes": self.bytes_written,
+        }
+
+
 def check_profiler_warnings(
     config_dir: Path,
     settings: dict | None,
@@ -1015,6 +1091,9 @@ class ProfileTracker:
                 self.highlights.append(ev)
             self._record_event_metrics(ev)
         return new_events
+
+    def sync_window_start(self, window_start: datetime) -> None:
+        self.tailer.window_start = window_start
 
     def _record_event_metrics(self, ev: dict) -> None:
         msg = ev["msg"]
@@ -1486,6 +1565,26 @@ class CDPClient:
                 raise RuntimeError(f"CDP {method} failed: {err.get('message', err)}")
             return msg.get("result") or {}
 
+    def wait_for_event(self, event_name: str, *, timeout: float = 15.0, on_event=None) -> dict:
+        if self._closed:
+            raise ConnectionError("CDP WebSocket is closed")
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"timed out waiting for CDP event {event_name}")
+            self._sock.settimeout(remaining)
+            raw = self._recv_message()
+            if raw is None:
+                raise ConnectionError(f"CDP WebSocket closed while waiting for {event_name}")
+            msg = json.loads(raw)
+            if "id" in msg:
+                continue
+            if on_event is not None:
+                on_event(msg)
+            if msg.get("method") == event_name:
+                return msg.get("params") or {}
+
 
 def _http_get_bytes(url: str, timeout: float = 5.0) -> bytes:
     with urllib.request.urlopen(url, timeout=timeout) as resp:
@@ -1534,11 +1633,13 @@ class RuntimeProbe:
         cdp_url: str | None = None,
         artifacts_dir: Path | None = None,
         cpu_spike_pct: float | None = None,
+        mem_spike_mb: float | None = None,
     ) -> None:
         self.pprof_url = pprof_url.rstrip("/") if pprof_url else None
         self.cdp_url = cdp_url.rstrip("/") if cdp_url else None
         self.artifacts_dir = artifacts_dir
         self.cpu_spike_pct = cpu_spike_pct
+        self.mem_spike_mb = mem_spike_mb
         self._cdp_clients: dict[str, CDPClient] = {}
         self._cdp_labels: dict[str, str] = {}
         self.captures: list[dict] = []
@@ -1546,6 +1647,12 @@ class RuntimeProbe:
         self._go_spike_streak = 0
         self._wv_spike_streak = 0
         self._spike_captured = False
+        self._go_mem_spike_streak = 0
+        self._wv_mem_spike_streak = 0
+        self._go_mem_captured = False
+        self._wv_mem_captured = False
+        self._prev_total_alloc: int | None = None
+        self._prev_go_ts: float | None = None
 
     def update_endpoints(self, pprof_url: str | None, cdp_url: str | None) -> None:
         if not self.pprof_url and pprof_url:
@@ -1606,15 +1713,40 @@ class RuntimeProbe:
             return None
         try:
             raw = _http_get_json(f"{self.pprof_url}/debug/runtime", timeout=1.5)
-            return {
+            now_mono = time.monotonic()
+            heap_idle = raw.get("heap_idle_bytes")
+            heap_released = raw.get("heap_released_bytes")
+            unscavenged = None
+            if isinstance(heap_idle, int) and isinstance(heap_released, int):
+                unscavenged = to_mb(max(0, heap_idle - heap_released))
+
+            total_alloc = raw.get("total_alloc_bytes")
+            alloc_rate_mb_s = None
+            if isinstance(total_alloc, int):
+                if self._prev_total_alloc is not None and self._prev_go_ts is not None:
+                    dt = now_mono - self._prev_go_ts
+                    if dt > 0 and total_alloc >= self._prev_total_alloc:
+                        alloc_rate_mb_s = round(((total_alloc - self._prev_total_alloc) / 1_048_576.0) / dt, 2)
+                self._prev_total_alloc = total_alloc
+                self._prev_go_ts = now_mono
+
+            out: dict = {
                 "goroutines": raw.get("goroutines"),
                 "heap_alloc_mb": to_mb(raw.get("heap_alloc_bytes")),
                 "heap_inuse_mb": to_mb(raw.get("heap_inuse_bytes")),
+                "heap_idle_mb": to_mb(heap_idle),
+                "heap_released_mb": to_mb(heap_released),
+                "heap_unscavenged_mb": unscavenged,
+                "total_alloc_mb": to_mb(total_alloc),
+                "alloc_rate_mb_s": alloc_rate_mb_s,
                 "stack_inuse_mb": to_mb(raw.get("stack_inuse_bytes")),
                 "num_gc": raw.get("num_gc"),
                 "pause_total_ms": round(raw["pause_total_ns"] / 1_000_000, 2)
                 if isinstance(raw.get("pause_total_ns"), int) else None,
             }
+            if isinstance(raw.get("app_caches"), dict) and raw["app_caches"]:
+                out["app_caches"] = raw["app_caches"]
+            return out
         except Exception as exc:
             self.errors.append(f"go runtime poll: {exc}")
             return None
@@ -1641,7 +1773,12 @@ class RuntimeProbe:
                     "js_heap_used_mb": to_mb(heap.get("usedSize")),
                     "js_heap_total_mb": to_mb(heap.get("totalSize")),
                     "dom_nodes": int(metrics["Nodes"]) if "Nodes" in metrics else None,
+                    "documents": int(metrics["Documents"]) if "Documents" in metrics else None,
+                    "frames": int(metrics["Frames"]) if "Frames" in metrics else None,
                     "js_event_listeners": int(metrics["JSEventListeners"]) if "JSEventListeners" in metrics else None,
+                    "layout_count": int(metrics["LayoutCount"]) if "LayoutCount" in metrics else None,
+                    "recalc_style_count": int(metrics["RecalcStyleCount"]) if "RecalcStyleCount" in metrics else None,
+                    "recalc_style_duration_ms": round(metrics["RecalcStyleDuration"] * 1000, 2) if "RecalcStyleDuration" in metrics else None,
                     "script_duration_ms": round(metrics["ScriptDuration"] * 1000, 2) if "ScriptDuration" in metrics else None,
                     "layout_duration_ms": round(metrics["LayoutDuration"] * 1000, 2) if "LayoutDuration" in metrics else None,
                     "task_duration_ms": round(metrics["TaskDuration"] * 1000, 2) if "TaskDuration" in metrics else None,
@@ -1670,6 +1807,14 @@ class RuntimeProbe:
             url = f"{self.pprof_url}/debug/pprof/heap"
             timeout = 10.0
             filename = f"go-heap-{tag}.pb.gz"
+        elif kind == "goroutine":
+            url = f"{self.pprof_url}/debug/pprof/goroutine?debug=2"
+            timeout = 10.0
+            filename = f"go-goroutines-{tag}.txt"
+        elif kind == "allocs":
+            url = f"{self.pprof_url}/debug/pprof/allocs"
+            timeout = 10.0
+            filename = f"go-allocs-{tag}.pb.gz"
         else:
             url = f"{self.pprof_url}/debug/pprof/{kind}"
             timeout = 10.0
@@ -1766,27 +1911,190 @@ class RuntimeProbe:
                 self.errors.append(f"cdp cpu stop ({label}): {exc}")
         return saved
 
+    def capture_webview_dom_inventory(self, *, tag: str) -> list[dict]:
+        self._ensure_cdp_clients()
+        if not self._cdp_clients:
+            return []
+        out_dir = self._ensure_artifacts_dir()
+        expr = """(() => {
+            const imgs = Array.from(document.querySelectorAll('img'));
+            let imgDecodedBytes = 0;
+            let imgLoaded = 0;
+            const imgList = [];
+            for (const im of imgs) {
+                const w = im.naturalWidth || 0;
+                const h = im.naturalHeight || 0;
+                if (im.complete && w > 0) imgLoaded++;
+                const bytes = w * h * 4;
+                imgDecodedBytes += bytes;
+                if (bytes > 0) imgList.push({ src: (im.currentSrc || im.src || '').slice(0, 140), w, h, mb: +(bytes / 1048576).toFixed(2) });
+            }
+            imgList.sort((a, b) => b.mb - a.mb);
+
+            const videos = Array.from(document.querySelectorAll('video')).map((v) => {
+                let bufferedSec = 0;
+                try {
+                    for (let i = 0; i < v.buffered.length; i++) {
+                        bufferedSec += v.buffered.end(i) - v.buffered.start(i);
+                    }
+                } catch {}
+                return {
+                    src: (v.currentSrc || v.src || '').slice(0, 140),
+                    w: v.videoWidth || 0,
+                    h: v.videoHeight || 0,
+                    readyState: v.readyState,
+                    paused: v.paused,
+                    currentTime: +(v.currentTime || 0).toFixed(2),
+                    bufferedSec: +bufferedSec.toFixed(2),
+                };
+            });
+
+            const canvases = Array.from(document.querySelectorAll('canvas'));
+            let canvasBytes = 0;
+            const canvasList = [];
+            for (const c of canvases) {
+                const bytes = (c.width || 0) * (c.height || 0) * 4;
+                canvasBytes += bytes;
+                if (c.width > 0 && c.height > 0) {
+                    canvasList.push({ w: c.width, h: c.height, mb: +(bytes / 1048576).toFixed(2), cls: String(c.className || '').slice(0, 80) });
+                }
+            }
+
+            return {
+                url: location.href,
+                title: document.title,
+                domNodes: document.getElementsByTagName('*').length,
+                svgs: document.querySelectorAll('svg').length,
+                resources: performance.getEntriesByType('resource').length,
+                images: {
+                    total: imgs.length,
+                    loaded: imgLoaded,
+                    estDecodedMb: +(imgDecodedBytes / 1048576).toFixed(2),
+                    largest: imgList.slice(0, 10),
+                },
+                videos,
+                canvases: {
+                    total: canvases.length,
+                    estBufferMb: +(canvasBytes / 1048576).toFixed(2),
+                    active: canvasList,
+                },
+            };
+        })()"""
+        saved: list[dict] = []
+        for tid, client in list(self._cdp_clients.items()):
+            label = self._cdp_labels.get(tid, tid)
+            try:
+                res = client.call(
+                    "Runtime.evaluate",
+                    {"expression": expr, "returnByValue": True},
+                    timeout=5.0,
+                )
+                val = (res.get("result") or {}).get("value")
+                path = out_dir / f"webview-{label}-dom-{tag}.json"
+                payload = json.dumps(val, indent=2)
+                path.write_text(payload, encoding="utf-8")
+                rec = {
+                    "kind": "webview-dom-inventory",
+                    "target": label,
+                    "tag": tag,
+                    "path": str(path.resolve()),
+                    "bytes": len(payload.encode("utf-8")),
+                }
+                self.captures.append(rec)
+                saved.append(rec)
+            except Exception as exc:
+                self.errors.append(f"cdp dom-inventory ({label}): {exc}")
+        return saved
+
+    def capture_webview_trace(self, *, tag: str, seconds: int = 5) -> list[dict]:
+        self._ensure_cdp_clients()
+        if not self._cdp_clients:
+            return []
+        out_dir = self._ensure_artifacts_dir()
+        categories = "devtools.timeline,blink.user_timing,cc,gpu,media"
+        started: list[tuple[str, CDPClient]] = []
+        for tid, client in list(self._cdp_clients.items()):
+            label = self._cdp_labels.get(tid, tid)
+            try:
+                client.call(
+                    "Tracing.start",
+                    {"categories": categories, "transferMode": "ReportEvents"},
+                    timeout=5.0,
+                )
+                started.append((label, client))
+            except Exception as exc:
+                self.errors.append(f"cdp trace start ({label}): {exc}")
+
+        if not started:
+            return []
+        time.sleep(max(1, seconds))
+
+        saved: list[dict] = []
+        for label, client in started:
+            events: list[dict] = []
+
+            def on_ev(ev: dict) -> None:
+                if ev.get("method") == "Tracing.dataCollected":
+                    chunk = (ev.get("params") or {}).get("value")
+                    if isinstance(chunk, list):
+                        events.extend(chunk)
+
+            try:
+                client.call("Tracing.end", timeout=10.0, on_event=on_ev)
+                client.wait_for_event("Tracing.tracingComplete", timeout=20.0, on_event=on_ev)
+                path = out_dir / f"webview-{label}-{tag}.trace.json"
+                payload = json.dumps({"traceEvents": events})
+                path.write_text(payload, encoding="utf-8")
+                rec = {
+                    "kind": "webview-trace",
+                    "target": label,
+                    "tag": tag,
+                    "path": str(path.resolve()),
+                    "bytes": len(payload.encode("utf-8")),
+                }
+                self.captures.append(rec)
+                saved.append(rec)
+            except Exception as exc:
+                self.errors.append(f"cdp trace stop ({label}): {exc}")
+        return saved
+
     def maybe_capture_on_spike(self, sample: dict) -> None:
-        if self.cpu_spike_pct is None or self._spike_captured:
-            return
         go_cpu = 0.0
         wv_cpu = 0.0
+        go_uss = 0.0
+        wv_uss = 0.0
         for proc in sample.get("processes", []):
             cpu = proc.get("cpu_percent") or 0.0
-            if proc.get("is_target"):
+            uss = proc.get("uss_mb") or 0.0
+            if proc.get("role") == "target":
                 go_cpu = max(go_cpu, cpu)
+                go_uss = max(go_uss, uss)
             elif proc.get("role") == "renderer":
                 wv_cpu = max(wv_cpu, cpu)
+                wv_uss = max(wv_uss, uss)
 
-        self._go_spike_streak = self._go_spike_streak + 1 if go_cpu >= self.cpu_spike_pct else 0
-        self._wv_spike_streak = self._wv_spike_streak + 1 if wv_cpu >= self.cpu_spike_pct else 0
+        if self.cpu_spike_pct is not None and not self._spike_captured:
+            self._go_spike_streak = self._go_spike_streak + 1 if go_cpu >= self.cpu_spike_pct else 0
+            self._wv_spike_streak = self._wv_spike_streak + 1 if wv_cpu >= self.cpu_spike_pct else 0
+            if self._go_spike_streak >= 3 and self.pprof_url:
+                self._spike_captured = True
+                self.capture_go_pprof("profile", tag="spike", seconds=5)
+            elif self._wv_spike_streak >= 3 and self.cdp_url:
+                self._spike_captured = True
+                self.capture_webview_cpu_profile(tag="spike", seconds=5)
 
-        if self._go_spike_streak >= 3 and self.pprof_url:
-            self._spike_captured = True
-            self.capture_go_pprof("profile", tag="spike", seconds=5)
-        elif self._wv_spike_streak >= 3 and self.cdp_url:
-            self._spike_captured = True
-            self.capture_webview_cpu_profile(tag="spike", seconds=5)
+        if self.mem_spike_mb is not None:
+            if not self._go_mem_captured:
+                self._go_mem_spike_streak = self._go_mem_spike_streak + 1 if go_uss >= self.mem_spike_mb else 0
+                if self._go_mem_spike_streak >= 2 and self.pprof_url:
+                    self._go_mem_captured = True
+                    self.capture_go_pprof("heap", tag="mem-spike")
+                    self.capture_go_pprof("goroutine", tag="mem-spike")
+            if not self._wv_mem_captured:
+                self._wv_mem_spike_streak = self._wv_mem_spike_streak + 1 if wv_uss >= self.mem_spike_mb else 0
+                if self._wv_mem_spike_streak >= 2 and self.cdp_url:
+                    self._wv_mem_captured = True
+                    self.capture_webview_dom_inventory(tag="mem-spike")
 
 
 def build_summary(samples: list[dict]) -> dict:
@@ -2010,6 +2318,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="JSON report/artifact path ('-' for stdout; defaults to .debug/molow-profile-stats-<timestamp>.json)",
     )
     parser.add_argument(
+        "-pr", "--preset",
+        choices=("simple", "profile"),
+        default=None,
+        help="preset mode: 'simple' (metrics only, no profiling or output file) or 'profile' (full profiler, logs, heaps, goroutines, allocs, DOM inventory, spike triggers)",
+    )
+    parser.add_argument(
         "-p", "--profiler",
         action="store_true",
         help="enable profiler mode: tail app logs, detect Vite/dev vs prod, and save an artifact",
@@ -2031,20 +2345,67 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--wait-timeout", type=positive_float, default=30.0, metavar="SEC", help="max seconds to wait (default: 30)")
     parser.add_argument("--pprof-url", default=None, help="Go pprof base URL (e.g. http://127.0.0.1:6060; auto-discovered if omitted)")
     parser.add_argument("--cdp-url", default=None, help="WebView2 CDP base URL (e.g. http://127.0.0.1:9222; auto-discovered if omitted)")
-    parser.add_argument("--artifacts-dir", type=Path, default=None, help="directory for pprof/heapsnapshot/cpuprofile captures")
+    parser.add_argument("--artifacts-dir", type=Path, default=None, help="directory for pprof/heapsnapshot/cpuprofile/log captures")
     parser.add_argument(
         "--heap-snapshot",
         choices=("none", "start", "end", "both"),
-        default="none",
+        default=None,
         help="capture WebView2 .heapsnapshot via CDP at start, end, or both",
     )
     parser.add_argument("--capture-go-heap", action="store_true", help="capture Go pprof heap profiles at start and end")
+    parser.add_argument("--capture-go-goroutines", action="store_true", help="capture Go goroutine stack dump at end")
+    parser.add_argument("--capture-go-allocs", action="store_true", help="capture Go pprof allocs profile at end")
     parser.add_argument("--capture-go-cpu", type=int, default=0, metavar="SEC", help="capture a Go pprof CPU profile for SEC seconds")
     parser.add_argument("--capture-js-cpu", type=int, default=0, metavar="SEC", help="capture a WebView2 JS CPU profile for SEC seconds")
+    parser.add_argument("--capture-trace", type=int, default=0, metavar="SEC", help="capture a WebView2 Chromium trace for SEC seconds")
+    parser.add_argument(
+        "--dom-inventory",
+        choices=("none", "start", "end", "both"),
+        default=None,
+        help="capture lightweight WebView2 DOM/image/video/canvas inventory at start, end, or both",
+    )
+    parser.add_argument("--capture-logs", action="store_true", help="capture MoLow log lines written during the run into the artifacts directory")
     parser.add_argument("--cpu-spike-pct", type=positive_float, default=None, metavar="PCT", help="auto-capture CPU profile when Go or renderer exceeds PCT%% for 3 ticks")
+    parser.add_argument("--mem-spike-mb", type=positive_float, default=None, metavar="MB", help="auto-capture Go heap+goroutines or WebView DOM inventory when USS exceeds MB for 2 ticks")
     parser.add_argument("-nn", "--no-newline", action="store_true", help="update the live table in place instead of scrolling")
     parser.add_argument("-q", "--quiet", action="store_true", help="suppress live table and summary output")
-    return parser.parse_args(argv)
+    return apply_preset(parser.parse_args(argv))
+
+
+def apply_preset(args: argparse.Namespace) -> argparse.Namespace:
+    if args.preset == "profile":
+        args.profiler = True
+        args.capture_logs = True
+        args.capture_go_heap = True
+        args.capture_go_goroutines = True
+        args.capture_go_allocs = True
+        if args.heap_snapshot is None:
+            args.heap_snapshot = "both"
+        if args.dom_inventory is None:
+            args.dom_inventory = "both"
+        if args.mem_spike_mb is None:
+            args.mem_spike_mb = 350.0
+        if args.cpu_spike_pct is None:
+            args.cpu_spike_pct = 50.0
+    elif args.preset == "simple":
+        args.profiler = False
+        args.capture_logs = False
+        args.capture_go_heap = False
+        args.capture_go_goroutines = False
+        args.capture_go_allocs = False
+        args.capture_go_cpu = 0
+        args.capture_js_cpu = 0
+        args.capture_trace = 0
+        args.heap_snapshot = "none"
+        args.dom_inventory = "none"
+        args.mem_spike_mb = None
+        args.cpu_spike_pct = None
+
+    if args.heap_snapshot is None:
+        args.heap_snapshot = "none"
+    if args.dom_inventory is None:
+        args.dom_inventory = "none"
+    return args
 
 
 def wait_for_name(name: str, timeout: float, should_stop) -> int | None:
@@ -2099,7 +2460,7 @@ def resolve_out_target(out_arg: str | None, started: datetime) -> str:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     window_start = now_dt()
-    out_target = resolve_out_target(args.out, window_start)
+    out_target = None if (args.preset == "simple" and args.out is None) else resolve_out_target(args.out, window_start)
 
     # Keep stdout clean when JSON is written to '-'.
     stream = sys.stderr if out_target == "-" else sys.stdout
@@ -2166,12 +2527,28 @@ def main(argv: list[str] | None = None) -> int:
     if artifacts_dir is None and out_target and out_target != "-":
         out_p = Path(out_target)
         artifacts_dir = out_p.parent / f"{out_p.stem}-artifacts"
+    if args.preset == "simple":
+        probe_pprof = args.pprof_url
+        probe_cdp = args.cdp_url
+    else:
+        probe_pprof = args.pprof_url or log_pprof or hist_pprof or env_pprof
+        probe_cdp = args.cdp_url or log_cdp or hist_cdp or env_cdp
     probe = RuntimeProbe(
-        pprof_url=args.pprof_url or log_pprof or hist_pprof or env_pprof,
-        cdp_url=args.cdp_url or log_cdp or hist_cdp or env_cdp,
+        pprof_url=probe_pprof,
+        cdp_url=probe_cdp,
         artifacts_dir=artifacts_dir,
         cpu_spike_pct=args.cpu_spike_pct,
+        mem_spike_mb=args.mem_spike_mb,
     )
+
+    log_capturer: LogCapturer | None = None
+    if args.capture_logs:
+        if profiler is not None:
+            capture_log_path = profiler.log_path
+        else:
+            cfg_dir = (args.config_dir or default_config_dir()).expanduser().resolve()
+            capture_log_path = resolve_log_path(cfg_dir, read_json_file(cfg_dir / "settings.json"))
+        log_capturer = LogCapturer(capture_log_path, probe._ensure_artifacts_dir() / "molow.log")
 
     cores = psutil.cpu_count() or 1
     if not args.quiet:
@@ -2198,15 +2575,22 @@ def main(argv: list[str] | None = None) -> int:
         probe.capture_go_pprof("heap", tag="start")
     if args.heap_snapshot in ("start", "both"):
         probe.capture_webview_heap_snapshots(tag="start")
+    if args.dom_inventory in ("start", "both"):
+        probe.capture_webview_dom_inventory(tag="start")
     if args.capture_go_cpu > 0:
         probe.capture_go_pprof("profile", tag="start", seconds=args.capture_go_cpu)
     if args.capture_js_cpu > 0:
         probe.capture_webview_cpu_profile(tag="start", seconds=args.capture_js_cpu)
+    if args.capture_trace > 0:
+        probe.capture_webview_trace(tag="start", seconds=args.capture_trace)
 
     samples: list[dict] = []
     acc = SummaryAccumulator()
     started_at: str | None = None
+    # Anchor sample elapsed_s and log event elapsed_s to the same post-startup instant.
     started = time.monotonic()
+    if profiler is not None:
+        profiler.sync_window_start(now_dt())
 
     with LiveDisplay(stream, in_place=args.no_newline and not args.quiet) as display:
         while not stop:
@@ -2274,6 +2658,10 @@ def main(argv: list[str] | None = None) -> int:
                 profiler.poll()
                 log_pprof, log_cdp = profiler.discovered_endpoints()
                 probe.update_endpoints(log_pprof, log_cdp)
+            if log_capturer is not None:
+                if profiler is not None:
+                    log_capturer.set_log_path(profiler.log_path)
+                log_capturer.poll()
 
             go_runtime, webview_metrics = probe.sample()
 
@@ -2307,8 +2695,19 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.capture_go_heap:
         probe.capture_go_pprof("heap", tag="end")
+    if args.capture_go_goroutines:
+        probe.capture_go_pprof("goroutine", tag="end")
+    if args.capture_go_allocs:
+        probe.capture_go_pprof("allocs", tag="end")
     if args.heap_snapshot in ("end", "both"):
         probe.capture_webview_heap_snapshots(tag="end")
+    if args.dom_inventory in ("end", "both"):
+        probe.capture_webview_dom_inventory(tag="end")
+    if log_capturer is not None:
+        if profiler is not None:
+            profiler.poll()
+            log_capturer.set_log_path(profiler.log_path)
+        probe.captures.append(log_capturer.finalize())
     probe.close()
 
     summary = acc.build()
@@ -2323,6 +2722,10 @@ def main(argv: list[str] | None = None) -> int:
         print_summary(summary, acc.sample_count, stream)
     if not args.quiet and profiler_report is not None:
         print_profiler_summary(profiler_report, stream)
+    elif not args.quiet and probe.captures:
+        print(f"Captures ({len(probe.captures)}):", file=stream)
+        for cap in probe.captures:
+            print(f"  {cap['kind']} ({cap.get('tag', '-')}) -> {cap['path']} ({cap['bytes']} bytes)", file=stream)
 
     if out_target is not None:
         interrupted = stop and args.duration is not None and (time.monotonic() - started) < args.duration

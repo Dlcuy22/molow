@@ -1012,6 +1012,9 @@ export const commands = {
   setAlbumPlayerQueueOpen: (open: boolean) => {
     PlayerService.SetAlbumPlayerQueueOpen(open).catch(() => {});
   },
+  logUIEvent: (event: string, detail = "") => {
+    PlayerService.LogUIEvent(event, detail).catch(() => {});
+  },
   // The two pickers are the slow commands: they open a native dialog and may
   // walk a folder tree, so they also drive the busy flag.
   openFiles: () => run(() => PlayerService.OpenFiles()),

@@ -81,8 +81,8 @@ func Decode(raw []byte) (image.Image, error) {
 	return img, nil
 }
 
-// resizeSem caps concurrent Catmull-Rom scalers because each Scale allocates a
-// large temporary kernel buffer that spikes heap usage during thumbnail bursts.
+// resizeSem caps concurrent scalers to bound decode + RGBA allocations during
+// thumbnail bursts.
 var resizeSem = make(chan struct{}, 3)
 
 func acquireResize() func() {
@@ -91,9 +91,9 @@ func acquireResize() func() {
 	return func() { <-resizeSem }
 }
 
-// Resize scales img to fit inside maxEdge x maxEdge using Catmull-Rom
-// resampling while preserving aspect ratio. An image already within the box is
-// returned unchanged.
+// Resize scales img to fit inside maxEdge x maxEdge using bilinear resampling
+// while preserving aspect ratio. An image already within the box is returned
+// unchanged.
 func Resize(img image.Image, maxEdge int) image.Image {
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
@@ -116,7 +116,7 @@ func Resize(img image.Image, maxEdge int) image.Image {
 	defer release()
 
 	dst := image.NewRGBA(image.Rect(0, 0, nw, nh))
-	draw.CatmullRom.Scale(dst, dst.Bounds(), img, b, draw.Src, nil)
+	draw.ApproxBiLinear.Scale(dst, dst.Bounds(), img, b, draw.Src, nil)
 
 	return dst
 }

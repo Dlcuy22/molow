@@ -68,5 +68,5 @@ func drawSquareCover(dst *image.RGBA, dstRect image.Rectangle, src image.Image) 
 	release := acquireResize()
 	defer release()
 
-	draw.CatmullRom.Scale(dst, dstRect, src, crop, draw.Src, nil)
+	draw.ApproxBiLinear.Scale(dst, dstRect, src, crop, draw.Src, nil)
 }

@@ -175,6 +175,12 @@ func TestSizedYTMThumbURL(t *testing.T) {
 			true,
 		},
 		{
+			"https://yt3.googleusercontent.com/abc=w720-h720-l90-rj",
+			512,
+			"https://yt3.googleusercontent.com/abc=w512-h512-l90-rj",
+			true,
+		},
+		{
 			"https://i.ytimg.com/vi/RzXTe-QfWTw/hqdefault.jpg?sqp=abc",
 			512,
 			"",

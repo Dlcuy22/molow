@@ -222,6 +222,26 @@ describe("AlbumPlayerQueue", () => {
     expect(body).toContain("Loading suggestions ../\\..");
   });
 
+  it("uses ephemeral ytm-search artwork URLs for Up Next YTM rows and canonical URLs for queued/local rows", () => {
+    const { body } = render(AlbumPlayerQueue, {
+      props: {
+        open: true,
+        rows: [
+          row({ index: 0, path: "ytm:acct1:queuedVid", coverId: "cov-queued", active: true }),
+        ],
+        upNext: [
+          row({ index: 0, path: "ytm:acct1:autoVid1", coverId: "cov-auto1" }),
+          row({ index: 1, path: "/local/song.flac", coverId: "cov-local1" }),
+        ],
+      },
+    });
+
+    expect(body).toContain('src="/art/cov-queued?s=64"');
+    expect(body).toContain('src="/art/ytm-search/autoVid1?s=64"');
+    expect(body).not.toContain('src="/art/cov-auto1?s=64"');
+    expect(body).toContain('src="/art/cov-local1?s=64"');
+  });
+
   it("renders album covers as drag-reorder handles on queue rows without six-dots icons", () => {
     const rows = [
       row({ index: 0, path: "/m/1.flac", title: "Track One", active: true }),

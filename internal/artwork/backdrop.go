@@ -45,7 +45,7 @@ func Backdrop(img image.Image) (*image.NRGBA, error) {
 	)
 
 	small := image.NewNRGBA(image.Rect(0, 0, backdropEdge, backdropEdge))
-	draw.CatmullRom.Scale(small, small.Bounds(), img, srcRect, draw.Src, nil)
+	draw.ApproxBiLinear.Scale(small, small.Bounds(), img, srcRect, draw.Src, nil)
 
 	px := make([][3]float32, backdropEdge*backdropEdge)
 	for y := range backdropEdge {

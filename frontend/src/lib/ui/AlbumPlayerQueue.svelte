@@ -11,6 +11,8 @@
   import ScrollBar from "./ScrollBar.svelte";
   import { computeVirtualRange, QUEUE_ROW_STEP, rowScrollTopForCenter, type VirtualRange } from "./album-player-queue";
   import { contextMenu, openContextMenu } from "./context-menu.svelte";
+  import { ytmSearchArtUrl } from "../artwork";
+  import { ytmVideoId } from "../format";
   import { isLiked } from "../library";
   import { QueueDragController } from "./queue-drag.svelte";
   import { acquireGrabCursor } from "./grab-cursor";
@@ -85,6 +87,11 @@
   let lastOpen = untrack(() => open);
   let wasOpen = false;
   let range = $state<VirtualRange>(computeVirtualRange(untrack(() => rows.length), 0, 0));
+
+  function upNextCoverSrc(row: QueueRow): string {
+    const vid = ytmVideoId(row.path);
+    return vid ? ytmSearchArtUrl(vid, 40) : "";
+  }
 
   let departingUpNextKey = $state<string | null>(null);
   let enteringQueueKey = $state<string | null>(null);
@@ -737,7 +744,7 @@
                         aria-label="Click to play or drag to reorder {label}, position {i + 1} of {upNextDrag.displayRows.length}."
                         title="Click to play, hold & drag to reorder or move into queue"
                       >
-                        <Cover id={row.coverId} path={row.path} size={40} radius={6} />
+                        <Cover id={row.coverId} path={row.path} src={upNextCoverSrc(row)} size={40} radius={6} />
                         {#if !upNextDrag.dragging && upNextDrag.suppressHoverPath !== row.path}
                           <span
                             class="pointer-events-none absolute inset-0 grid place-items-center rounded-[6px] bg-black/45 opacity-0 transition-opacity duration-120 group-hover/row:opacity-100"

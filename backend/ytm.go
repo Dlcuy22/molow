@@ -1756,7 +1756,11 @@ func isRetryableThumbErr(err error) bool {
 // returns nothing rather than failing the track. Transient network/5xx errors
 // get bounded retries while 404s immediately fall through to the next candidate.
 func (p *ytmProvider) thumbFor(ctx context.Context, url string) []byte {
-	for _, cand := range thumbCandidates(url) {
+	cands := thumbCandidates(url)
+	if sized, ok := sizedYTMThumbURL(url, artwork.MaxEdge); ok && sized != url {
+		cands = append([]string{sized}, cands...)
+	}
+	for _, cand := range cands {
 		for attempt := 0; ; attempt++ {
 			if ctx.Err() != nil {
 				return nil

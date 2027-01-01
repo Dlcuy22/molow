@@ -14,6 +14,7 @@
   const GAP = 32;
   const SCROLL_EDGE_PAD = 6;
   const HIT_BOX_PAD = "py-[5px] -my-[5px] px-[6px] -mx-[6px]";
+  const HIT_BOX_PAD_Y = "py-[5px] -my-[5px]";
   const HIT_SPAN_PAD = "select-text cursor-text py-[5px] -my-[5px] px-[6px] -mx-[6px]";
 
   let box: HTMLDivElement | undefined = $state();
@@ -229,7 +230,7 @@
 
 <div
   bind:this={box}
-  class="{scrollMode ? 'overflow-x-auto overflow-y-hidden scroll-none' : 'overflow-hidden'} {selectable ? HIT_BOX_PAD : ''} {cls}"
+  class="{scrollMode ? 'overflow-x-auto overflow-y-hidden scroll-none' : 'overflow-hidden'} {selectable ? (overflow && !scrollMode ? HIT_BOX_PAD_Y : HIT_BOX_PAD) : ''} {cls}"
   title={selectable ? undefined : text}
 >
   <div

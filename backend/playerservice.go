@@ -1029,6 +1029,7 @@ func (s *PlayerService) Snapshot() Snapshot {
 		Backend:               snap.Backend,
 		SampleRate:            snap.Format.Rate,
 		Channels:              snap.Format.Ch,
+		BitrateKbps:           bitrateKbps(snap.Meta.Stream.Bitrate),
 		Error:                 lastErr,
 		Preview:               preview,
 		UpNext:                upNext,
@@ -2217,6 +2218,7 @@ type Snapshot struct {
 	Backend     string       `json:"backend"`
 	SampleRate  int          `json:"sampleRate"`
 	Channels    int          `json:"channels"`
+	BitrateKbps int          `json:"bitrateKbps"`
 	Error       string       `json:"error"`
 	Preview     PreviewState `json:"preview"`
 
@@ -2256,6 +2258,7 @@ type PlaybackSnapshot struct {
 	Backend               string       `json:"backend"`
 	SampleRate            int          `json:"sampleRate"`
 	Channels              int          `json:"channels"`
+	BitrateKbps           int          `json:"bitrateKbps"`
 	Error                 string       `json:"error"`
 	Preview               PreviewState `json:"preview"`
 	AutoMixDisabled       bool         `json:"autoMixDisabled"`
@@ -2526,6 +2529,7 @@ func playbackSnapshot(snap Snapshot) PlaybackSnapshot {
 		Backend:               snap.Backend,
 		SampleRate:            snap.SampleRate,
 		Channels:              snap.Channels,
+		BitrateKbps:           snap.BitrateKbps,
 		Error:                 snap.Error,
 		Preview:               snap.Preview,
 		AutoMixDisabled:       snap.AutoMixDisabled,
@@ -2630,6 +2634,14 @@ func (s *PlayerService) emitTick(snap Snapshot) {
 	if queueChanged {
 		s.emit(eventQueue, qs)
 	}
+}
+
+func bitrateKbps(bps int) int {
+	if bps <= 0 {
+		return 0
+	}
+
+	return int(math.Round(float64(bps) / 1000))
 }
 
 // stateName maps a sealed molo.State to its wire string.

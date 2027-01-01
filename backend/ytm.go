@@ -1213,8 +1213,6 @@ func (p *ytmProvider) hydrateTrackThumb(ctx context.Context, ref string, track y
 func ytmSourceMeta(track ytmTrack) provider.Source {
 	src := provider.Source{
 		Meta: meta.Meta{
-			Container: "webm",
-			Codec:     "opus",
 			Tags: meta.Tags{
 				Title:  track.Title,
 				Artist: track.Artist,

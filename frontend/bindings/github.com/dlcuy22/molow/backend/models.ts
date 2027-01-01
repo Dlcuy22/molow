@@ -443,6 +443,7 @@ export interface PlaybackSnapshot {
     "backend": string;
     "sampleRate": number;
     "channels": number;
+    "bitrateKbps": number;
     "error": string;
     "preview": PreviewState;
     "autoMixDisabled": boolean;
@@ -603,6 +604,7 @@ export interface Snapshot {
     "backend": string;
     "sampleRate": number;
     "channels": number;
+    "bitrateKbps": number;
     "error": string;
     "preview": PreviewState;
 

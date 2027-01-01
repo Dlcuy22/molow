@@ -176,6 +176,14 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     targetId: "set-no-lyrics",
   },
   {
+    title: "Show audio format and quality",
+    keywords: "codec bitrate sample rate khz kbps opus flac mp3 aac wav format pill fullscreen",
+    tab: "appearance",
+    sectionId: "sec-fullscreen",
+    sectionLabel: "Fullscreen player",
+    targetId: "set-audio-quality-pill",
+  },
+  {
     title: "Now Playing Overlay",
     keywords: "overlay corner popup opacity monitor ctrl+alt+o",
     tab: "appearance",

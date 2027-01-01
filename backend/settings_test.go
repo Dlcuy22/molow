@@ -32,6 +32,7 @@ func TestAppSettingsRoundTrips(t *testing.T) {
 			DockStyle:              "slim",
 			DockProgressAnimation:  "smooth",
 			NoLyricsBehaviour:      "stay",
+			ShowAudioQualityPill:   true,
 			QueueCoverBars:         false,
 			QueueCoverBarsAccuracy: "accurate",
 			VolumeStepAcceleration: false,
@@ -67,6 +68,9 @@ func TestAppSettingsRoundTrips(t *testing.T) {
 	}
 	if got.Playback.NoLyricsBehaviour != want.Playback.NoLyricsBehaviour {
 		t.Fatalf("loaded noLyricsBehaviour = %q, want %q", got.Playback.NoLyricsBehaviour, want.Playback.NoLyricsBehaviour)
+	}
+	if got.Playback.ShowAudioQualityPill != want.Playback.ShowAudioQualityPill {
+		t.Fatalf("loaded showAudioQualityPill = %v, want %v", got.Playback.ShowAudioQualityPill, want.Playback.ShowAudioQualityPill)
 	}
 	if got.Playback.QueueCoverBars != want.Playback.QueueCoverBars {
 		t.Fatalf("loaded queueCoverBars = %v, want %v", got.Playback.QueueCoverBars, want.Playback.QueueCoverBars)
@@ -130,6 +134,9 @@ func TestLoadAppSettingsNormalizesAnOldSchemaFile(t *testing.T) {
 	}
 	if got.Playback.NoLyricsBehaviour != "center" {
 		t.Fatalf("noLyricsBehaviour = %q, want center for an old-schema file", got.Playback.NoLyricsBehaviour)
+	}
+	if got.Playback.ShowAudioQualityPill {
+		t.Fatal("showAudioQualityPill = true, want off for an old-schema file")
 	}
 	if !got.Playback.QueueCoverBars {
 		t.Fatal("queueCoverBars = false, want on for an old-schema file")
@@ -590,7 +597,7 @@ func TestSetAppSettingsReachesTheEngine(t *testing.T) {
 // samePlayback compares the settings document field by field, since the
 // lyric-provider map is not comparable with ==.
 func samePlayback(a, b PlaybackSettings) bool {
-	if a.Crossfade != b.Crossfade || a.Repeat != b.Repeat || a.PlayPauseStyle != b.PlayPauseStyle || a.DockStyle != b.DockStyle || a.DockProgressAnimation != b.DockProgressAnimation || a.NoLyricsBehaviour != b.NoLyricsBehaviour || a.QueueCoverBars != b.QueueCoverBars || a.QueueCoverBarsAccuracy != b.QueueCoverBarsAccuracy || a.VolumeStepAcceleration != b.VolumeStepAcceleration || a.VolumeStep != b.VolumeStep || a.VolumeAccelRampMs != b.VolumeAccelRampMs {
+	if a.Crossfade != b.Crossfade || a.Repeat != b.Repeat || a.PlayPauseStyle != b.PlayPauseStyle || a.DockStyle != b.DockStyle || a.DockProgressAnimation != b.DockProgressAnimation || a.NoLyricsBehaviour != b.NoLyricsBehaviour || a.ShowAudioQualityPill != b.ShowAudioQualityPill || a.QueueCoverBars != b.QueueCoverBars || a.QueueCoverBarsAccuracy != b.QueueCoverBarsAccuracy || a.VolumeStepAcceleration != b.VolumeStepAcceleration || a.VolumeStep != b.VolumeStep || a.VolumeAccelRampMs != b.VolumeAccelRampMs {
 		return false
 	}
 	if a.Lyrics.SaveLocation != b.Lyrics.SaveLocation || a.Lyrics.Folder != b.Lyrics.Folder {

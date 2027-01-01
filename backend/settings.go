@@ -38,6 +38,7 @@ type PlaybackSettings struct {
 	DockProgressAnimation    string            `json:"dockProgressAnimation"`
 	NoLyricsBehaviour        string            `json:"noLyricsBehaviour"`
 	PlayerToolsVisibility    string            `json:"playerToolsVisibility"`
+	ShowAudioQualityPill     bool              `json:"showAudioQualityPill"`
 	QueueCoverBars           bool              `json:"queueCoverBars"`
 	QueueCoverBarsAccuracy   string            `json:"queueCoverBarsAccuracy"`
 	DisableEffectsLevelMeter bool              `json:"disableEffectsLevelMeter"`
@@ -148,6 +149,7 @@ func defaultAppSettings() AppSettings {
 			DockProgressAnimation:       "step",
 			NoLyricsBehaviour:           "center",
 			PlayerToolsVisibility:       "stay",
+			ShowAudioQualityPill:        false,
 			QueueCoverBars:              true,
 			QueueCoverBarsAccuracy:      "partial",
 			DisableEffectsLevelMeter:    true,
@@ -301,6 +303,10 @@ func normalizeAppSettings(s AppSettings, present *settingsFieldPresence) AppSett
 	s.Playback.NoLyricsBehaviour = oneOf(s.Playback.NoLyricsBehaviour, def.Playback.NoLyricsBehaviour, "stay", "center")
 
 	s.Playback.PlayerToolsVisibility = oneOf(s.Playback.PlayerToolsVisibility, def.Playback.PlayerToolsVisibility, "stay", "hover")
+
+	if present != nil && !present.playback["showAudioQualityPill"] {
+		s.Playback.ShowAudioQualityPill = def.Playback.ShowAudioQualityPill
+	}
 
 	if present != nil && !present.playback["queueCoverBars"] {
 		s.Playback.QueueCoverBars = def.Playback.QueueCoverBars

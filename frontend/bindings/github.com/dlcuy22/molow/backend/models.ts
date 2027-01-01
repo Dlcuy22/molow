@@ -366,6 +366,7 @@ export interface PlaybackSettings {
     "dockProgressAnimation": string;
     "noLyricsBehaviour": string;
     "playerToolsVisibility": string;
+    "showAudioQualityPill": boolean;
     "queueCoverBars": boolean;
     "queueCoverBarsAccuracy": string;
     "disableEffectsLevelMeter": boolean;

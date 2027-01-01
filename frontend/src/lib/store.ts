@@ -148,6 +148,7 @@ export const appSettings = writable<AppSettings>({
     dockProgressAnimation: "step",
     noLyricsBehaviour: "stay",
     playerToolsVisibility: "stay",
+    showAudioQualityPill: false,
     queueCoverBars: true,
     queueCoverBarsAccuracy: "partial",
     disableEffectsLevelMeter: false,

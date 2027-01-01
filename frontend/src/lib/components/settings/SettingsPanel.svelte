@@ -53,7 +53,7 @@
   } from "../../../../bindings/github.com/dlcuy22/molow/backend/models";
   import type { Param } from "../../../../bindings/github.com/dlcuy22/molow/internal/spectrum/models";
   import { fftLabel } from "../../spectrum-fft";
-  import { displayTitle } from "../../format";
+  import { displayTitle, formatAudioQualityPill } from "../../format";
   import {
     activePlaylistTracks,
     cachedAccents,
@@ -427,6 +427,13 @@
         ...$appSettings.playback,
         playerToolsVisibility: visibility === "hover" ? "hover" : "stay",
       },
+    });
+  }
+
+  function setShowAudioQualityPill(enabled: boolean) {
+    commands.setAppSettings({
+      ...$appSettings,
+      playback: { ...$appSettings.playback, showAudioQualityPill: enabled },
     });
   }
 
@@ -1006,6 +1013,12 @@
   );
   const translationProvider = $derived(
     $appSettings.playback.lyrics.translationProvider || "auto",
+  );
+  const showAudioQualityPill = $derived($appSettings.playback.showAudioQualityPill ?? false);
+  const previewAudioQualityLabel = $derived(
+    ($player.path !== "" &&
+      formatAudioQualityPill($player.codec, $player.bitrateKbps ?? 0, $player.sampleRate)) ||
+      "OPUS 133 Kbps 48 kHz",
   );
   const queueCoverBars = $derived($appSettings.playback.queueCoverBars ?? true);
   const queueCoverBarsAccuracy = $derived(
@@ -1633,10 +1646,26 @@
                         bgGenerator,
                         previewCoverId,
                         previewStops,
+                        showAudioQualityPill,
+                        previewAudioQualityLabel,
                       )}
                     {/snippet}
                   </VisualOptionCards>
                 </div>
+
+                <SettingRow
+                  id="set-audio-quality-pill"
+                  label="Show audio format and quality"
+                  description={null}
+                >
+                  {#snippet control()}
+                    <Switch
+                      checked={showAudioQualityPill}
+                      label="Show audio format and quality"
+                      onchange={setShowAudioQualityPill}
+                    />
+                  {/snippet}
+                </SettingRow>
 
                 <SettingRow label="Player tools visibility" description={null}>
                   {#snippet control()}

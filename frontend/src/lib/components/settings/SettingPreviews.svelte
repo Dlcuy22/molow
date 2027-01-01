@@ -305,6 +305,8 @@
   bgMode: string,
   coverId = "stock",
   stops: string[] = [],
+  showQualityPill = false,
+  pillLabel = "OPUS 133 Kbps 48 kHz",
 )}
   {@const isCenter = mode === "center"}
   {@const artId = coverId !== "" && coverId !== "stock" ? coverId : ""}
@@ -367,6 +369,17 @@
         <SkipForward size="6" weight="fill" />
         <Repeat size="6" weight="bold" class="opacity-45" />
       </div>
+      {#if showQualityPill}
+        <div class="mt-1 flex h-[5px] items-center justify-center">
+          <span
+            class="origin-center scale-[0.25] whitespace-nowrap rounded-md bg-fg/10 px-2.5 py-1 text-[11px] font-medium leading-none tabular-nums {selected
+              ? 'text-muted'
+              : 'text-muted/75'}"
+          >
+            {pillLabel}
+          </span>
+        </div>
+      {/if}
     </div>
     <div
       class="pointer-events-none absolute bottom-1.5 right-2 z-10 flex items-center gap-1 {selected

@@ -131,8 +131,9 @@ import { showShuffleToast } from "../lib/shuffle";
         )
       : "",
   );
+  const showAudioQualityPill = $derived($appSettings.playback.showAudioQualityPill ?? false);
   const audioQualityLabel = $derived(
-    snap.path !== ""
+    showAudioQualityPill && snap.path !== ""
       ? formatAudioQualityPill(snap.codec, snap.bitrateKbps ?? 0, snap.sampleRate)
       : "",
   );

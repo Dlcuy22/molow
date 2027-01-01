@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { render } from "svelte/server";
 import type { Snapshot } from "../../bindings/github.com/dlcuy22/molow/backend/models";
-import { EMPTY } from "../lib/store";
+import { get } from "svelte/store";
+import { appSettings, EMPTY } from "../lib/store";
 import AlbumPlayer from "./AlbumPlayer.svelte";
 
 const baseSnap: Snapshot = {
@@ -26,6 +27,19 @@ const baseSnap: Snapshot = {
   ],
   queueIdx: 0,
 };
+
+function withQualityPill(enabled: boolean, fn: () => void): void {
+  const prev = get(appSettings);
+  appSettings.set({
+    ...prev,
+    playback: { ...prev.playback, showAudioQualityPill: enabled },
+  });
+  try {
+    fn();
+  } finally {
+    appSettings.set(prev);
+  }
+}
 
 describe("AlbumPlayer", () => {
   it("replaces play/pause with spinner and download progress while seek buffering", () => {
@@ -57,7 +71,7 @@ describe("AlbumPlayer", () => {
     expect(body).not.toContain('aria-label="Play"');
   });
 
-  it("renders the audio quality pill in normal and fullscreen video HUD", () => {
+  it("hides the audio quality pill by default when the setting is off", () => {
     const { body } = render(AlbumPlayer, {
       props: {
         snap: {
@@ -66,47 +80,68 @@ describe("AlbumPlayer", () => {
           bitrateKbps: 133,
           sampleRate: 48000,
         },
-        videoFullscreen: true,
       },
     });
 
-    expect(body).toContain("OPUS 133 kbps 48 kHz");
-    expect(body).toContain("rounded-md bg-fg/10");
-    expect(body).toContain("text-muted");
+    expect(body).not.toContain("OPUS 133 Kbps 48 kHz");
+  });
+
+  it("renders the audio quality pill in normal and fullscreen video HUD when enabled", () => {
+    withQualityPill(true, () => {
+      const { body } = render(AlbumPlayer, {
+        props: {
+          snap: {
+            ...baseSnap,
+            codec: "opus",
+            bitrateKbps: 133,
+            sampleRate: 48000,
+          },
+          videoFullscreen: true,
+        },
+      });
+
+      expect(body).toContain("OPUS 133 Kbps 48 kHz");
+      expect(body).toContain("rounded-md bg-fg/10");
+      expect(body).toContain("text-muted");
+    });
   });
 
   it("hides the audio quality pill while seek download progress is shown", () => {
-    const { body } = render(AlbumPlayer, {
-      props: {
-        snap: {
-          ...baseSnap,
-          codec: "opus",
-          bitrateKbps: 133,
-          sampleRate: 48000,
-          seekLoading: true,
-          seekTargetMs: 120_000,
-          streamDownloadedBytes: 5 * 1024 * 1024,
-          streamTotalBytes: 20 * 1024 * 1024,
+    withQualityPill(true, () => {
+      const { body } = render(AlbumPlayer, {
+        props: {
+          snap: {
+            ...baseSnap,
+            codec: "opus",
+            bitrateKbps: 133,
+            sampleRate: 48000,
+            seekLoading: true,
+            seekTargetMs: 120_000,
+            streamDownloadedBytes: 5 * 1024 * 1024,
+            streamTotalBytes: 20 * 1024 * 1024,
+          },
         },
-      },
-    });
+      });
 
-    expect(body).toContain("5.0 / 20.0 MB");
-    expect(body).not.toContain("OPUS 133 kbps 48 kHz");
+      expect(body).toContain("5.0 / 20.0 MB");
+      expect(body).not.toContain("OPUS 133 Kbps 48 kHz");
+    });
   });
 
   it("hides the audio quality pill when codec is unknown", () => {
-    const { body } = render(AlbumPlayer, {
-      props: {
-        snap: {
-          ...baseSnap,
-          codec: "",
-          bitrateKbps: 133,
-          sampleRate: 48000,
+    withQualityPill(true, () => {
+      const { body } = render(AlbumPlayer, {
+        props: {
+          snap: {
+            ...baseSnap,
+            codec: "",
+            bitrateKbps: 133,
+            sampleRate: 48000,
+          },
         },
-      },
-    });
+      });
 
-    expect(body).not.toContain("133 kbps");
+      expect(body).not.toContain("133 Kbps");
+    });
   });
 });

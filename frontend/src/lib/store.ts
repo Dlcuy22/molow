@@ -68,6 +68,7 @@ export const EMPTY: Snapshot = {
   backend: "",
   sampleRate: 48000,
   channels: 2,
+  bitrateKbps: 0,
   error: "",
   preview: { active: false, path: "", position: 0, duration: 0, loop: false },
   upNext: [],

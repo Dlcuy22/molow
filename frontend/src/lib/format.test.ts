@@ -3,6 +3,7 @@ import {
   baseName,
   displayTitle,
   fillFrac,
+  formatAudioQualityPill,
   formatDownloadProgress,
   formatHistoryDate,
   formatTime,
@@ -129,5 +130,25 @@ describe("formatHistoryDate", () => {
 
   it("renders nothing for an invalid time", () => {
     expect(formatHistoryDate(NaN, now)).toBe("");
+  });
+});
+
+describe("formatAudioQualityPill", () => {
+  it("formats codec, bitrate, and sample rate", () => {
+    expect(formatAudioQualityPill("opus", 133, 48000)).toBe("OPUS 133 kbps 48 kHz");
+    expect(formatAudioQualityPill("aac", 128.4, 48000)).toBe("AAC 128 kbps 48 kHz");
+    expect(formatAudioQualityPill("flac", 708, 48000)).toBe("FLAC 708 kbps 48 kHz");
+    expect(formatAudioQualityPill("mp3", 192, 48000)).toBe("MP3 192 kbps 48 kHz");
+    expect(formatAudioQualityPill("wav", 3072, 48000)).toBe("WAV 3072 kbps 48 kHz");
+  });
+
+  it("omits bitrate while unknown and falls back to 48 kHz when rate is unset", () => {
+    expect(formatAudioQualityPill("opus", 0, 48000)).toBe("OPUS 48 kHz");
+    expect(formatAudioQualityPill("flac", 708, 0)).toBe("FLAC 708 kbps 48 kHz");
+  });
+
+  it("returns empty string when codec is unknown", () => {
+    expect(formatAudioQualityPill("", 128, 48000)).toBe("");
+    expect(formatAudioQualityPill("   ", 0, 48000)).toBe("");
   });
 });

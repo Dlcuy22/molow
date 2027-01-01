@@ -56,4 +56,57 @@ describe("AlbumPlayer", () => {
     expect(body).not.toContain('aria-label="Pause"');
     expect(body).not.toContain('aria-label="Play"');
   });
+
+  it("renders the audio quality pill in normal and fullscreen video HUD", () => {
+    const { body } = render(AlbumPlayer, {
+      props: {
+        snap: {
+          ...baseSnap,
+          codec: "opus",
+          bitrateKbps: 133,
+          sampleRate: 48000,
+        },
+        videoFullscreen: true,
+      },
+    });
+
+    expect(body).toContain("OPUS 133 kbps 48 kHz");
+    expect(body).toContain("rounded-md bg-fg/10");
+    expect(body).toContain("text-muted");
+  });
+
+  it("hides the audio quality pill while seek download progress is shown", () => {
+    const { body } = render(AlbumPlayer, {
+      props: {
+        snap: {
+          ...baseSnap,
+          codec: "opus",
+          bitrateKbps: 133,
+          sampleRate: 48000,
+          seekLoading: true,
+          seekTargetMs: 120_000,
+          streamDownloadedBytes: 5 * 1024 * 1024,
+          streamTotalBytes: 20 * 1024 * 1024,
+        },
+      },
+    });
+
+    expect(body).toContain("5.0 / 20.0 MB");
+    expect(body).not.toContain("OPUS 133 kbps 48 kHz");
+  });
+
+  it("hides the audio quality pill when codec is unknown", () => {
+    const { body } = render(AlbumPlayer, {
+      props: {
+        snap: {
+          ...baseSnap,
+          codec: "",
+          bitrateKbps: 133,
+          sampleRate: 48000,
+        },
+      },
+    });
+
+    expect(body).not.toContain("133 kbps");
+  });
 });

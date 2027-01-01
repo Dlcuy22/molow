@@ -175,3 +175,23 @@ export function formatDownloadProgress(
 
   return `${dlText} ${suffix}`;
 }
+
+/** formatAudioQualityPill renders "{CODEC} {bitrate} kbps {sampleRate} kHz",
+ *  omitting bitrate while unknown and returning "" when no codec is known. */
+export function formatAudioQualityPill(
+  codec: string,
+  bitrateKbps: number,
+  sampleRate: number,
+): string {
+  const label = codec.trim().toUpperCase();
+  if (label === "") {
+    return "";
+  }
+  const rateHz = Number.isFinite(sampleRate) && sampleRate > 0 ? sampleRate : 48000;
+  const rateKHz = `${Number((rateHz / 1000).toFixed(1))} kHz`;
+  if (Number.isFinite(bitrateKbps) && bitrateKbps > 0) {
+    return `${label} ${Math.round(bitrateKbps)} Kbps ${rateKHz}`;
+  }
+
+  return `${label} ${rateKHz}`;
+}

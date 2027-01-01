@@ -15,7 +15,7 @@
   import type { Snapshot } from "../../bindings/github.com/dlcuy22/molow/backend/models";
   import type { Lyrics, LyricLine, LyricWord } from "../lib/types";
   import { commands, spectrumConfig, appSettings, sessionState, videoBaseUrl, windowMinimized } from "../lib/store";
-  import { formatDownloadProgress, formatTime } from "../lib/format";
+  import { formatAudioQualityPill, formatDownloadProgress, formatTime } from "../lib/format";
 import { resolveLyricsProviderOrder } from "../lib/library";
   import { cycleRepeatMode, repeatLabel } from "../lib/repeat";
   import {
@@ -129,6 +129,11 @@ import { showShuffleToast } from "../lib/shuffle";
           snap.streamTotalBytes ?? 0,
           $appSettings.stream?.downloadSizeUnit,
         )
+      : "",
+  );
+  const audioQualityLabel = $derived(
+    snap.path !== ""
+      ? formatAudioQualityPill(snap.codec, snap.bitrateKbps ?? 0, snap.sampleRate)
       : "",
   );
 
@@ -1737,6 +1742,15 @@ import { showShuffleToast } from "../lib/shuffle";
           <RepeatIcon mode={snap.repeat} size="1em" />
         </button>
       </div>
+      {#if audioQualityLabel !== "" && !(seekLoading && downloadProgress !== "")}
+        <div class="mt-[clamp(10px,1.4vh,16px)] flex justify-center">
+          <span
+            class="rounded-md bg-fg/10 px-2.5 py-1 text-[11px] font-medium leading-none tabular-nums text-muted"
+          >
+            {audioQualityLabel}
+          </span>
+        </div>
+      {/if}
       </div>
     </div>
 

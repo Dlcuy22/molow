@@ -26,6 +26,7 @@ const emptySnap: Snapshot = {
   backend: "",
   sampleRate: 0,
   channels: 0,
+  bitrateKbps: 0,
   error: "",
   preview: { active: false, path: "", position: 0, duration: 0, loop: false },
   upNext: [],

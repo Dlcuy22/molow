@@ -1591,7 +1591,7 @@ import { showShuffleToast } from "../lib/shuffle";
           : `stage-controls relative z-10 ${mvDissolve ? 'px-6' : 'px-0'}`}
         class:queue-open={videoFullscreen && queueVisible}
       >
-      <div class="{videoFullscreen ? '' : 'mt-[clamp(10px,1.2vh,16px)]'} flex items-center gap-2">
+      <div class="{videoFullscreen ? '' : 'mt-[clamp(12px,1.6vh,20px)]'} flex items-center gap-2">
         <div class="min-w-0 flex-1">
           <Marquee
             text={snap.title || "Nothing playing"}
@@ -1603,7 +1603,7 @@ import { showShuffleToast } from "../lib/shuffle";
         </div>
         <button
           type="button"
-          class="dock-btn dock-chip grid size-[1.7em] shrink-0 place-items-center rounded-md {inlineVideo
+          class="dock-btn dock-chip -mr-[0.4em] -my-[0.3em] grid size-[1.7em] shrink-0 place-items-center rounded-md {inlineVideo
             ? 'text-[clamp(20px,1.7vw,28px)]'
             : 'text-[clamp(18px,1.45vw,22px)]'} text-fg transition-[color,opacity,background-color] hover:opacity-100 disabled:text-disabled disabled:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           class:opacity-65={!liked}
@@ -1619,7 +1619,7 @@ import { showShuffleToast } from "../lib/shuffle";
       {#if onopenArtist && snap.path.startsWith("ytm:") && snap.artist}
         <button
           type="button"
-          class="max-w-full cursor-pointer truncate rounded-sm text-left {inlineVideo
+          class="mt-1 max-w-full cursor-pointer truncate rounded-sm text-left {inlineVideo
             ? 'text-[clamp(13px,1.1vw,19px)]'
             : 'text-[clamp(12px,0.95vw,16px)]'} leading-tight text-fg/56 transition-colors hover:text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           onclick={() => onopenArtist(snap.path, snap.artist, snap.artistId)}
@@ -1628,7 +1628,7 @@ import { showShuffleToast } from "../lib/shuffle";
         </button>
       {:else}
         <p
-          class="truncate {inlineVideo
+          class="mt-1 truncate {inlineVideo
             ? 'text-[clamp(13px,1.1vw,19px)]'
             : 'text-[clamp(12px,0.95vw,16px)]'} leading-tight text-fg/56"
         >
@@ -1638,13 +1638,13 @@ import { showShuffleToast } from "../lib/shuffle";
 
       <div
         class="flex items-center justify-between tabular-nums {inlineVideo
-          ? 'mt-[clamp(16px,2vh,26px)] text-[clamp(11px,0.92vw,15px)]'
-          : 'mt-[clamp(14px,1.8vh,22px)] text-[clamp(10px,0.8vw,13px)]'}"
+          ? 'mt-[clamp(14px,1.8vh,22px)] text-[clamp(11px,0.92vw,15px)]'
+          : 'mt-[clamp(12px,1.6vh,20px)] text-[clamp(10px,0.8vw,13px)]'}"
       >
         <span>{formatTime(position)}</span>
         <span>{formatTime(remaining)}</span>
       </div>
-      <div class="mt-1.5">
+      <div class="mt-0">
         <SeekBar
           position={snap.position}
           {duration}
@@ -1657,8 +1657,8 @@ import { showShuffleToast } from "../lib/shuffle";
 
       <div
         class="mx-auto flex max-w-full items-center justify-between {inlineVideo
-          ? 'mt-[clamp(16px,2vh,26px)] w-[clamp(280px,28vw,460px)] text-[clamp(28px,2.5vw,40px)]'
-          : 'mt-[clamp(14px,1.8vh,22px)] w-[clamp(240px,22vw,340px)] text-[clamp(24px,2.05vw,32px)]'}"
+          ? 'mt-[clamp(10px,1.3vh,16px)] w-[clamp(280px,28vw,460px)] text-[clamp(28px,2.5vw,40px)]'
+          : 'mt-[clamp(8px,1.1vh,14px)] w-[clamp(240px,22vw,340px)] text-[clamp(24px,2.05vw,32px)]'}"
       >
         <button
           class="dock-btn dock-chip -m-[0.22em] grid size-[1.5em] place-items-center rounded-md text-fg transition-[color,opacity,background-color] hover:opacity-100 disabled:text-disabled disabled:opacity-100"
@@ -1744,7 +1744,7 @@ import { showShuffleToast } from "../lib/shuffle";
         </button>
       </div>
       {#if audioQualityLabel !== "" && !(seekLoading && downloadProgress !== "")}
-        <div class="mt-[clamp(10px,1.4vh,16px)] flex justify-center">
+        <div class="mt-[clamp(12px,1.6vh,20px)] flex justify-center">
           <span
             class="rounded-md bg-fg/10 px-2.5 py-1 text-[11px] font-medium leading-none tabular-nums text-muted"
           >

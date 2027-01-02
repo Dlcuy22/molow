@@ -14,6 +14,7 @@ without a deprecation cycle.
 - Seek buffer on progress bar.
 - Audio format & quality in Fullscreen player.
 - Visit multi artist (comma separated) support.
+- Multiple app open guard.
 
 ### Changed
 
@@ -23,7 +24,7 @@ without a deprecation cycle.
 
 - Fix flaky Recently played.
 - Fix and standardized spacing in Fullscreen player.
-- Fix stale artist carrying over from previous song when switching tracks.
+- Fix mismatched artist on YouTube Music.
 
 ## [0.11.0] - 2026-12-30
 

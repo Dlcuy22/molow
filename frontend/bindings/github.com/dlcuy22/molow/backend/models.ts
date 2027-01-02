@@ -429,7 +429,7 @@ export interface PlaybackSnapshot {
     "artist": string;
     "album": string;
     "artistId": string;
-    "artists"?: library$0.ArtistRef[] | null;
+    "artists": library$0.ArtistRef[] | null;
     "coverId": string;
     "coverMime": string;
     "codec": string;
@@ -572,7 +572,7 @@ export interface Snapshot {
      * ArtistID is the remote track's first artist browse ID, or "".
      */
     "artistId": string;
-    "artists"?: library$0.ArtistRef[] | null;
+    "artists": library$0.ArtistRef[] | null;
 
     /**
      * CoverID identifies active artwork fetched via [PlayerService.Cover].

@@ -2231,7 +2231,7 @@ type Snapshot struct {
 	Album  string `json:"album"`
 	// ArtistID is the remote track's first artist browse ID, or "".
 	ArtistID string              `json:"artistId"`
-	Artists  []library.ArtistRef `json:"artists,omitempty"`
+	Artists  []library.ArtistRef `json:"artists"`
 	// CoverID identifies active artwork fetched via [PlayerService.Cover].
 	CoverID   string     `json:"coverId"`
 	CoverMime string     `json:"coverMime"`
@@ -2277,7 +2277,7 @@ type PlaybackSnapshot struct {
 	Artist                string       `json:"artist"`
 	Album                 string              `json:"album"`
 	ArtistID              string              `json:"artistId"`
-	Artists               []library.ArtistRef `json:"artists,omitempty"`
+	Artists               []library.ArtistRef `json:"artists"`
 	CoverID               string       `json:"coverId"`
 	CoverMime             string       `json:"coverMime"`
 	Codec                 string       `json:"codec"`

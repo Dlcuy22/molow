@@ -421,7 +421,24 @@ async function runOptimisticMode<T>(
 }
 
 /** Reports whether two QueueRow slices carry identical visible queue state. */
-export function sameQueueRows(
+export function sameArtistRefs(
+  a: QueueRow["artists"] | undefined,
+  b: QueueRow["artists"] | undefined,
+): boolean {
+  const al = a ?? [];
+  const bl = b ?? [];
+  if (al.length !== bl.length) {
+    return false;
+  }
+  for (let i = 0; i < al.length; i++) {
+    if (al[i].name !== bl[i].name || (al[i].id ?? "") !== (bl[i].id ?? "")) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameQueueRows(
   a: QueueRow[] | null | undefined,
   b: QueueRow[] | null | undefined,
 ): boolean {
@@ -442,7 +459,8 @@ export function sameQueueRows(
       x.artist !== y.artist ||
       x.album !== y.album ||
       x.coverId !== y.coverId ||
-      x.active !== y.active
+      x.active !== y.active ||
+      !sameArtistRefs(x.artists, y.artists)
     ) {
       return false;
     }
@@ -513,7 +531,7 @@ export function whenSessionStateReady(): Promise<void> {
  */
 export function applyPlaybackSnapshot(pb: PlaybackSnapshot): void {
   const base = lastServerSnap ?? EMPTY;
-  applySnapshot({ ...base, ...pb });
+  applySnapshot({ ...base, ...pb, artists: pb.artists ?? undefined });
 }
 
 export function applyQueueSnapshot(qs: QueueSnapshot): void {

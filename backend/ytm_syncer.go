@@ -15,6 +15,7 @@ const (
 	syncTriggerTick syncTrigger = iota
 	syncTriggerFocus
 	syncTriggerOpen
+	syncTriggerBackfill
 	syncTriggerManual
 )
 
@@ -183,7 +184,7 @@ func (s *ytmSyncer) execute(ctx context.Context, kind syncTrigger) {
 		if !rerun || (err != nil && nextKind != syncTriggerManual) {
 			s.running = false
 			s.mu.Unlock()
-			if err != nil && !errors.Is(err, ytm.ErrSessionExpired) && s.cfg.onErrorFn != nil {
+			if err != nil && kind != syncTriggerBackfill && !errors.Is(err, ytm.ErrSessionExpired) && s.cfg.onErrorFn != nil {
 				s.cfg.onErrorFn()
 			}
 			return

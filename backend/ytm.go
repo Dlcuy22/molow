@@ -190,6 +190,10 @@ type ytmTrack struct {
 	// yet, so the lookup can happen later.
 	ArtistID string
 
+	// Artists keeps all structured artist credits in display order so the UI
+	// can link each credited artist independently.
+	Artists []library.ArtistRef
+
 	// ArtistThumbURL is the resolved avatar URL, or "" when the artist has none
 	// or has not been looked up. It is a URL rather than bytes because only the
 	// Discord presence consumes it, and Discord fetches an https URL itself.
@@ -290,6 +294,9 @@ func (x *ytmIndex) put(t ytmTrack) {
 	}
 	if t.ArtistID == "" {
 		t.ArtistID = prev.ArtistID
+	}
+	if len(t.Artists) == 0 {
+		t.Artists = prev.Artists
 	}
 	if t.ArtistThumbURL == "" {
 		t.ArtistThumbURL = prev.ArtistThumbURL
@@ -1481,6 +1488,9 @@ func (p *ytmProvider) hydrateSongMeta(ctx context.Context, ref string) ytmTrack 
 
 	t.Title = firstNonEmpty(t.Title, song.Name)
 	t.Artist = firstNonEmpty(t.Artist, ytmArtists(song.Artists))
+	if refs := ytmArtistRefs(song.Artists); len(refs) > 0 {
+		t.Artists = refs
+	}
 	t.ThumbnailURL = firstNonEmpty(t.ThumbnailURL, ytmThumb(song.Thumbnail))
 	t.ArtistID = firstNonEmpty(t.ArtistID, ytmFirstArtistID(song.Artists))
 	t.Album = firstNonEmpty(t.Album, ytmAlbum(song.Album))
@@ -2345,8 +2355,9 @@ type YTMResult struct {
 	// ArtistID is the first credited artist's browse id, carried so the
 	// presence's avatar lookup has a key without a second search. It is empty
 	// when the catalogue named no artist.
-	ArtistID  string `json:"artistId"`
-	Playable  bool   `json:"playable"`
+	ArtistID  string              `json:"artistId"`
+	Artists   []library.ArtistRef `json:"artists,omitempty"`
+	Playable  bool                `json:"playable"`
 	mediaKind string
 }
 
@@ -2401,6 +2412,7 @@ func ytmResults(res *ytm.SearchResults) []YTMResult {
 					Explicit:   it.IsExplicit,
 					Thumbnail:  thumb,
 					ArtistID:   ytmFirstArtistID(it.Artists),
+					Artists:    ytmArtistRefs(it.Artists),
 					Playable:   true,
 				}
 				if isVideo {
@@ -2519,6 +2531,7 @@ func ytmSongsToResults(items []ytm.Song, fallbackAlbum string) []YTMResult {
 			Explicit:   it.IsExplicit,
 			Thumbnail:  thumb,
 			ArtistID:   ytmFirstArtistID(it.Artists),
+			Artists:    ytmArtistRefs(it.Artists),
 			Playable:   true,
 			mediaKind:  mediaKind,
 		})
@@ -2550,6 +2563,29 @@ func ytmFirstArtistID(artists []ytm.Artist) string {
 	}
 
 	return ""
+}
+
+// ytmArtistRefs returns the ordered structured artist credits with non-empty names.
+func ytmArtistRefs(artists []ytm.Artist) []library.ArtistRef {
+	if len(artists) == 0 {
+		return nil
+	}
+	out := make([]library.ArtistRef, 0, len(artists))
+	for _, a := range artists {
+		name := strings.TrimSpace(a.Name)
+		if name == "" {
+			continue
+		}
+		out = append(out, library.ArtistRef{
+			Name: name,
+			ID:   strings.TrimSpace(a.ID),
+		})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+
+	return out
 }
 
 func ytmAlbum(album *ytm.Playlist) string {

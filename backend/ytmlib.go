@@ -964,6 +964,10 @@ func (s *PlayerService) runYTMLibrarySync(ctx context.Context, libraryID string)
 	s.emit(eventLibrary, LibraryProgress{LibraryID: libraryID, Done: 2, Total: 2, State: "ready"})
 	if len(playlists) > 0 {
 		go src.hydrateRemainingPlaylists(syncCtx, playlists)
+	} else if src.store != nil {
+		if at, _ := src.store.SyncTime(libraryID, ytmTrackArtistsBackfillScope); at == 0 {
+			_ = src.store.SetSyncTime(libraryID, ytmTrackArtistsBackfillScope, time.Now().Unix())
+		}
 	}
 	go func() { _ = s.syncLibraryHistory(libraryID, false) }()
 	return nil
@@ -1083,6 +1087,7 @@ func ytmSongToResult(s ytm.Song) YTMResult {
 		Title:      s.Name,
 		Artist:     ytmArtists(s.Artists),
 		ArtistID:   ytmFirstArtistID(s.Artists),
+		Artists:    ytmArtistRefs(s.Artists),
 		Album:      ytmAlbum(s.Album),
 		DurationMs: s.DurationMs,
 		Thumbnail:  thumb,
@@ -1104,6 +1109,7 @@ func (y *ytmSource) ytmTrackRow(row YTMResult, coverID string) sqlite.TrackRow {
 			ID:           row.VideoID,
 			Title:        row.Title,
 			Artist:       row.Artist,
+			Artists:      row.Artists,
 			Album:        row.Album,
 			DurationMs:   row.DurationMs,
 			ThumbnailURL: row.Thumbnail,
@@ -1116,6 +1122,7 @@ func (y *ytmSource) ytmTrackRow(row YTMResult, coverID string) sqlite.TrackRow {
 		NativeID:     row.VideoID,
 		Title:        row.Title,
 		Artist:       row.Artist,
+		Artists:      row.Artists,
 		Album:        row.Album,
 		DurationMs:   row.DurationMs,
 		CoverID:      coverID,
@@ -1342,18 +1349,25 @@ func (y *ytmSource) syncAccountPlaylists(ctx context.Context, ops ytmAccountOps)
 	return saved, nil
 }
 
+const ytmTrackArtistsBackfillScope = "track_artists_v1"
+
 func (y *ytmSource) hydrateRemainingPlaylists(ctx context.Context, playlists []library.Playlist) {
+	backfillAt, _ := y.store.SyncTime(y.id, ytmTrackArtistsBackfillScope)
+	needsBackfill := backfillAt == 0
 	var stale []library.Playlist
 	for _, pl := range playlists {
 		if pl.RemoteID == "" || isYTMBuiltInLikedID(pl.RemoteID) {
 			continue
 		}
 		at, err := y.store.SyncTime(y.id, "playlist:"+pl.RemoteID)
-		if err != nil || at == 0 || time.Since(time.Unix(at, 0)) > ytmTracksStaleAge {
+		if needsBackfill || err != nil || at == 0 || time.Since(time.Unix(at, 0)) > ytmTracksStaleAge {
 			stale = append(stale, pl)
 		}
 	}
 	if len(stale) == 0 {
+		if needsBackfill && ctx.Err() == nil {
+			_ = y.store.SetSyncTime(y.id, ytmTrackArtistsBackfillScope, time.Now().Unix())
+		}
 		return
 	}
 
@@ -1372,6 +1386,7 @@ func (y *ytmSource) hydrateRemainingPlaylists(ctx context.Context, playlists []l
 	// completed counts successful playlists so the pass emits one ready event
 	// at the end, not one per playlist (each ready reloads the whole feed).
 	var completed atomic.Int32
+	var failed atomic.Int32
 
 	work := make(chan library.Playlist)
 	var wg sync.WaitGroup
@@ -1416,6 +1431,7 @@ func (y *ytmSource) hydrateRemainingPlaylists(ctx context.Context, playlists []l
 						State:     "done",
 					})
 				default:
+					failed.Add(1)
 					y.svc.emitActivity(ActivityEvent{
 						ID:        actID,
 						LibraryID: y.id,
@@ -1446,6 +1462,9 @@ func (y *ytmSource) hydrateRemainingPlaylists(ctx context.Context, playlists []l
 	// One prune per pass: per-playlist pruning repeated a full-library scan
 	// for every playlist hydrated.
 	_ = y.store.PruneOrphanedRemoteTracks(y.id)
+	if needsBackfill && ctx.Err() == nil && failed.Load() == 0 && len(stale) == limit {
+		_ = y.store.SetSyncTime(y.id, ytmTrackArtistsBackfillScope, time.Now().Unix())
+	}
 	if completed.Load() > 0 {
 		y.svc.emit(eventLibrary, LibraryProgress{LibraryID: y.id, State: "ready"})
 	}

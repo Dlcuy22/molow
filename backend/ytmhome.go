@@ -1179,6 +1179,7 @@ func (y *ytmSource) homeTrack(song ytm.Song, known map[string]knownHomeTrack) li
 		NativeID:   id,
 		Title:      song.Name,
 		Artist:     ytmArtists(song.Artists),
+		Artists:    ytmArtistRefs(song.Artists),
 		Album:      ytmAlbum(song.Album),
 		DurationMs: song.DurationMs,
 		Flags:      library.FlagPlayable | library.FlagLikeable,
@@ -1208,6 +1209,7 @@ func (y *ytmSource) homeTrack(song ytm.Song, known map[string]knownHomeTrack) li
 			ID:           id,
 			Title:        tr.Title,
 			Artist:       tr.Artist,
+			Artists:      tr.Artists,
 			Album:        tr.Album,
 			DurationMs:   tr.DurationMs,
 			CoverID:      tr.CoverID,
@@ -1259,6 +1261,7 @@ func homeAlbums(playlists []ytm.Playlist, libraryID string) []library.Album {
 			LibraryID: libraryID,
 			Name:      pl.Name,
 			Artist:    ytmArtists(pl.Artists),
+			Artists:   ytmArtistRefs(pl.Artists),
 			Year:      pl.Year,
 			ImageURL:  ytmThumb(pl.Thumbnail),
 		})

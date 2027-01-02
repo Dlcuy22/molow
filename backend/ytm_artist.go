@@ -6,16 +6,18 @@ import (
 	"strings"
 
 	ytm "github.com/dlcuy22/ytm-go"
+	"github.com/dlcuy22/molow/internal/library"
 )
 
 // YTMArtistTrack is one playable YouTube Music song returned on an artist page
 // or album/playlist listing.
 type YTMArtistTrack struct {
-	Ref        string `json:"ref"`
-	NativeID   string `json:"nativeId"`
-	Title      string `json:"title"`
-	Artist     string `json:"artist"`
-	Album      string `json:"album"`
+	Ref        string              `json:"ref"`
+	NativeID   string              `json:"nativeId"`
+	Title      string              `json:"title"`
+	Artist     string              `json:"artist"`
+	Artists    []library.ArtistRef `json:"artists,omitempty"`
+	Album      string              `json:"album"`
 	DurationMs int64  `json:"durationMs"`
 	ImageURL   string `json:"imageUrl"`
 }
@@ -145,45 +147,87 @@ func (s *PlayerService) YTMPlaylistTracks(playlistID string) ([]YTMArtistTrack, 
 	return out, nil
 }
 
+func matchArtistRefID(artists []library.ArtistRef, wantName string) string {
+	want := strings.ToLower(strings.TrimSpace(wantName))
+	if want == "" {
+		return ""
+	}
+	for _, a := range artists {
+		if a.ID != "" && strings.ToLower(strings.TrimSpace(a.Name)) == want {
+			return a.ID
+		}
+	}
+	return ""
+}
+
 func (s *PlayerService) resolveYTMArtistID(ctx context.Context, ref, artistName string) string {
-	if t, ok := s.ytm.lookup(ref); ok && t.ArtistID != "" {
+	want := primaryArtistName(artistName)
+	checkCached := func(t ytmTrack) string {
+		if want != "" {
+			if id := matchArtistRefID(t.Artists, want); id != "" {
+				return id
+			}
+			// Only use the primary artist ID shortcut when the caller did not
+			// ask for a different credited artist.
+			primary := primaryArtistName(t.Artist)
+			if t.ArtistID != "" && (primary == "" || strings.EqualFold(primary, want)) {
+				return t.ArtistID
+			}
+			return ""
+		}
 		return t.ArtistID
 	}
-	if cat, ok := s.catalogYTMTrack(ref); ok && cat.ArtistID != "" {
-		s.ytm.put(cat)
 
-		return cat.ArtistID
+	if t, ok := s.ytm.lookup(ref); ok {
+		if id := checkCached(t); id != "" {
+			return id
+		}
+	}
+	if cat, ok := s.catalogYTMTrack(ref); ok {
+		s.ytm.put(cat)
+		if id := checkCached(cat); id != "" {
+			return id
+		}
 	}
 
 	calls := s.ytmProv.calls()
 	videoID := ytmID(ref)
 	if videoID != "" && calls.loadSong != nil {
 		if song, err := calls.loadSong(ctx, videoID); err == nil && song != nil {
-			for _, a := range song.Artists {
-				if a.ID != "" {
-					s.ytm.setArtist(ref, a.ID, "")
+			if refs := ytmArtistRefs(song.Artists); len(refs) > 0 {
+				if cur, ok := s.ytm.lookup(ref); ok {
+					cur.Artists = refs
+					s.ytm.put(cur)
+				}
+				if want != "" {
+					if id := matchArtistRefID(refs, want); id != "" {
+						return id
+					}
+				}
+			}
+			if want == "" {
+				for _, a := range song.Artists {
+					if a.ID != "" {
+						s.ytm.setArtist(ref, a.ID, "")
 
-					return a.ID
+						return a.ID
+					}
 				}
 			}
 		}
 	}
 
-	// Fallback: search by the first credited artist name when loadSong did not
-	// carry a browse id.
-	query := primaryArtistName(artistName)
+	// Fallback: search by the requested artist name when structured credits
+	// did not carry a browse id for it.
+	query := want
 	if query != "" && calls.search != nil {
 		if res, err := calls.search(ctx, query, "ARTIST", false); err == nil && res != nil {
 			for _, cat := range res.Categories {
 				for _, item := range cat.Layout.Items {
 					if a, ok := item.(*ytm.Artist); ok && a.ID != "" {
-						s.ytm.setArtist(ref, a.ID, "")
-
 						return a.ID
 					}
 					if a, ok := item.(ytm.Artist); ok && a.ID != "" {
-						s.ytm.setArtist(ref, a.ID, "")
-
 						return a.ID
 					}
 				}
@@ -338,6 +382,7 @@ func (s *PlayerService) indexYTMSong(song *ytm.Song, fallbackArtist, fallbackAlb
 		ID:           song.ID,
 		Title:        song.Name,
 		Artist:       artist,
+		Artists:      ytmArtistRefs(song.Artists),
 		Album:        album,
 		ArtistID:     artistID,
 		DurationMs:   song.DurationMs,
@@ -350,6 +395,7 @@ func (s *PlayerService) indexYTMSong(song *ytm.Song, fallbackArtist, fallbackAlb
 		NativeID:   song.ID,
 		Title:      song.Name,
 		Artist:     artist,
+		Artists:    ytmArtistRefs(song.Artists),
 		Album:      album,
 		DurationMs: song.DurationMs,
 		ImageURL:   thumb,

@@ -53,6 +53,9 @@ type PlayerService struct {
 	mu        sync.Mutex
 	lastError string
 	seek      seekLoadState
+	// openRefs counts active remote Open/Opener calls per track ref so the UI
+	// shows a spinner during uncached resolution and initial download.
+	openRefs map[string]int
 	// indexedQueue tracks the last queue seen by tagIndex so 4 Hz ticks skip unchanged queues.
 	indexedQueue []string
 
@@ -338,6 +341,7 @@ func (s *PlayerService) ensureSourceRouter() *audioRouter {
 	if s.sources == nil {
 		s.sources = newAudioRouter()
 	}
+	s.sources.onOpen = s.trackRemoteOpen
 	s.sources.Register(newLocalAdapter(s))
 	s.sources.Register(s.ytmManager())
 	s.sources.Register(s.navidromeManager())
@@ -1005,6 +1009,16 @@ func (s *PlayerService) Snapshot() Snapshot {
 	upNext, autoMixDisabled, autoMixLoading := s.autoMix.snapshot()
 	retrying := s.ytmProv != nil && s.ytmProv.retrying.Load()
 	seekLoading, seekTargetMs, streamDownloadedBytes, streamTotalBytes := s.seekProgressForSnapshot(snap)
+	buffering, bufDL, bufTotal := s.bufferingForSnapshot(snap, seekLoading)
+	if buffering && !seekLoading {
+		streamDownloadedBytes = bufDL
+		streamTotalBytes = bufTotal
+	} else if !seekLoading && (snap.State == molo.Playing || snap.State == molo.Paused) {
+		if dl, tot, _, _, tracked := s.streams.Progress(snap.Path); tracked && tot > 0 {
+			streamDownloadedBytes = dl
+			streamTotalBytes = tot
+		}
+	}
 
 	return Snapshot{
 		State:                 stateName(snap.State),
@@ -1013,6 +1027,7 @@ func (s *PlayerService) Snapshot() Snapshot {
 		Artist:                artist,
 		Album:                 album,
 		ArtistID:              s.currentArtistID(snap.Path),
+		Artists:               s.currentArtists(snap.Path),
 		CoverID:               coverID,
 		CoverMime:             snap.Meta.Tags.CoverMIME,
 		Codec:                 snap.Meta.Codec,
@@ -1036,6 +1051,7 @@ func (s *PlayerService) Snapshot() Snapshot {
 		AutoMixDisabled:       autoMixDisabled,
 		AutoMixLoading:        autoMixLoading,
 		Retrying:              retrying,
+		Buffering:             buffering,
 		HasVideo:              s.trackHasVideo(snap.Path),
 		MusicVideoID:          s.cachedMusicVideoID(snap.Path),
 		SeekLoading:           seekLoading,
@@ -1165,6 +1181,19 @@ func (s *PlayerService) currentArtistID(path string) string {
 	}
 
 	return t.ArtistID
+}
+
+// currentArtists returns structured artist credits for the active track when available.
+func (s *PlayerService) currentArtists(path string) []library.ArtistRef {
+	if !isYTMRef(path) {
+		return nil
+	}
+	t, ok := s.ytm.lookup(path)
+	if !ok || len(t.Artists) == 0 {
+		return nil
+	}
+
+	return t.Artists
 }
 
 // snapshotCoverID resolves the canonical artwork ID, preferring cached remote IDs to avoid re-hashing.
@@ -1431,6 +1460,7 @@ func (s *PlayerService) SearchYTMSongs(query string) ([]YTMResult, error) {
 			ID:           r.VideoID,
 			Title:        r.Title,
 			Artist:       r.Artist,
+			Artists:      r.Artists,
 			Album:        r.Album,
 			DurationMs:   r.DurationMs,
 			ThumbnailURL: r.Thumbnail,
@@ -1570,6 +1600,7 @@ func (s *PlayerService) AddYTMPlaylist(input string) error {
 			ID:           r.VideoID,
 			Title:        r.Title,
 			Artist:       r.Artist,
+			Artists:      r.Artists,
 			Album:        r.Album,
 			DurationMs:   r.DurationMs,
 			ThumbnailURL: r.Thumbnail,
@@ -2180,14 +2211,15 @@ func (s *PlayerService) SetBackend(name string) error {
 
 // QueueRow holds one bound queue entry, falling back to Name until tags resolve.
 type QueueRow struct {
-	Index   int    `json:"index"`
-	Path    string `json:"path"`
-	Name    string `json:"name"`
-	Title   string `json:"title"`
-	Artist  string `json:"artist"`
-	Album   string `json:"album"`
-	CoverID string `json:"coverId"`
-	Active  bool   `json:"active"`
+	Index   int                 `json:"index"`
+	Path    string              `json:"path"`
+	Name    string              `json:"name"`
+	Title   string              `json:"title"`
+	Artist  string              `json:"artist"`
+	Artists []library.ArtistRef `json:"artists,omitempty"`
+	Album   string              `json:"album"`
+	CoverID string              `json:"coverId"`
+	Active  bool                `json:"active"`
 }
 
 // Snapshot is the complete bound player state pushed to the UI.
@@ -2198,7 +2230,8 @@ type Snapshot struct {
 	Artist string `json:"artist"`
 	Album  string `json:"album"`
 	// ArtistID is the remote track's first artist browse ID, or "".
-	ArtistID string `json:"artistId"`
+	ArtistID string              `json:"artistId"`
+	Artists  []library.ArtistRef `json:"artists,omitempty"`
 	// CoverID identifies active artwork fetched via [PlayerService.Cover].
 	CoverID   string     `json:"coverId"`
 	CoverMime string     `json:"coverMime"`
@@ -2227,6 +2260,7 @@ type Snapshot struct {
 	AutoMixDisabled       bool       `json:"autoMixDisabled"`
 	AutoMixLoading        bool       `json:"autoMixLoading"`
 	Retrying              bool       `json:"retrying"`
+	Buffering             bool       `json:"buffering"`
 	HasVideo              bool       `json:"hasVideo"`
 	MusicVideoID          string     `json:"musicVideoId"`
 	SeekLoading           bool       `json:"seekLoading"`
@@ -2241,8 +2275,9 @@ type PlaybackSnapshot struct {
 	Path                  string       `json:"path"`
 	Title                 string       `json:"title"`
 	Artist                string       `json:"artist"`
-	Album                 string       `json:"album"`
-	ArtistID              string       `json:"artistId"`
+	Album                 string              `json:"album"`
+	ArtistID              string              `json:"artistId"`
+	Artists               []library.ArtistRef `json:"artists,omitempty"`
 	CoverID               string       `json:"coverId"`
 	CoverMime             string       `json:"coverMime"`
 	Codec                 string       `json:"codec"`
@@ -2264,6 +2299,7 @@ type PlaybackSnapshot struct {
 	AutoMixDisabled       bool         `json:"autoMixDisabled"`
 	AutoMixLoading        bool         `json:"autoMixLoading"`
 	Retrying              bool         `json:"retrying"`
+	Buffering             bool         `json:"buffering"`
 	HasVideo              bool         `json:"hasVideo"`
 	MusicVideoID          string       `json:"musicVideoId"`
 	SeekLoading           bool         `json:"seekLoading"`
@@ -2439,6 +2475,59 @@ func (s *PlayerService) finishSeekState(landedMs int64) {
 	s.mu.Unlock()
 }
 
+func (s *PlayerService) trackRemoteOpen(ref string) func() {
+	s.mu.Lock()
+	if s.openRefs == nil {
+		s.openRefs = make(map[string]int)
+	}
+	s.openRefs[ref]++
+	s.mu.Unlock()
+	s.notifySeekWake()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.mu.Lock()
+			if n := s.openRefs[ref]; n <= 1 {
+				delete(s.openRefs, ref)
+			} else {
+				s.openRefs[ref] = n - 1
+			}
+			s.mu.Unlock()
+			s.notifySeekWake()
+		})
+	}
+}
+
+func (s *PlayerService) isOpeningRef(ref string) bool {
+	if ref == "" {
+		return false
+	}
+	s.mu.Lock()
+	n := s.openRefs[ref]
+	s.mu.Unlock()
+	return n > 0
+}
+
+// bufferingForSnapshot reports whether the active track is resolving/opening or
+// stalled waiting for uncached stream bytes outside an active seek.
+func (s *PlayerService) bufferingForSnapshot(snap molo.Snapshot, seekLoading bool) (bool, int64, int64) {
+	if snap.Path == "" || seekLoading {
+		return false, 0, 0
+	}
+	dl, tot, done, waiting, tracked := s.streams.Progress(snap.Path)
+	if s.isOpeningRef(snap.Path) {
+		if tracked {
+			return true, dl, tot
+		}
+		return true, 0, 0
+	}
+	if (snap.State == molo.Playing || snap.State == molo.Paused) && tracked && !done && waiting {
+		return true, dl, tot
+	}
+	return false, 0, 0
+}
+
 func (s *PlayerService) seekProgressForSnapshot(snap molo.Snapshot) (loading bool, targetMs, downloaded, total int64) {
 	if snap.State != molo.Playing && snap.State != molo.Paused {
 		return false, 0, 0, 0
@@ -2514,6 +2603,7 @@ func playbackSnapshot(snap Snapshot) PlaybackSnapshot {
 		Artist:                snap.Artist,
 		Album:                 snap.Album,
 		ArtistID:              snap.ArtistID,
+		Artists:               snap.Artists,
 		CoverID:               snap.CoverID,
 		CoverMime:             snap.CoverMime,
 		Codec:                 snap.Codec,
@@ -2535,6 +2625,7 @@ func playbackSnapshot(snap Snapshot) PlaybackSnapshot {
 		AutoMixDisabled:       snap.AutoMixDisabled,
 		AutoMixLoading:        snap.AutoMixLoading,
 		Retrying:              snap.Retrying,
+		Buffering:             snap.Buffering,
 		HasVideo:              snap.HasVideo,
 		MusicVideoID:          snap.MusicVideoID,
 		SeekLoading:           snap.SeekLoading,
@@ -2554,16 +2645,66 @@ func queueSnapshot(snap Snapshot) QueueSnapshot {
 	}
 }
 
+func queueRowEqual(a, b QueueRow) bool {
+	return a.Index == b.Index &&
+		a.Path == b.Path &&
+		a.Name == b.Name &&
+		a.Title == b.Title &&
+		a.Artist == b.Artist &&
+		a.Album == b.Album &&
+		a.CoverID == b.CoverID &&
+		a.Active == b.Active &&
+		slices.Equal(a.Artists, b.Artists)
+}
+
 func queueRowsEqual(a, b []QueueRow) bool {
 	if len(a) != len(b) {
 		return false
 	}
 	for i := range a {
-		if a[i] != b[i] {
+		if !queueRowEqual(a[i], b[i]) {
 			return false
 		}
 	}
 	return true
+}
+
+func playbackSnapshotEqual(a, b PlaybackSnapshot) bool {
+	return a.State == b.State &&
+		a.Path == b.Path &&
+		a.Title == b.Title &&
+		a.Artist == b.Artist &&
+		a.Album == b.Album &&
+		a.ArtistID == b.ArtistID &&
+		slices.Equal(a.Artists, b.Artists) &&
+		a.CoverID == b.CoverID &&
+		a.CoverMime == b.CoverMime &&
+		a.Codec == b.Codec &&
+		a.Container == b.Container &&
+		a.Position == b.Position &&
+		a.Duration == b.Duration &&
+		a.Volume == b.Volume &&
+		a.QueueIdx == b.QueueIdx &&
+		a.Shuffled == b.Shuffled &&
+		a.Repeat == b.Repeat &&
+		a.Decoder == b.Decoder &&
+		a.DecoderPref == b.DecoderPref &&
+		a.Backend == b.Backend &&
+		a.SampleRate == b.SampleRate &&
+		a.Channels == b.Channels &&
+		a.BitrateKbps == b.BitrateKbps &&
+		a.Error == b.Error &&
+		a.Preview == b.Preview &&
+		a.AutoMixDisabled == b.AutoMixDisabled &&
+		a.AutoMixLoading == b.AutoMixLoading &&
+		a.Retrying == b.Retrying &&
+		a.Buffering == b.Buffering &&
+		a.HasVideo == b.HasVideo &&
+		a.MusicVideoID == b.MusicVideoID &&
+		a.SeekLoading == b.SeekLoading &&
+		a.SeekTargetMs == b.SeekTargetMs &&
+		a.StreamDownloadedBytes == b.StreamDownloadedBytes &&
+		a.StreamTotalBytes == b.StreamTotalBytes
 }
 
 func queueSnapshotEqual(a, b QueueSnapshot) bool {
@@ -2614,7 +2755,7 @@ func (s *PlayerService) emitTick(snap Snapshot) {
 	qs := queueSnapshot(snap)
 
 	s.emitMu.Lock()
-	pbChanged := !s.hasEmitted || s.lastPlayback != pb
+	pbChanged := !s.hasEmitted || !playbackSnapshotEqual(s.lastPlayback, pb)
 	queueChanged := !s.hasEmitted || !queueSnapshotEqual(s.lastQueue, qs)
 	active := snap.State == "playing" || snap.Preview.Active
 	if !pbChanged && !queueChanged && !active {
@@ -2901,6 +3042,7 @@ func ytmQueueRow(i int, ref string, active int, index *ytmIndex) QueueRow {
 		Name:    t.Title,
 		Title:   t.Title,
 		Artist:  t.Artist,
+		Artists: t.Artists,
 		Album:   t.Album,
 		CoverID: t.coverID(),
 		Active:  i == active,

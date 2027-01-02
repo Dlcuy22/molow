@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	ytm "github.com/dlcuy22/ytm-go"
+	"github.com/dlcuy22/molow/internal/library"
 )
 
 // InnerTube WEB_REMIX search filter params for each category tab.
@@ -27,9 +28,10 @@ type YTMSearchItem struct {
 	Ref        string `json:"ref,omitempty"`
 	Title      string `json:"title"`
 	Subtitle   string `json:"subtitle,omitempty"`
-	Artist     string `json:"artist,omitempty"`
-	ArtistID   string `json:"artistId,omitempty"`
-	Album      string `json:"album,omitempty"`
+	Artist     string              `json:"artist,omitempty"`
+	ArtistID   string              `json:"artistId,omitempty"`
+	Artists    []library.ArtistRef `json:"artists,omitempty"`
+	Album      string              `json:"album,omitempty"`
 	DurationMs int64  `json:"durationMs,omitempty"`
 	Year       int    `json:"year,omitempty"`
 	TrackCount int    `json:"trackCount,omitempty"`
@@ -748,6 +750,7 @@ func (s *PlayerService) mapYTMSearchSong(it *ytm.Song, forcedKind string) (YTMSe
 	}
 
 	artist := ytmArtists(it.Artists)
+	artists := ytmArtistRefs(it.Artists)
 	album := ytmAlbum(it.Album)
 	artistID := ytmFirstArtistID(it.Artists)
 	ref, err := s.ytmScopedRef(id)
@@ -759,6 +762,7 @@ func (s *PlayerService) mapYTMSearchSong(it *ytm.Song, forcedKind string) (YTMSe
 		ID:           id,
 		Title:        it.Name,
 		Artist:       artist,
+		Artists:      artists,
 		Album:        album,
 		DurationMs:   it.DurationMs,
 		ThumbnailURL: thumb,
@@ -782,6 +786,7 @@ func (s *PlayerService) mapYTMSearchSong(it *ytm.Song, forcedKind string) (YTMSe
 		Subtitle:   strings.Join(subParts, " · "),
 		Artist:     artist,
 		ArtistID:   artistID,
+		Artists:    artists,
 		Album:      album,
 		DurationMs: it.DurationMs,
 		Explicit:   it.IsExplicit,

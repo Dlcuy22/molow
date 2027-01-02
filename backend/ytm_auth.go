@@ -538,9 +538,14 @@ func (m *ytmManager) Open(ctx context.Context, row sqlite.LibraryRow) (library.S
 
 	src := m.svc.registerYTM(row.Library)
 	if creds != nil && m.svc != nil && m.svc.libStore != nil && !sess.authExpired.Load() {
-		at, syncErr := m.svc.libStore.SyncTime(row.ID, "playlists")
-		if syncErr != nil || at == 0 || time.Since(time.Unix(at, 0)) > ytmOpenStaleAge {
-			m.svc.triggerYTMSync(row.ID, syncTriggerOpen)
+		backfillAt, _ := m.svc.libStore.SyncTime(row.ID, ytmTrackArtistsBackfillScope)
+		if backfillAt == 0 {
+			m.svc.triggerYTMSync(row.ID, syncTriggerBackfill)
+		} else {
+			at, syncErr := m.svc.libStore.SyncTime(row.ID, "playlists")
+			if syncErr != nil || at == 0 || time.Since(time.Unix(at, 0)) > ytmOpenStaleAge {
+				m.svc.triggerYTMSync(row.ID, syncTriggerOpen)
+			}
 		}
 	}
 	_ = ctx

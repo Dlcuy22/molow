@@ -15,6 +15,7 @@ import (
 	"github.com/dlcuy22/molo/decode"
 	"github.com/dlcuy22/molo/provider"
 	"github.com/dlcuy22/molow/internal/artwork"
+	"github.com/dlcuy22/molow/internal/library"
 	"github.com/dlcuy22/molow/internal/trackcache"
 	ytm "github.com/dlcuy22/ytm-go"
 )
@@ -448,6 +449,34 @@ func TestYTMArtistAvatarCoverResolvesAndCaches(t *testing.T) {
 	}
 	if got := svc.YTMArtistAvatarCover(""); got != "" {
 		t.Fatalf("empty browse id = %q, want \"\"", got)
+	}
+}
+
+func TestResolveYTMArtistIDMatchesRequestedCredit(t *testing.T) {
+	svc := newPlayerService()
+	defer svc.cancel()
+
+	ref := "ytm:ibjWftkJrd4"
+	svc.ytm.put(ytmTrack{
+		ID:       "ibjWftkJrd4",
+		Title:    "Mesmerizer",
+		Artist:   "32ki, Hatsune Miku, Kasane Teto",
+		ArtistID: "UC32ki",
+		Artists: []library.ArtistRef{
+			{Name: "32ki", ID: "UC32ki"},
+			{Name: "Hatsune Miku", ID: "UCmiku"},
+			{Name: "Kasane Teto", ID: "UCteto"},
+		},
+	})
+
+	if got := svc.resolveYTMArtistID(context.Background(), ref, "Hatsune Miku"); got != "UCmiku" {
+		t.Fatalf("Hatsune Miku id = %q, want UCmiku", got)
+	}
+	if got := svc.resolveYTMArtistID(context.Background(), ref, "Kasane Teto"); got != "UCteto" {
+		t.Fatalf("Kasane Teto id = %q, want UCteto", got)
+	}
+	if got := svc.resolveYTMArtistID(context.Background(), ref, ""); got != "UC32ki" {
+		t.Fatalf("empty name id = %q, want UC32ki", got)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dlcuy22/molo/decode"
 	"github.com/dlcuy22/molo/provider"
 	"github.com/dlcuy22/molow/internal/downloadtrack"
 	"github.com/dlcuy22/molow/internal/library"
@@ -64,6 +65,7 @@ type audioRouter struct {
 	mu       sync.RWMutex
 	adapters []SourceAdapter
 	byKind   map[library.Kind]SourceAdapter
+	onOpen   func(ref string) func()
 }
 
 func newAudioRouter() *audioRouter {
@@ -150,7 +152,24 @@ func (r *audioRouter) Open(ctx context.Context, ref string) (provider.Source, er
 	if p == nil {
 		return provider.Source{}, provider.ErrNoProvider
 	}
-	return p.Open(ctx, ref)
+	if r.onOpen == nil || isNoCacheStream(ctx) || (!isYTMRef(ref) && !isNavidromeRef(ref)) {
+		return p.Open(ctx, ref)
+	}
+	done := r.onOpen(ref)
+	src, err := p.Open(ctx, ref)
+	done()
+	if err != nil {
+		return provider.Source{}, err
+	}
+	if src.Opener != nil {
+		inner := src.Opener
+		src.Opener = func(stop <-chan struct{}) (decode.Decoder, error) {
+			opDone := r.onOpen(ref)
+			defer opDone()
+			return inner(stop)
+		}
+	}
+	return src, nil
 }
 
 func (r *audioRouter) providerFor(ref string) provider.AudioProvider {

@@ -536,11 +536,86 @@ func TestSeekLoadingTracksDownloadProgressAndClearsOnSeeked(t *testing.T) {
 		t.Fatal("stale Seeked cleared active seek target")
 	}
 
-	// Matching Seeked clears SeekLoading.
+	// Matching Seeked clears SeekLoading while keeping the tracked buffer progress for the seek bar.
 	svc.noteEvent(molo.Seeked{Position: 150 * time.Second})
 	snap = svc.Snapshot()
-	if snap.SeekLoading || snap.StreamDownloadedBytes != 0 || snap.StreamTotalBytes != 0 {
-		t.Fatalf("expected cleared seek loading after Seeked, got %+v", snap)
+	if snap.SeekLoading || snap.StreamDownloadedBytes != 4<<20 || snap.StreamTotalBytes != 40<<20 {
+		t.Fatalf("expected cleared seek loading with buffer progress intact after Seeked, got %+v", snap)
+	}
+}
+
+func TestBufferingTracksRemoteOpenAndMidPlaybackStall(t *testing.T) {
+	svc := newPlayerService()
+	fp := newFakePlayer()
+	fp.state = molo.Stopped
+	fp.path = "navidrome:lib1:song2"
+	svc.player = fp
+
+	// Unrelated remote open (e.g. crossfade prefetch) must not spin the active track.
+	doneOther := svc.trackRemoteOpen("ytm:lib1:other")
+	if snap := svc.Snapshot(); snap.Buffering {
+		t.Fatalf("unrelated open triggered Buffering: %+v", snap)
+	}
+	doneOther()
+
+	// Active track remote open sets Buffering=true until done() runs.
+	doneActive := svc.trackRemoteOpen(fp.path)
+	if snap := svc.Snapshot(); !snap.Buffering {
+		t.Fatalf("active open did not set Buffering=true: %+v", snap)
+	}
+	doneActive()
+	if snap := svc.Snapshot(); snap.Buffering {
+		t.Fatalf("finished open left Buffering=true: %+v", snap)
+	}
+
+	// Mid-playback stall on StreamBuffer (no active seek) surfaces Buffering + byte counts.
+	fp.state = molo.Playing
+	buf := trackcache.NewStreamBuffer("nav-stall", nil, nil)
+	buf.SetTotal(10 << 20)
+	if err := buf.InitFile(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { buf.Finish(nil) })
+	svc.streams.Track(fp.path, buf)
+
+	r, err := buf.Reader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+
+	readDone := make(chan struct{})
+	go func() {
+		defer close(readDone)
+		var p [16]byte
+		_, _ = r.Read(p[:])
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	var snap Snapshot
+	for time.Now().Before(deadline) {
+		snap = svc.Snapshot()
+		if snap.Buffering {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !snap.Buffering || snap.StreamTotalBytes != 10<<20 {
+		t.Fatalf("mid-playback stall snap = (buffering=%v, dl=%d, total=%d), want buffering=true total=%d",
+			snap.Buffering, snap.StreamDownloadedBytes, snap.StreamTotalBytes, 10<<20)
+	}
+
+	if err := buf.Append(make([]byte, 64)); err != nil {
+		t.Fatal(err)
+	}
+	<-readDone
+	snap = svc.Snapshot()
+	if snap.Buffering {
+		t.Fatalf("buffering did not clear after bytes arrived: %+v", snap)
+	}
+	if snap.StreamDownloadedBytes != 64 || snap.StreamTotalBytes != 10<<20 {
+		t.Fatalf("expected buffer progress during normal playback, got %d/%d",
+			snap.StreamDownloadedBytes, snap.StreamTotalBytes)
 	}
 }
 

@@ -429,6 +429,7 @@ export interface PlaybackSnapshot {
     "artist": string;
     "album": string;
     "artistId": string;
+    "artists"?: library$0.ArtistRef[] | null;
     "coverId": string;
     "coverMime": string;
     "codec": string;
@@ -450,6 +451,7 @@ export interface PlaybackSnapshot {
     "autoMixDisabled": boolean;
     "autoMixLoading": boolean;
     "retrying": boolean;
+    "buffering": boolean;
     "hasVideo": boolean;
     "musicVideoId": string;
     "seekLoading": boolean;
@@ -502,6 +504,7 @@ export interface QueueRow {
     "name": string;
     "title": string;
     "artist": string;
+    "artists"?: library$0.ArtistRef[] | null;
     "album": string;
     "coverId": string;
     "active": boolean;
@@ -569,6 +572,7 @@ export interface Snapshot {
      * ArtistID is the remote track's first artist browse ID, or "".
      */
     "artistId": string;
+    "artists"?: library$0.ArtistRef[] | null;
 
     /**
      * CoverID identifies active artwork fetched via [PlayerService.Cover].
@@ -616,6 +620,7 @@ export interface Snapshot {
     "autoMixDisabled": boolean;
     "autoMixLoading": boolean;
     "retrying": boolean;
+    "buffering": boolean;
     "hasVideo": boolean;
     "musicVideoId": string;
     "seekLoading": boolean;
@@ -776,6 +781,7 @@ export interface YTMArtistTrack {
     "nativeId": string;
     "title": string;
     "artist": string;
+    "artists"?: library$0.ArtistRef[] | null;
     "album": string;
     "durationMs": number;
     "imageUrl": string;
@@ -843,6 +849,7 @@ export interface YTMResult {
      * when the catalogue named no artist.
      */
     "artistId": string;
+    "artists"?: library$0.ArtistRef[] | null;
     "playable": boolean;
 }
 
@@ -857,6 +864,7 @@ export interface YTMSearchItem {
     "subtitle"?: string;
     "artist"?: string;
     "artistId"?: string;
+    "artists"?: library$0.ArtistRef[] | null;
     "album"?: string;
     "durationMs"?: number;
     "year"?: number;

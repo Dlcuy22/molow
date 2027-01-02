@@ -438,7 +438,7 @@ export function sameArtistRefs(
   return true;
 }
 
-function sameQueueRows(
+export function sameQueueRows(
   a: QueueRow[] | null | undefined,
   b: QueueRow[] | null | undefined,
 ): boolean {

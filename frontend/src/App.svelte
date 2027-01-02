@@ -152,10 +152,12 @@
     openYtmArtistById,
     openYtmArtistForAlbum,
     openYtmArtistForTrack,
+    openYtmLibraryArtist,
     playYtmAlbum,
     restoreYtmArtistFromAlbum,
     retryYtmArtist,
     shuffleYtmArtistTracks,
+    ytmArtistLocalFallback,
     ytmArtistReturn,
     ytmArtistStack,
   } from "./lib/ytm-artist";
@@ -209,6 +211,19 @@
       closePlayer();
     }
     void openYtmArtistForTrack(ref, artistName, artistId);
+  }
+
+  function openYtmArtistCredit(track: Track, artist?: { name: string; id?: string }) {
+    openYtmArtistFromTrack(track.ref, artist?.name || track.artist, artist?.id ?? "");
+  }
+
+  function openLibraryArtist(artist: Artist) {
+    const lib = $libraries.find((l) => l.id === artist.libraryId);
+    if (lib?.kind === "ytm") {
+      void openYtmLibraryArtist(artist);
+      return;
+    }
+    void openArtistView(artist);
   }
 
   function commitSidebarWidth(w: number) {
@@ -1514,6 +1529,14 @@
                   : "Your Library"}
           onback={backFromYtmArtist}
           onretry={() => void retryYtmArtist()}
+          canShowLocalTracks={$ytmArtistLocalFallback !== null}
+          onshowLocalTracks={() => {
+            const fallback = $ytmArtistLocalFallback;
+            closeYtmArtist();
+            if (fallback) {
+              void openArtistView(fallback);
+            }
+          }}
           onshuffle={() => {
             if ($activeYtmArtist) {
               playlistPlayback = null;
@@ -1580,7 +1603,7 @@
           onplayTrack={(_track, index, ordered) => playPlaylistTracks(ordered, index)}
           onlike={handleLikeTrack}
           onrename={(list) => (renaming = list)}
-          onopenTrackArtist={(t) => openYtmArtistFromTrack(t.ref, t.artist)}
+          onopenTrackArtist={openYtmArtistCredit}
         />
       {:else if tab === "home"}
         {#if !playerCovered}
@@ -1604,8 +1627,14 @@
               void openAlbum(a);
             }
           }}
-          onopenArtist={(a) => void openArtistView(a)}
-          onopenYtmArtist={(a) => void openYtmArtistForAlbum(a)}
+          onopenArtist={openLibraryArtist}
+          onopenYtmArtist={(a, artist) => {
+            if (artist?.id) {
+              void openYtmArtistById(artist.id);
+              return;
+            }
+            void openYtmArtistForAlbum(a, artist?.name ?? "");
+          }}
           onplayVideo={(video) => {
             playlistPlayback = null;
             if (video.track) {
@@ -1631,7 +1660,7 @@
               year: 0,
             });
           }}
-          onopenTrackArtist={(t) => openYtmArtistFromTrack(t.ref, t.artist)}
+          onopenTrackArtist={openYtmArtistCredit}
           onplayAlbum={(a) => {
             playlistPlayback = null;
             void playAlbum(a);
@@ -1647,7 +1676,7 @@
           focusToken={searchFocusToken}
           onplay={playLibraryTrack}
           onopenAlbum={openAlbum}
-          onopenArtist={(a) => void openArtistView(a)}
+          onopenArtist={openLibraryArtist}
           onopenPlaylist={(list) => void openPlaylist(list)}
           onopenYtmArtist={(artistId, trackRef, artistName) => {
             if (artistId) {
@@ -1703,8 +1732,8 @@
           onimportFolder={() => void addLibrary()}
           onimportYTM={() => openPalette("ytm", false, "import")}
           onopenAlbum={openAlbum}
-          onopenArtist={(a) => void openArtistView(a)}
-          onopenTrackArtist={(t) => openYtmArtistFromTrack(t.ref, t.artist)}
+          onopenArtist={openLibraryArtist}
+          onopenTrackArtist={openYtmArtistCredit}
           onplayAlbum={(a) => {
             playlistPlayback = null;
             void playAlbum(a);
@@ -1747,7 +1776,7 @@
         onmove={(from, to) => commands.moveQueue(from, to)}
         onmoveGroup={(indices, to) => commands.moveQueueIndices(indices, to)}
         onremoveGroup={(indices) => commands.removeQueueIndices(indices)}
-        onopenArtist={(path, artist) => openYtmArtistFromTrack(path, artist)}
+        onopenArtist={openYtmArtistFromTrack}
       />
     </main>
   </div>

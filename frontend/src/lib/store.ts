@@ -75,6 +75,7 @@ export const EMPTY: Snapshot = {
   autoMixDisabled: false,
   autoMixLoading: false,
   retrying: false,
+  buffering: false,
   hasVideo: false,
   musicVideoId: "",
   seekLoading: false,

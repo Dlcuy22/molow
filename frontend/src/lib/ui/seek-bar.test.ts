@@ -34,4 +34,24 @@ describe("SeekBar", () => {
 
     expect(body).toContain('aria-valuetext="3:00 of 4:00"');
   });
+
+  it("renders buffered bar behind fill and clamps values", () => {
+    const { body: bar } = render(SeekBar, {
+      props: { position: 30000, duration: 120000, buffered: 0.65, variant: "bar", tone: "fg" },
+    });
+    expect(bar).toContain("seek-buffered");
+    expect(bar).toContain("scaleX(0.65)");
+    expect(bar.indexOf("seek-buffered")).toBeLessThan(bar.indexOf("seek-fill"));
+
+    const { body: clamped } = render(SeekBar, {
+      props: { position: 30000, duration: 120000, buffered: 1.5, variant: "edge" },
+    });
+    expect(clamped).toContain("seek-buffered");
+    expect(clamped).toContain("scaleX(1)");
+
+    const { body: none } = render(SeekBar, {
+      props: { position: 30000, duration: 120000, buffered: 0, variant: "bar" },
+    });
+    expect(none).not.toContain("seek-buffered");
+  });
 });

@@ -12,7 +12,8 @@
   import SortAscending from "phosphor-svelte/lib/SortAscending";
   import ThumbsDown from "phosphor-svelte/lib/ThumbsDown";
   import User from "phosphor-svelte/lib/User";
-  import type { Playlist, Track } from "../types";
+  import ArtistLinks from "./ArtistLinks.svelte";
+  import type { ArtistRef, Playlist, Track } from "../types";
   import { formatTime, subtitle } from "../format";
   import {
     PLAYLIST_SORTS,
@@ -72,7 +73,7 @@
     onlike?: (track: Track, liked: boolean) => void;
     ondislike?: (track: Track) => void;
     onrename?: (playlist: Playlist) => void;
-    onopenTrackArtist?: (track: Track) => void;
+    onopenTrackArtist?: (track: Track, artist?: ArtistRef) => void;
   } = $props();
 
   let sortBy = $state<PlaylistSort>("order");
@@ -489,24 +490,12 @@
                     </span>
                     {#if ytmArtistClickable}
                       <span class="flex min-w-0 items-center truncate text-[11px] leading-snug text-muted">
-                        <span
-                          role="link"
-                          tabindex="0"
-                          class="max-w-full cursor-pointer truncate transition-colors hover:text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                          onclick={(e) => {
-                            e.stopPropagation();
-                            onopenTrackArtist?.(track);
-                          }}
-                          onkeydown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              onopenTrackArtist?.(track);
-                            }
-                          }}
-                        >
-                          {artistLabel}
-                        </span>
+                        <ArtistLinks
+                          artists={track.artists}
+                          fallbackText={artistLabel}
+                          class="max-w-full truncate"
+                          onselect={(artist) => onopenTrackArtist?.(track, artist)}
+                        />
                         {#if track.album}
                           <span class="truncate">&nbsp;· {track.album}</span>
                         {/if}

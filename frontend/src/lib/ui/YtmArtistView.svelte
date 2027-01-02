@@ -29,8 +29,10 @@
     showSubscribe = false,
     subscribed = false,
     canShuffle = false,
+    canShowLocalTracks = false,
     onback = () => {},
     onretry = () => {},
+    onshowLocalTracks = () => {},
     onshuffle = () => {},
     onsubscribe = (_next: boolean) => {},
     onplayTrack = (_track: Track, _index: number, _tracks: Track[]) => {},
@@ -48,8 +50,10 @@
     showSubscribe?: boolean;
     subscribed?: boolean;
     canShuffle?: boolean;
+    canShowLocalTracks?: boolean;
     onback?: () => void;
     onretry?: () => void;
+    onshowLocalTracks?: () => void;
     onshuffle?: () => void;
     onsubscribe?: (next: boolean) => void;
     onplayTrack?: (track: Track, index: number, tracks: Track[]) => void;
@@ -129,25 +133,37 @@
       <LoadingSpinner label="Loading artist..." />
     </div>
   {:else if error !== "" && !artist}
-    <div class="px-[50px] pt-6">
-      <button
-        type="button"
-        class="inline-flex h-8 items-center gap-2 rounded-md px-2 text-[12px] font-medium text-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-        onclick={onback}
-      >
-        <ArrowLeft size="15" weight="bold" />
-        <span>{backLabel}</span>
-      </button>
-      <div class="mt-6 max-w-[420px] rounded-lg bg-surface p-4" role="alert">
-        <p class="text-[13px] font-medium text-fg">Could not load this artist</p>
-        <p class="mt-1 text-[12px] text-muted">{error}</p>
-        <button
-          type="button"
-          class="mt-3 h-8 rounded-md bg-fg px-3 text-[12px] font-medium text-bg-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-          onclick={onretry}
-        >
-          Try again
-        </button>
+    <div class="flex flex-1 items-center justify-center px-6">
+      <div class="flex max-w-[460px] flex-col items-center text-center" role="alert">
+        <p class="text-[14px] font-medium leading-relaxed text-fg">
+          Failed to load artist, You are probably offline. Wanna see the tracks for this artist on this library instead?
+        </p>
+        <div class="mt-5 flex items-center justify-center gap-2.5">
+          <button
+            type="button"
+            class="h-8 rounded-md bg-surface px-4 text-[12px] font-medium text-fg transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+            onclick={onback}
+          >
+            Back
+          </button>
+          {#if canShowLocalTracks}
+            <button
+              type="button"
+              class="h-8 rounded-md bg-fg px-4 text-[12px] font-medium text-bg-dark transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+              onclick={onshowLocalTracks}
+            >
+              Yes
+            </button>
+          {:else}
+            <button
+              type="button"
+              class="h-8 rounded-md bg-fg px-4 text-[12px] font-medium text-bg-dark transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+              onclick={onretry}
+            >
+              Try again
+            </button>
+          {/if}
+        </div>
       </div>
     </div>
   {:else if artist}

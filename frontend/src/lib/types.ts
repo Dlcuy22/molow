@@ -2,6 +2,11 @@
 // docs/plan/library-overhaul.md. The store maps bindings into these shapes, so
 // a component never imports a generated model directly.
 
+export interface ArtistRef {
+  name: string;
+  id?: string;
+}
+
 export interface Track {
   cached?: boolean;
   ref: string;
@@ -9,6 +14,7 @@ export interface Track {
   nativeId: string;
   title: string;
   artist: string;
+  artists?: ArtistRef[];
   album: string;
   albumArtist?: string;
   durationMs: number;
@@ -52,6 +58,7 @@ export interface Album {
   libraryId: string;
   name: string;
   artist: string;
+  artists?: ArtistRef[];
   coverId: string;
   imageUrl?: string;
   songCount: number;

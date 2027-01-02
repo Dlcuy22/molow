@@ -14,9 +14,10 @@
   import type { Snapshot } from "../../../bindings/github.com/dlcuy22/molow/backend/models";
   import { appSettings, commands, simpleUISupported as simpleUISupportedStore } from "../store";
   import { muted, toggleMute, volumeBy } from "../volume";
-  import { formatDownloadProgress, formatTime, isActive } from "../format";
+  import { fillFrac, formatDownloadProgress, formatTime, isActive } from "../format";
   import { cycleRepeatMode, repeatLabel, showRepeatToast } from "../repeat";
 import { showShuffleToast } from "../shuffle";
+  import ArtistLinks from "./ArtistLinks.svelte";
   import Cover from "./Cover.svelte";
   import LoadingSpinner from "./LoadingSpinner.svelte";
   import Marquee from "./Marquee.svelte";
@@ -69,12 +70,16 @@ import { showShuffleToast } from "../shuffle";
   const volume = $derived(Math.round(snap.volume * 100));
   const seekLoading = $derived(Boolean(snap.seekLoading));
   const retrying = $derived(Boolean(snap.retrying));
+  const buffering = $derived(Boolean(snap.buffering));
   const activePosition = $derived(
     seekLoading && snap.seekTargetMs >= 0 ? snap.seekTargetMs : snap.position,
   );
   const remaining = $derived(duration > 0 ? Math.max(0, duration - activePosition) : 0);
+  const buffered = $derived(
+    fillFrac(snap.streamDownloadedBytes ?? 0, 0, snap.streamTotalBytes ?? 0),
+  );
   const downloadProgress = $derived(
-    seekLoading
+    seekLoading || (buffering && ((snap.streamDownloadedBytes ?? 0) > 0 || (snap.streamTotalBytes ?? 0) > 0))
       ? formatDownloadProgress(
           snap.streamDownloadedBytes ?? 0,
           snap.streamTotalBytes ?? 0,
@@ -152,6 +157,22 @@ import { showShuffleToast } from "../shuffle";
         >
           <LoadingSpinner inline size={slim ? 18 : simplePlay ? 22 : 20} />
         </div>
+      {:else if buffering}
+        <div
+          class="grid size-full place-items-center text-fg"
+          role="status"
+          aria-live="polite"
+          aria-label="Buffering audio"
+        >
+          <LoadingSpinner inline size={slim ? 18 : simplePlay ? 22 : 20} />
+        </div>
+        {#if !floating && downloadProgress}
+          <span
+            class="pointer-events-none absolute left-1/2 top-full -translate-x-1/2 whitespace-nowrap text-[10px] leading-none tabular-nums text-muted {slim ? 'mt-px' : 'mt-1'}"
+          >
+            {downloadProgress}
+          </span>
+        {/if}
       {:else}
         <button
           class={simplePlay
@@ -224,6 +245,7 @@ import { showShuffleToast } from "../shuffle";
       side={mode === "top" ? "bottom" : "top"}
       position={snap.position}
       {duration}
+      {buffered}
       {seekLoading}
       seekTarget={seekLoading ? snap.seekTargetMs : null}
       onseek={(ms) => commands.seek(ms)}
@@ -260,13 +282,12 @@ import { showShuffleToast } from "../shuffle";
           : "font-display text-[15px] font-bold leading-none"}
       />
       {#if onopenArtist && snap.path.startsWith("ytm:") && snap.artist}
-        <button
-          type="button"
-          class="w-fit max-w-full cursor-pointer truncate rounded-sm text-left text-[11px] text-muted transition-colors hover:text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-          onclick={() => onopenArtist(snap.path, snap.artist, snap.artistId)}
-        >
-          {snap.artist}
-        </button>
+        <ArtistLinks
+          artists={snap.artists}
+          fallbackText={snap.artist}
+          class="w-fit max-w-full truncate text-left text-[11px] text-muted"
+          onselect={(artist) => onopenArtist(snap.path, artist.name, artist.id || (snap.artists?.length ? "" : snap.artistId))}
+        />
       {:else}
         <span class="truncate text-[11px] text-muted">{snap.artist}</span>
       {/if}
@@ -300,6 +321,7 @@ import { showShuffleToast } from "../shuffle";
           <SeekBar
             position={snap.position}
             {duration}
+            {buffered}
             {seekLoading}
             seekTarget={seekLoading ? snap.seekTargetMs : null}
             onseek={(ms) => commands.seek(ms)}

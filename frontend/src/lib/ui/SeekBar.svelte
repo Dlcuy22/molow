@@ -9,6 +9,7 @@
   let {
     position = 0,
     duration = 0,
+    buffered = 0,
     seekLoading = false,
     seekTarget = null,
     onseek = (_ms: number) => {},
@@ -18,6 +19,7 @@
   }: {
     position?: number;
     duration?: number;
+    buffered?: number;
     seekLoading?: boolean;
     seekTarget?: number | null;
     onseek?: (ms: number) => void;
@@ -39,6 +41,7 @@
   );
   const value = $derived(scrubbing ? scrubValue : (heldTarget ?? position));
   const fill = $derived(fillFrac(value, 0, duration));
+  const bufferedFill = $derived(fillFrac(buffered, 0, 1));
   const disabled = $derived(duration === 0);
 
   function blurIfFocused() {
@@ -109,6 +112,7 @@
   }
 
   const fillColor = $derived(tone === "fg" ? "bg-fg" : "bg-accent");
+  const bufferedColor = $derived(tone === "fg" ? "bg-fg/30" : "bg-fg/20");
   // The album player's rail is translucent so the artwork shows through; the
   // dock and floating bars keep the solid track.
   const trackColor = $derived(tone === "fg" ? "bg-track/27" : "bg-track");
@@ -157,7 +161,14 @@
     <div
       class="pointer-events-none absolute inset-x-0 top-0 h-[3px] bg-track transition-[height] duration-150 group-hover/seek:h-[5px]"
     >
-      <div class="seek-fill h-full {fillColor}" style="transform: scaleX({fill})"></div>
+      {#if bufferedFill > 0}
+        <div
+          class="seek-buffered pointer-events-none absolute inset-0 {bufferedColor}"
+          style="transform: scaleX({bufferedFill})"
+          aria-hidden="true"
+        ></div>
+      {/if}
+      <div class="seek-fill relative h-full {fillColor}" style="transform: scaleX({fill})"></div>
     </div>
     <div class="pointer-events-none absolute inset-x-[5px] top-[2px] h-0">
       <div
@@ -174,7 +185,14 @@
     class:opacity-40={disabled}
   >
     <div class="pointer-events-none absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 overflow-hidden rounded-[2px] {trackColor}">
-      <div class="seek-fill h-full {fillColor}" style="transform: scaleX({fill})"></div>
+      {#if bufferedFill > 0}
+        <div
+          class="seek-buffered pointer-events-none absolute inset-0 {bufferedColor}"
+          style="transform: scaleX({bufferedFill})"
+          aria-hidden="true"
+        ></div>
+      {/if}
+      <div class="seek-fill relative h-full {fillColor}" style="transform: scaleX({fill})"></div>
     </div>
     <div class="pointer-events-none absolute inset-x-[5px] top-1/2 h-0">
       <div

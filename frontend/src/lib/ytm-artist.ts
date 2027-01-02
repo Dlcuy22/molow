@@ -22,6 +22,7 @@ export const activeYtmArtistLoading = writable(false);
 export const activeYtmArtistError = writable("");
 export const ytmArtistStack = writable<YtmArtist[]>([]);
 export const ytmArtistReturn = writable<YtmArtist | null>(null);
+export const ytmArtistLocalFallback = writable<Artist | null>(null);
 
 type YtmArtistTarget =
   | { kind: "id"; artistId: string }
@@ -41,6 +42,7 @@ function mapTrack(t: YTMArtistTrack): Track {
     nativeId: t.nativeId,
     title: t.title,
     artist: t.artist,
+    artists: t.artists?.length ? t.artists : undefined,
     album: t.album,
     durationMs: t.durationMs,
     coverId: "",
@@ -166,8 +168,49 @@ export function openYtmArtistById(artistId: string): Promise<void> {
     ytmArtistStack.update((s) => [...s, cur]);
   }
   ytmArtistReturn.set(null);
+  ytmArtistLocalFallback.set(null);
 
   return loadTarget({ kind: "id", artistId });
+}
+
+export async function openYtmLibraryArtist(artist: Artist): Promise<void> {
+  const libId = artist.libraryId;
+  ytmArtistStack.set([]);
+  ytmArtistReturn.set(null);
+  ytmArtistLocalFallback.set(artist);
+
+  const browseId = (artist.browseId ?? "").trim();
+  if (browseId !== "") {
+    return loadTarget({ kind: "id", artistId: browseId });
+  }
+
+  const seq = ++artistSeq;
+  activeYtmArtistOpen.set(true);
+  activeYtmArtist.set(null);
+  activeYtmArtistError.set("");
+  activeYtmArtistLoading.set(true);
+
+  try {
+    const rows = (await PlayerService.LibraryArtistTracks(libId, artist.name)) ?? [];
+    if (seq !== artistSeq) {
+      return;
+    }
+    const ytmRow = rows.find((r) => isYtmRef(r.ref));
+    if (!ytmRow) {
+      activeYtmArtistError.set("Failed to load artist");
+      return;
+    }
+    await loadTarget({ kind: "track", ref: ytmRow.ref, artistName: artist.name });
+  } catch (err) {
+    if (seq !== artistSeq) {
+      return;
+    }
+    activeYtmArtistError.set(errorMessage(err, "Failed to load artist"));
+  } finally {
+    if (seq === artistSeq) {
+      activeYtmArtistLoading.set(false);
+    }
+  }
 }
 
 export function openYtmArtistForTrack(
@@ -180,6 +223,7 @@ export function openYtmArtistForTrack(
   }
   ytmArtistStack.set([]);
   ytmArtistReturn.set(null);
+  ytmArtistLocalFallback.set(null);
   if (artistId.trim() !== "") {
     return loadTarget({ kind: "id", artistId });
   }
@@ -188,15 +232,16 @@ export function openYtmArtistForTrack(
 }
 
 // Albums carry no artist browse id; resolve via the first track.
-export async function openYtmArtistForAlbum(album: Album): Promise<void> {
-  if (album.id === "" || album.artist === "") {
+export async function openYtmArtistForAlbum(album: Album, artistName = ""): Promise<void> {
+  const targetName = artistName || album.artist;
+  if (album.id === "" || targetName === "") {
     return;
   }
   try {
     const rows = (await PlayerService.YTMPlaylistTracks(album.id)) ?? [];
     const ref = rows[0]?.ref ?? "";
     if (ref !== "") {
-      await openYtmArtistForTrack(ref, album.artist);
+      await openYtmArtistForTrack(ref, targetName);
     }
   } catch {
     // Not a YTM album playlist; there is no artist page to open.

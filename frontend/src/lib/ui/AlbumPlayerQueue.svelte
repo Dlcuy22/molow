@@ -4,6 +4,7 @@
   import ListPlusIcon from "phosphor-svelte/lib/ListPlusIcon";
   import Play from "phosphor-svelte/lib/Play";
   import type { QueueRow } from "../../../bindings/github.com/dlcuy22/molow/backend/models";
+  import ArtistLinks from "./ArtistLinks.svelte";
   import Cover from "./Cover.svelte";
   import CoverBars from "./CoverBars.svelte";
   import LoadingSpinner from "./LoadingSpinner.svelte";
@@ -64,7 +65,7 @@
     onmoveGroup?: (indices: number[], to: number) => void;
     onremoveGroup?: (indices: number[]) => void;
     ontoggleAutoMix?: (disabled: boolean) => void;
-    onopenArtist?: (path: string, artist: string) => void;
+    onopenArtist?: (path: string, artist: string, artistId?: string) => void;
     oncreatePlaylist?: (refs: string[]) => void;
   } = $props();
 
@@ -518,25 +519,13 @@
                 {/if}
               </span>
               {#if onopenArtist && row.path.startsWith("ytm:") && row.artist}
-                <span
-                  role="link"
-                  tabindex="0"
-                  class="mt-0.5 block w-fit max-w-full cursor-pointer truncate text-[11px] leading-tight text-fg/55 transition-colors hover:text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                  onpointerdown={(e) => e.stopPropagation()}
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    onopenArtist(row.path, row.artist);
-                  }}
-                  onkeydown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      onopenArtist(row.path, row.artist);
-                    }
-                  }}
-                >
-                  {row.artist}
-                </span>
+                <ArtistLinks
+                  artists={row.artists}
+                  fallbackText={row.artist}
+                  stopPointerDown
+                  class="mt-0.5 block w-fit max-w-full truncate text-[11px] leading-tight text-fg/55"
+                  onselect={(artist) => onopenArtist(row.path, artist.name, artist.id ?? "")}
+                />
               {:else}
                 <span class="mt-0.5 block truncate text-[11px] leading-tight text-fg/55">
                   {row.artist}

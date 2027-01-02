@@ -1,11 +1,12 @@
 <script lang="ts">
+  import ArtistLinks from "./ArtistLinks.svelte";
   import FilmStrip from "phosphor-svelte/lib/FilmStrip";
   import CardPlayButton from "./CardPlayButton.svelte";
   import RetryImg from "./RetryImg.svelte";
   import { openContextMenu } from "./context-menu.svelte";
   import { artUrl, resizeRemoteArtUrl } from "../artwork";
   import { formatTime } from "../format";
-  import type { Track, YtmVideo } from "../types";
+  import type { ArtistRef, Track, YtmVideo } from "../types";
 
   let {
     video,
@@ -16,8 +17,8 @@
   }: {
     video: YtmVideo;
     onplay?: (v: YtmVideo) => void;
-    onopenArtist?: (t: Track) => void;
-    onopenYtmArtist?: (t: Track) => void;
+    onopenArtist?: (t: Track, artist?: ArtistRef) => void;
+    onopenYtmArtist?: (t: Track, artist?: ArtistRef) => void;
     isYTM?: boolean;
   } = $props();
 
@@ -87,22 +88,12 @@
     </button>
     {#if artistClickable && video.track}
       <p class="mt-0.5 flex items-center gap-1 truncate text-[11px] tabular-nums text-muted">
-        <span
-          role="link"
-          tabindex="0"
-          class="min-w-0 cursor-pointer truncate transition-colors hover:text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-          onclick={(e) => {
-            e.stopPropagation();
-            artistHandler?.(video.track!);
-          }}
-          onkeydown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              e.stopPropagation();
-              artistHandler?.(video.track!);
-            }
-          }}
-        >{artistName}</span>
+        <ArtistLinks
+          artists={video.track.artists}
+          fallbackText={artistName}
+          class="min-w-0 truncate"
+          onselect={(artist) => artistHandler?.(video.track!, artist)}
+        />
         {#if video.durationMs && video.durationMs > 0}
           <span class="shrink-0">· {formatTime(video.durationMs)}</span>
         {/if}

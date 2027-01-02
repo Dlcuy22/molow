@@ -33,6 +33,7 @@ const emptySnap: Snapshot = {
   autoMixDisabled: false,
   autoMixLoading: false,
   retrying: false,
+  buffering: false,
   hasVideo: false,
   seekLoading: false,
   seekTargetMs: 0,

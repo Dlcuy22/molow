@@ -1,8 +1,9 @@
 <script lang="ts">
   import PushPin from "phosphor-svelte/lib/PushPin";
+  import ArtistLinks from "./ArtistLinks.svelte";
   import CardPlayButton from "./CardPlayButton.svelte";
   import Cover from "./Cover.svelte";
-  import type { Album } from "../types";
+  import type { Album, ArtistRef } from "../types";
   import { openContextMenu } from "./context-menu.svelte";
   import { sessionState } from "../store";
   import { ensureAlbumCover } from "../library";
@@ -26,7 +27,7 @@
     onopen?: (a: Album) => void;
     onplay?: (a: Album) => void;
     onopenArtist?: (a: Album) => void;
-    onopenYtmArtist?: (a: Album) => void;
+    onopenYtmArtist?: (a: Album, artist?: ArtistRef) => void;
     isYTM?: boolean;
   } = $props();
 
@@ -125,7 +126,14 @@
         {#if pinned}
           <PushPin size={12} weight="fill" class="shrink-0 -rotate-[23deg]" aria-hidden="true" />
         {/if}
-        {#if artistHandler && meta === album.artist && album.artist}
+        {#if isYTM && onopenYtmArtist && meta === album.artist && album.artist}
+          <ArtistLinks
+            artists={album.artists}
+            fallbackText={meta}
+            class="min-w-0 truncate"
+            onselect={(artist) => onopenYtmArtist(album, artist)}
+          />
+        {:else if artistHandler && meta === album.artist && album.artist}
           <span
             role="link"
             tabindex="0"

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { render } from "svelte/server";
 import type { Album, Artist, Playlist, Track, YtmArtist, YtmVideo } from "../types";
+import ArtistLinks from "./ArtistLinks.svelte";
 import BigArtistCard from "./BigArtistCard.svelte";
 import PlaylistView from "./PlaylistView.svelte";
 import TrackTile from "./TrackTile.svelte";
@@ -167,9 +168,17 @@ describe("YtmArtistView", () => {
     expect(loading.body).toContain("Loading artist...");
 
     const errored = render(YtmArtistView, { props: { error: "network down" } });
-    expect(errored.body).toContain("Could not load this artist");
-    expect(errored.body).toContain("network down");
+    expect(errored.body).toContain(
+      "Failed to load artist, You are probably offline. Wanna see the tracks for this artist on this library instead?",
+    );
+    expect(errored.body).toContain("Back");
     expect(errored.body).toContain("Try again");
+
+    const localFallback = render(YtmArtistView, {
+      props: { error: "network down", canShowLocalTracks: true },
+    });
+    expect(localFallback.body).toContain("Back");
+    expect(localFallback.body).toContain("Yes");
   });
 });
 
@@ -228,5 +237,31 @@ describe("PlaylistView local artist mode", () => {
       props: { playlist: pl, tracks: [localTrack], onopenTrackArtist: () => {} },
     });
     expect(localList.body).not.toContain('role="link"');
+  });
+
+  it("renders separate clickable links for multi-artist credits", () => {
+    const multi = render(ArtistLinks, {
+      props: {
+        artists: [
+          { name: "DECO*27", id: "UC1" },
+          { name: "Hatsune Miku", id: "UC2" },
+        ],
+        fallbackText: "DECO*27, Hatsune Miku",
+        onselect: () => {},
+      },
+    });
+    expect(multi.body.match(/role="link"/g)).toHaveLength(2);
+    expect(multi.body).toContain("DECO*27");
+    expect(multi.body).toContain("Hatsune Miku");
+    expect(multi.body).toContain(", ");
+
+    const legacy = render(ArtistLinks, {
+      props: {
+        fallbackText: "Solo Artist",
+        onselect: () => {},
+      },
+    });
+    expect(legacy.body.match(/role="link"/g)).toHaveLength(1);
+    expect(legacy.body).toContain("Solo Artist");
   });
 });

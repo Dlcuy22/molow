@@ -15,7 +15,7 @@
   import type { Snapshot } from "../../bindings/github.com/dlcuy22/molow/backend/models";
   import type { Lyrics, LyricLine, LyricWord } from "../lib/types";
   import { commands, spectrumConfig, appSettings, sessionState, videoBaseUrl, windowMinimized } from "../lib/store";
-  import { formatAudioQualityPill, formatDownloadProgress, formatTime } from "../lib/format";
+  import { fillFrac, formatAudioQualityPill, formatDownloadProgress, formatTime } from "../lib/format";
 import { resolveLyricsProviderOrder } from "../lib/library";
   import { cycleRepeatMode, repeatLabel } from "../lib/repeat";
   import {
@@ -46,6 +46,7 @@ import { showShuffleToast } from "../lib/shuffle";
     wordSweepBackgroundPosition,
   } from "../lib/lyric-clock";
   import { sweepSegments } from "../lib/word-sweep";
+  import ArtistLinks from "../lib/ui/ArtistLinks.svelte";
   import SeekBar from "../lib/ui/SeekBar.svelte";
   import Marquee from "../lib/ui/Marquee.svelte";
   import Spectrum from "../lib/components/Spectrum.svelte";
@@ -112,6 +113,7 @@ import { showShuffleToast } from "../lib/shuffle";
   const duration = $derived(snap.duration > 0 ? snap.duration : 0);
   const seekLoading = $derived(Boolean(snap.seekLoading));
   const retrying = $derived(Boolean(snap.retrying));
+  const buffering = $derived(Boolean(snap.buffering));
   let lyricSeekHold = $state<{ path: string; targetMs: number } | null>(null);
   const activeSeekTargetMs = $derived(
     lyricSeekHold !== null && lyricSeekHold.path === snap.path
@@ -122,8 +124,11 @@ import { showShuffleToast } from "../lib/shuffle";
   );
   const position = $derived(activeSeekTargetMs ?? snap.position);
   const remaining = $derived(duration > 0 ? Math.max(0, duration - position) : 0);
+  const buffered = $derived(
+    fillFrac(snap.streamDownloadedBytes ?? 0, 0, snap.streamTotalBytes ?? 0),
+  );
   const downloadProgress = $derived(
-    seekLoading
+    seekLoading || (buffering && ((snap.streamDownloadedBytes ?? 0) > 0 || (snap.streamTotalBytes ?? 0) > 0))
       ? formatDownloadProgress(
           snap.streamDownloadedBytes ?? 0,
           snap.streamTotalBytes ?? 0,
@@ -886,7 +891,9 @@ import { showShuffleToast } from "../lib/shuffle";
   const lyricsPaneHidden = $derived(!lyricsPaneActive || centerPlayer);
   const queueAccent = $derived(readableAccent(stops[0]));
   const openQueueArtist = $derived(
-    onopenArtist ? (path: string, artist: string) => onopenArtist(path, artist, "") : undefined,
+    onopenArtist
+      ? (path: string, artist: string, artistId = "") => onopenArtist(path, artist, artistId)
+      : undefined,
   );
   const playerStageX = $derived.by(() => {
     if (centerPlayer) {
@@ -1617,15 +1624,14 @@ import { showShuffleToast } from "../lib/shuffle";
         </button>
       </div>
       {#if onopenArtist && snap.path.startsWith("ytm:") && snap.artist}
-        <button
-          type="button"
-          class="mt-1 max-w-full cursor-pointer truncate rounded-sm text-left {inlineVideo
+        <ArtistLinks
+          artists={snap.artists}
+          fallbackText={snap.artist}
+          class="mt-1 block max-w-full truncate text-left {inlineVideo
             ? 'text-[clamp(13px,1.1vw,19px)]'
-            : 'text-[clamp(12px,0.95vw,16px)]'} leading-tight text-fg/56 transition-colors hover:text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-          onclick={() => onopenArtist(snap.path, snap.artist, snap.artistId)}
-        >
-          {snap.artist}
-        </button>
+            : 'text-[clamp(12px,0.95vw,16px)]'} leading-tight text-fg/56"
+          onselect={(artist) => onopenArtist(snap.path, artist.name, artist.id || (snap.artists?.length ? "" : snap.artistId))}
+        />
       {:else}
         <p
           class="mt-1 truncate {inlineVideo
@@ -1648,6 +1654,7 @@ import { showShuffleToast } from "../lib/shuffle";
         <SeekBar
           position={snap.position}
           {duration}
+          {buffered}
           {seekLoading}
           seekTarget={activeSeekTargetMs}
           tone="fg"
@@ -1709,6 +1716,22 @@ import { showShuffleToast } from "../lib/shuffle";
             >
               <LoadingSpinner inline size={inlineVideo ? 26 : 22} />
             </div>
+          {:else if buffering}
+            <div
+              class="grid size-full place-items-center text-fg"
+              role="status"
+              aria-live="polite"
+              aria-label="Buffering audio"
+            >
+              <LoadingSpinner inline size={inlineVideo ? 26 : 22} />
+            </div>
+            {#if downloadProgress}
+              <span
+                class="pointer-events-none absolute left-1/2 top-full mt-1 -translate-x-1/2 whitespace-nowrap text-[11px] leading-none tabular-nums text-fg/70"
+              >
+                {downloadProgress}
+              </span>
+            {/if}
           {:else}
             <button
               class="dock-btn dock-chip grid size-[1.65em] place-items-center rounded-md text-fg transition-colors disabled:text-disabled"
@@ -1743,7 +1766,7 @@ import { showShuffleToast } from "../lib/shuffle";
           <RepeatIcon mode={snap.repeat} size="1em" />
         </button>
       </div>
-      {#if audioQualityLabel !== "" && !(seekLoading && downloadProgress !== "")}
+      {#if audioQualityLabel !== "" && !((seekLoading || buffering) && downloadProgress !== "")}
         <div class="mt-[clamp(12px,1.6vh,20px)] flex justify-center">
           <span
             class="rounded-md bg-fg/10 px-2.5 py-1 text-[11px] font-medium leading-none tabular-nums text-muted"

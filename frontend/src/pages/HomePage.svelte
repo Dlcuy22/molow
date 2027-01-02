@@ -8,9 +8,10 @@
   import CaretLeft from "phosphor-svelte/lib/CaretLeft";
   import CaretRight from "phosphor-svelte/lib/CaretRight";
   import X from "phosphor-svelte/lib/X";
-  import type { Album, Artist, Playlist, Shelf, Track, YtmVideo } from "../lib/types";
+  import type { Album, Artist, ArtistRef, Playlist, Shelf, Track, YtmVideo } from "../lib/types";
   import { artUrl, resizeRemoteArtUrl } from "../lib/artwork";
   import AlbumCard from "../lib/ui/AlbumCard.svelte";
+  import ArtistLinks from "../lib/ui/ArtistLinks.svelte";
   import BigArtistCard from "../lib/ui/BigArtistCard.svelte";
   import CardPlayButton from "../lib/ui/CardPlayButton.svelte";
   import HorizontalShelf from "../lib/ui/HorizontalShelf.svelte";
@@ -57,8 +58,8 @@
     onplay?: (t: Track) => void;
     onopenAlbum?: (a: Album) => void;
     onplayAlbum?: (a: Album) => void;
-    onopenYtmArtist?: (a: Album) => void;
-    onopenTrackArtist?: (t: Track) => void;
+    onopenYtmArtist?: (a: Album, artist?: ArtistRef) => void;
+    onopenTrackArtist?: (t: Track, artist?: ArtistRef) => void;
     onopenArtist?: (a: Artist) => void;
     onplayVideo?: (v: YtmVideo) => void;
     onopenSpeedPlaylist?: (p: Playlist) => void;
@@ -166,8 +167,8 @@ function refsOf(tracks: Track[]): string[] {
     void playTracksAction(refs, action);
   }
 
-  function openAlbumYtmArtist(album: Album) {
-    onopenYtmArtist?.(album);
+  function openAlbumYtmArtist(album: Album, artist?: ArtistRef) {
+    onopenYtmArtist?.(album, artist);
   }
 
   function openAlbumArtist(album: Album) {
@@ -248,7 +249,16 @@ function refsOf(tracks: Track[]): string[] {
       />
       <span class="pointer-events-none absolute inset-x-0 top-0 block bg-gradient-to-b from-black/70 to-transparent p-3 pr-14">
         <span class="block truncate font-display text-[18px] font-bold leading-tight text-fg">{track.title}</span>
-        <span class="block truncate text-[13px] leading-tight text-fg/80">{track.artist}</span>
+        {#if onopenTrackArtist && track.ref.startsWith("ytm:") && track.artist}
+          <ArtistLinks
+            artists={track.artists}
+            fallbackText={track.artist}
+            class="pointer-events-auto block w-fit max-w-full truncate text-[13px] leading-tight text-fg/80"
+            onselect={(artist) => onopenTrackArtist(track, artist)}
+          />
+        {:else}
+          <span class="block truncate text-[13px] leading-tight text-fg/80">{track.artist}</span>
+        {/if}
       </span>
       <CardPlayButton onplay={() => onplay(track)} />
     </button>

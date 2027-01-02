@@ -24,8 +24,9 @@
   import { activityStore } from "../lib/activity";
   import { formatHistoryDate, formatTime } from "../lib/format";
   import { showToast } from "../lib/toast";
-  import type { Album, Artist, HistoryEntry, HistoryResult, LibraryInfo, Playlist, Shelf, Track } from "../lib/types";
+  import type { Album, Artist, ArtistRef, HistoryEntry, HistoryResult, LibraryInfo, Playlist, Shelf, Track } from "../lib/types";
   import AlbumCard from "../lib/ui/AlbumCard.svelte";
+  import ArtistLinks from "../lib/ui/ArtistLinks.svelte";
   import BigArtistCard from "../lib/ui/BigArtistCard.svelte";
   import Chip from "../lib/ui/Chip.svelte";
   import Cover from "../lib/ui/Cover.svelte";
@@ -123,7 +124,7 @@
     onopenAlbum?: (a: Album) => void;
     onplayAlbum?: (a: Album) => void;
     onopenArtist?: (a: Artist) => void;
-    onopenTrackArtist?: (t: Track) => void;
+    onopenTrackArtist?: (t: Track, artist?: ArtistRef) => void;
     onplay?: (t: Track) => void;
     onopenPlaylist?: (list: Playlist) => void;
     onplayPlaylistCard?: (list: Playlist) => void;
@@ -1816,24 +1817,12 @@
                                 </span>
                                 {#if ytmArtistClickable}
                                   <span class="flex min-w-0 items-center">
-                                    <span
-                                      role="link"
-                                      tabindex="0"
-                                      class="max-w-full cursor-pointer truncate text-[11px] leading-snug text-muted transition-colors hover:text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                                      onclick={(e) => {
-                                        e.stopPropagation();
-                                        onopenTrackArtist?.(track);
-                                      }}
-                                      onkeydown={(e) => {
-                                        if (e.key === "Enter" || e.key === " ") {
-                                          e.preventDefault();
-                                          e.stopPropagation();
-                                          onopenTrackArtist?.(track);
-                                        }
-                                      }}
-                                    >
-                                      {artistLabel}
-                                    </span>
+                                    <ArtistLinks
+                                      artists={track.artists}
+                                      fallbackText={artistLabel}
+                                      class="max-w-full truncate text-[11px] leading-snug text-muted"
+                                      onselect={(artist) => onopenTrackArtist?.(track, artist)}
+                                    />
                                   </span>
                                 {:else if artistLabel !== ""}
                                   <span class="truncate text-[11px] leading-snug text-muted">

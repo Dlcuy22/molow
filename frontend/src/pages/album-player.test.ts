@@ -144,4 +144,43 @@ describe("AlbumPlayer", () => {
       expect(body).not.toContain("133 Kbps");
     });
   });
+
+  it("shows buffering spinner and progress while uncached audio stalls without a seek", () => {
+    withQualityPill(true, () => {
+      const stalled = render(AlbumPlayer, {
+        props: {
+          snap: {
+            ...baseSnap,
+            codec: "opus",
+            bitrateKbps: 133,
+            sampleRate: 48000,
+            buffering: true,
+            streamDownloadedBytes: 4 * 1024 * 1024,
+            streamTotalBytes: 16 * 1024 * 1024,
+          },
+        },
+      });
+      expect(stalled.body).toContain('aria-label="Buffering audio"');
+      expect(stalled.body).toContain("4.0 / 16.0 MB");
+      expect(stalled.body).not.toContain("OPUS 133 Kbps 48 kHz");
+      expect(stalled.body).not.toContain('aria-label="Pause"');
+
+      const resolving = render(AlbumPlayer, {
+        props: {
+          snap: {
+            ...baseSnap,
+            codec: "opus",
+            bitrateKbps: 133,
+            sampleRate: 48000,
+            buffering: true,
+            streamDownloadedBytes: 0,
+            streamTotalBytes: 0,
+          },
+        },
+      });
+      expect(resolving.body).toContain('aria-label="Buffering audio"');
+      expect(resolving.body).not.toContain("0.0 MB");
+      expect(resolving.body).toContain("OPUS 133 Kbps 48 kHz");
+    });
+  });
 });

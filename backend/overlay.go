@@ -168,8 +168,8 @@ func (s *PlayerService) overlayModel(snap Snapshot) (overlay.Model, string, stri
 		m.Current = overlay.Track{Title: snap.Title, Artist: snap.Artist, CoverID: snap.CoverID}
 	}
 	nextPath := ""
+	var next *QueueRow
 	if len(snap.Queue) > 0 && snap.QueueIdx >= 0 && snap.QueueIdx < len(snap.Queue) {
-		var next *QueueRow
 		switch {
 		case snap.Repeat == "one":
 			next = &snap.Queue[snap.QueueIdx]
@@ -177,17 +177,21 @@ func (s *PlayerService) overlayModel(snap Snapshot) (overlay.Model, string, stri
 			next = &snap.Queue[snap.QueueIdx+1]
 		case snap.Repeat == "all":
 			next = &snap.Queue[0]
+		case !snap.AutoMixDisabled && len(snap.UpNext) > 0:
+			next = &snap.UpNext[0]
 		}
-		if next != nil {
-			title := next.Title
-			if title == "" {
-				title = next.Name
-			}
-			m.Next = overlay.Track{Title: title, Artist: next.Artist, CoverID: next.CoverID}
-			m.HasNext = title != "" || next.Artist != ""
-			if m.HasNext {
-				nextPath = next.Path
-			}
+	} else if !snap.AutoMixDisabled && len(snap.UpNext) > 0 {
+		next = &snap.UpNext[0]
+	}
+	if next != nil {
+		title := next.Title
+		if title == "" {
+			title = next.Name
+		}
+		m.Next = overlay.Track{Title: title, Artist: next.Artist, CoverID: next.CoverID}
+		m.HasNext = title != "" || next.Artist != ""
+		if m.HasNext {
+			nextPath = next.Path
 		}
 	}
 	return m, snap.Path, nextPath
@@ -279,7 +283,7 @@ func (s *PlayerService) loadOverlayCover(req overlayCoverRequest) {
 		return
 	}
 	delete(s.overlay.pending, req.id)
-	if stillRef {
+	if stillRef && img != nil {
 		if s.overlay.covers == nil {
 			s.overlay.covers = make(map[string]image.Image)
 		}
@@ -294,13 +298,29 @@ func (s *PlayerService) loadOverlayCover(req overlayCoverRequest) {
 }
 
 func (s *PlayerService) overlayCoverImage(req overlayCoverRequest) (image.Image, bool) {
-	if req.id == "" || s.art == nil {
+	if req.id == "" {
 		return nil, false
 	}
-	if data, _, ok := s.art.ThumbBytes(req.id, overlayCoverEdge); ok {
-		if img, err := artwork.Decode(data); err == nil {
-			return img, true
+	if s.art != nil {
+		if data, _, ok := s.art.ThumbBytes(req.id, overlayCoverEdge); ok {
+			if img, err := artwork.Decode(data); err == nil {
+				return img, true
+			}
 		}
+	}
+
+	// Load ephemeral YTM art through the in-memory search thumbnail LRU so
+	// unviewed queue/Up Next covers render on the overlay without bloating disk.
+	if isYTMRef(req.path) && s.ytmProv != nil && s.ytm != nil {
+		if data, _, ok := s.ytmSearchCoverBytes(s.ctx, req.path, overlayCoverEdge); ok {
+			if img, err := artwork.Decode(data); err == nil {
+				return img, true
+			}
+		}
+	}
+
+	if s.art == nil {
+		return nil, false
 	}
 
 	var url string

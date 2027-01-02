@@ -1,10 +1,18 @@
 package backend
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"runtime"
 	"testing"
 
+	"github.com/dlcuy22/molow/internal/artwork"
 	"github.com/dlcuy22/molow/internal/overlay"
 )
 
@@ -89,6 +97,21 @@ func TestOverlayModelRepeatModes(t *testing.T) {
 	m, _, _ = (&PlayerService{}).overlayModel(empty)
 	if m.HasNext {
 		t.Fatalf("empty queue has next row: %+v", m.Next)
+	}
+
+	upNext := base
+	upNext.Repeat = "off"
+	upNext.UpNext = []QueueRow{{Title: "AutoNext", Artist: "C", Path: "ytm:auto1", CoverID: "ytm-abc"}}
+	m, _, nextPath = (&PlayerService{}).overlayModel(upNext)
+	if !m.HasNext || m.Next.Title != "AutoNext" || m.Next.CoverID != "ytm-abc" || nextPath != "ytm:auto1" {
+		t.Fatalf("repeat off with UpNext = (%+v, hasNext=%v, nextPath=%q)", m.Next, m.HasNext, nextPath)
+	}
+
+	disabled := upNext
+	disabled.AutoMixDisabled = true
+	m, _, _ = (&PlayerService{}).overlayModel(disabled)
+	if m.HasNext {
+		t.Fatalf("disabled AutoMix should not preview UpNext: %+v", m.Next)
 	}
 }
 
@@ -181,5 +204,48 @@ func TestOverlaySupportedMatchesPlatform(t *testing.T) {
 	want := runtime.GOOS == "windows" && !isServerBuild
 	if got := (&PlayerService{}).OverlaySupported(); got != want {
 		t.Fatalf("OverlaySupported() = %v, want %v", got, want)
+	}
+}
+
+func TestOverlayCoverImageUsesInMemoryYTMThumb(t *testing.T) {
+	var buf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	img.Set(0, 0, color.RGBA{R: 255, G: 0, B: 0, A: 255})
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	raw := buf.Bytes()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(raw)
+	}))
+	defer srv.Close()
+
+	art, err := artwork.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := newYTMIndex()
+	prov := newYTMProvider(idx, art, false, nil)
+	prov.http = srv.Client()
+	svc := &PlayerService{
+		ctx:     context.Background(),
+		art:     art,
+		ytm:     idx,
+		ytmProv: prov,
+	}
+	idx.put(ytmTrack{ID: "ephemeral1", Title: "Next", ThumbnailURL: srv.URL + "/cover.png"})
+
+	gotImg, ok := svc.overlayCoverImage(overlayCoverRequest{
+		id:      ytmURLID(srv.URL + "/cover.png"),
+		path:    "ytm:ephemeral1",
+		current: false,
+	})
+	if !ok || gotImg == nil {
+		t.Fatalf("overlayCoverImage failed: ok=%v img=%v", ok, gotImg)
+	}
+	if art.Has(artwork.ID(raw)) {
+		t.Fatal("ephemeral YTM overlay cover should not be persisted into artwork.Store")
 	}
 }

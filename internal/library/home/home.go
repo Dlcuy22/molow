@@ -350,58 +350,27 @@ func BuildSpeedDial(
 	}
 }
 
-// BuildRecentlyPlayed interleaves recently played tracks, albums, and playlists.
-func BuildRecentlyPlayed(taste sqlite.HomeTaste, playlists []library.Playlist) library.Shelf {
-	if len(taste.RecentTracks) == 0 && len(taste.RecentAlbums) == 0 {
+// BuildRecentlyPlayed returns the most recently played tracks without albums
+// or playlists, so single-track local albums never duplicate their track tile.
+func BuildRecentlyPlayed(taste sqlite.HomeTaste, _ []library.Playlist) library.Shelf {
+	if len(taste.RecentTracks) == 0 {
 		return library.Shelf{}
 	}
-	var pls []library.Playlist
-	for _, p := range playlists {
-		if !p.Virtual && p.TrackCount > 0 {
-			pls = append(pls, p)
-			if len(pls) >= 6 {
-				break
-			}
-		}
-	}
-
-	maxSongs := min(len(taste.RecentTracks), 8)
-	maxAlbs := min(len(taste.RecentAlbums), 6)
-	maxPls := len(pls)
-	rounds := max(maxSongs, max(maxAlbs, maxPls))
 
 	var (
 		out     []library.SpeedItem
 		playAll []library.Track
 		seenTr  = make(map[string]bool)
-		seenAlb = make(map[string]bool)
-		seenPl  = make(map[string]bool)
 	)
-	for i := 0; i < rounds && len(out) < recentlyPlayedMax; i++ {
-		if i < maxSongs && len(out) < recentlyPlayedMax {
-			tr := taste.RecentTracks[i]
-			if tr.Ref != "" && !seenTr[tr.Ref] {
-				seenTr[tr.Ref] = true
-				out = append(out, library.SpeedItem{Title: tr.Title, ImageURL: tr.ImageURL, Track: &tr})
-				playAll = append(playAll, tr)
-			}
+	for _, tr := range taste.RecentTracks {
+		if tr.Ref == "" || seenTr[tr.Ref] {
+			continue
 		}
-		if i < maxAlbs && len(out) < recentlyPlayedMax {
-			alb := taste.RecentAlbums[i]
-			if alb.ID != "" && !seenAlb[alb.ID] {
-				seenAlb[alb.ID] = true
-				out = append(out, library.SpeedItem{Title: alb.Name, ImageURL: alb.ImageURL, Album: &alb})
-			}
-		}
-		if i < maxPls && len(out) < recentlyPlayedMax {
-			pl := pls[i]
-			if pl.ID != "" && !seenPl[pl.ID] {
-				seenPl[pl.ID] = true
-				if pl.CoverID == "" && len(pl.CoverIDs) > 0 {
-					pl.CoverID = pl.CoverIDs[0]
-				}
-				out = append(out, library.SpeedItem{Title: pl.Name, Playlist: &pl})
-			}
+		seenTr[tr.Ref] = true
+		out = append(out, library.SpeedItem{Title: tr.Title, ImageURL: tr.ImageURL, Track: &tr})
+		playAll = append(playAll, tr)
+		if len(out) >= recentlyPlayedMax {
+			break
 		}
 	}
 	if len(out) == 0 {

@@ -10,6 +10,7 @@ export interface Album {
     "libraryId": string;
     "name": string;
     "artist": string;
+    "artists"?: ArtistRef[] | null;
     "coverId"?: string;
     "imageUrl"?: string;
     "songCount": number;
@@ -40,6 +41,14 @@ export interface Artist {
      * filled by the source, never by the catalogue query.
      */
     "imageUrl"?: string;
+}
+
+/**
+ * ArtistRef is one structured artist credit on a track or playback snapshot.
+ */
+export interface ArtistRef {
+    "name": string;
+    "id"?: string;
 }
 
 /**
@@ -224,6 +233,7 @@ export interface Track {
     "nativeId": string;
     "title": string;
     "artist": string;
+    "artists"?: ArtistRef[] | null;
     "album": string;
     "albumArtist"?: string;
     "genre"?: string;

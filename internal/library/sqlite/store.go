@@ -673,6 +673,7 @@ type TrackRow struct {
 	NativeID     string
 	Title        string
 	Artist       string
+	Artists      []library.ArtistRef
 	Album        string
 	AlbumArtist  string
 	Genre        string
@@ -956,8 +957,16 @@ func (s *Store) UpsertRemoteTrack(libraryID string, kind library.Kind, t TrackRo
 		t.AlbumArtist, t.Genre, t.Year, t.TrackNo, t.DiscNo, t.DurationMs,
 		t.CoverID, t.ThumbnailURL, t.ArtistID, t.MediaKind, now, now,
 	).Scan(&id)
+	if err != nil {
+		return id, err
+	}
+	if len(t.Artists) > 0 {
+		if err := replaceTrackArtists(s.db, libraryID, t.NativeID, t.Artists); err != nil {
+			return id, err
+		}
+	}
 
-	return id, err
+	return id, nil
 }
 
 // UpsertRemoteTracks upserts items in one transaction. Rows whose stored
@@ -1023,8 +1032,41 @@ func (s *Store) UpsertRemoteTracks(libraryID string, kind library.Kind, items []
 		); err != nil {
 			return err
 		}
+		if len(t.Artists) > 0 {
+			if err := replaceTrackArtists(tx, libraryID, t.NativeID, t.Artists); err != nil {
+				return err
+			}
+		}
 	}
 	return tx.Commit()
+}
+
+type sqlExecer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+func replaceTrackArtists(exec sqlExecer, libraryID, nativeID string, artists []library.ArtistRef) error {
+	if _, err := exec.Exec(
+		`DELETE FROM track_artist WHERE library_id = ? AND native_id = ?`,
+		libraryID, nativeID,
+	); err != nil {
+		return err
+	}
+	pos := 0
+	for _, a := range artists {
+		name := strings.TrimSpace(a.Name)
+		if name == "" {
+			continue
+		}
+		if _, err := exec.Exec(
+			`INSERT INTO track_artist (library_id, native_id, pos, name, artist_id) VALUES (?, ?, ?, ?, ?)`,
+			libraryID, nativeID, pos, name, strings.TrimSpace(a.ID),
+		); err != nil {
+			return err
+		}
+		pos++
+	}
+	return nil
 }
 
 // RemoteCoverState holds the locally persisted cover artwork keys for a remote track.

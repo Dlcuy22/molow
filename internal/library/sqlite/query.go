@@ -111,6 +111,10 @@ func (s *Store) QueryTracks(libraryID string, q TrackQuery, limit, offset int, a
 	defer rows.Close()
 
 	items, _, err := collectTracks(rows, total)
+	_ = rows.Close()
+	if err == nil {
+		_ = s.fillTrackArtists(items)
+	}
 	if err != nil {
 		return nil, 0, err
 	}
@@ -156,6 +160,10 @@ func (s *Store) RecentTracks(libraryID string, limit int) ([]library.Track, erro
 	}
 	defer rows.Close()
 	out, _, err := collectTracks(rows, limit)
+	_ = rows.Close()
+	if err == nil {
+		_ = s.fillTrackArtists(out)
+	}
 
 	return out, err
 }
@@ -234,6 +242,10 @@ func (s *Store) AlbumTracks(libraryID, album, artist string) ([]library.Track, e
 	}
 	defer rows.Close()
 	out, _, err := collectTracks(rows, 0)
+	_ = rows.Close()
+	if err == nil {
+		_ = s.fillTrackArtists(out)
+	}
 
 	return out, err
 }
@@ -242,44 +254,103 @@ func (s *Store) AlbumTracks(libraryID, album, artist string) ([]library.Track, e
 func (s *Store) ArtistTracks(libraryID, artist string) ([]library.Track, error) {
 	rows, err := s.db.Query(
 		`SELECT`+trackColumns+trackFrom+
-			` WHERE t.library_id = ? AND t.artist = ?
+			` WHERE t.library_id = ? AND (
+			       t.artist = ? COLLATE NOCASE
+			       OR EXISTS (
+			           SELECT 1 FROM track_artist ta
+			           WHERE ta.library_id = t.library_id AND ta.native_id = t.native_id
+			             AND (ta.name = ? COLLATE NOCASE OR (ta.artist_id <> '' AND ta.artist_id = ?))
+			       )
+			   )
 			 ORDER BY t.album COLLATE NOCASE,
 			          COALESCE(NULLIF(t.disc_no, 0), 1),
 			          CASE WHEN t.track_no > 0 THEN 0 ELSE 1 END,
 			          t.track_no, t.title COLLATE NOCASE`,
-		libraryID, artist,
+		libraryID, artist, artist, artist,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out, _, err := collectTracks(rows, 0)
+	_ = rows.Close()
+	if err == nil {
+		_ = s.fillTrackArtists(out)
+	}
 
 	return out, err
 }
 
-// Artists groups the catalogue by artist name.
+const artistCreditsCTE = `
+	WITH raw_credits AS (
+		SELECT
+			t.library_id,
+			t.native_id,
+			t.album,
+			t.cover_id,
+			ta.name AS name,
+			ta.artist_id AS artist_id
+		FROM track_artist ta
+		JOIN track t ON t.library_id = ta.library_id AND t.native_id = ta.native_id
+		WHERE t.library_id = ? AND ta.name <> ''
+		UNION ALL
+		SELECT
+			t.library_id,
+			t.native_id,
+			t.album,
+			t.cover_id,
+			t.artist AS name,
+			t.artist_id AS artist_id
+		FROM track t
+		WHERE t.library_id = ? AND t.artist <> ''
+		  AND NOT EXISTS (
+			  SELECT 1 FROM track_artist ta
+			  WHERE ta.library_id = t.library_id AND ta.native_id = t.native_id
+		  )
+	),
+	resolved_ids AS (
+		SELECT lower(name) AS lname, MIN(artist_id) AS known_id
+		FROM raw_credits
+		WHERE artist_id <> ''
+		GROUP BY lower(name)
+	),
+	credits AS (
+		SELECT
+			rc.library_id,
+			rc.native_id,
+			rc.album,
+			rc.cover_id,
+			rc.name AS name,
+			COALESCE(NULLIF(rc.artist_id, ''), r.known_id, '') AS artist_id,
+			CASE
+				WHEN COALESCE(NULLIF(rc.artist_id, ''), r.known_id, '') <> ''
+					THEN 'id:' || COALESCE(NULLIF(rc.artist_id, ''), r.known_id)
+				ELSE 'name:' || lower(rc.name)
+			END AS artist_key
+		FROM raw_credits rc
+		LEFT JOIN resolved_ids r ON r.lname = lower(rc.name)
+	) `
+
+// Artists groups the catalogue by structured artist credit (deduped by
+// artist_id when present, else case-insensitive name), falling back to
+// track.artist for rows without track_artist entries.
 func (s *Store) Artists(libraryID string, limit, offset int) ([]library.Artist, int, error) {
 	total, err := s.count(
-		`SELECT COUNT(DISTINCT artist) FROM track WHERE library_id = ? AND artist <> ''`, libraryID,
+		artistCreditsCTE+`SELECT COUNT(DISTINCT artist_key) FROM credits`, libraryID, libraryID,
 	)
 	if err != nil {
 		return nil, 0, err
 	}
 	rows, err := s.db.Query(
-		`SELECT t.artist, COUNT(*), COUNT(DISTINCT t.album),
-		        COALESCE((SELECT t2.cover_id FROM track t2
-		                  WHERE t2.library_id = t.library_id AND t2.artist = t.artist
-		                    AND t2.cover_id <> '' LIMIT 1), ''),
-		        COALESCE((SELECT t2.artist_id FROM track t2
-		                  WHERE t2.library_id = t.library_id AND t2.artist = t.artist
-		                    AND t2.artist_id <> '' LIMIT 1), '')
-		 FROM track t
-		 WHERE t.library_id = ? AND t.artist <> ''
-		 GROUP BY t.artist
-		 ORDER BY t.artist COLLATE NOCASE
+		artistCreditsCTE+`
+		 SELECT artist_key, MIN(name), COUNT(DISTINCT native_id), COUNT(DISTINCT album),
+		        COALESCE(MAX(NULLIF(cover_id, '')), ''),
+		        COALESCE(MAX(NULLIF(artist_id, '')), '')
+		 FROM credits
+		 GROUP BY artist_key
+		 ORDER BY MIN(name) COLLATE NOCASE
 		 LIMIT ? OFFSET ?`,
-		libraryID, limit, offset,
+		libraryID, libraryID, limit, offset,
 	)
 	if err != nil {
 		return nil, 0, err
@@ -288,12 +359,15 @@ func (s *Store) Artists(libraryID string, limit, offset int) ([]library.Artist, 
 
 	var out []library.Artist
 	for rows.Next() {
-		var a library.Artist
-		if err := rows.Scan(&a.Name, &a.SongCount, &a.AlbumCount, &a.CoverID, &a.BrowseID); err != nil {
+		var (
+			key string
+			a   library.Artist
+		)
+		if err := rows.Scan(&key, &a.Name, &a.SongCount, &a.AlbumCount, &a.CoverID, &a.BrowseID); err != nil {
 			return nil, 0, err
 		}
 		a.LibraryID = libraryID
-		a.ID = libraryID + "\x00" + a.Name
+		a.ID = libraryID + "\x00" + key
 		out = append(out, a)
 	}
 
@@ -322,6 +396,10 @@ func (s *Store) Search(libraryID, query string, limit int) ([]library.Track, err
 	}
 	defer rows.Close()
 	out, _, err := collectTracks(rows, limit)
+	_ = rows.Close()
+	if err == nil {
+		_ = s.fillTrackArtists(out)
+	}
 
 	return out, err
 }
@@ -404,32 +482,29 @@ func (s *Store) SearchArtists(libraryID, query string, limit int) ([]library.Art
 	if limit <= 0 {
 		limit = 20
 	}
-	where := ` WHERE t.library_id = ? AND t.artist <> ''`
-	args := []any{libraryID}
+	where := ` WHERE 1=1`
+	args := []any{libraryID, libraryID}
 	for _, w := range words {
-		where += ` AND instr(lower(t.artist), lower(?)) > 0`
+		where += ` AND instr(lower(name), lower(?)) > 0`
 		args = append(args, w)
 	}
 	trimmed := strings.TrimSpace(query)
 	args = append(args, trimmed, trimmed, limit)
 
 	rows, err := s.db.Query(
-		`SELECT t.artist, COUNT(*), COUNT(DISTINCT t.album),
-		        COALESCE((SELECT t2.cover_id FROM track t2
-		                  WHERE t2.library_id = t.library_id AND t2.artist = t.artist
-		                    AND t2.cover_id <> '' LIMIT 1), ''),
-		        COALESCE((SELECT t2.artist_id FROM track t2
-		                  WHERE t2.library_id = t.library_id AND t2.artist = t.artist
-		                    AND t2.artist_id <> '' LIMIT 1), '')
-		 FROM track t`+where+`
-		 GROUP BY t.artist
-		 ORDER BY CASE
-		            WHEN lower(t.artist) = lower(?) THEN 0
-		            WHEN instr(lower(t.artist), lower(?)) = 1 THEN 1
-		            ELSE 2
-		          END,
-		          COUNT(*) DESC, t.artist COLLATE NOCASE
-		 LIMIT ?`,
+		artistCreditsCTE+
+			`SELECT artist_key, MIN(name) AS display_name, COUNT(DISTINCT native_id), COUNT(DISTINCT album),
+			        COALESCE(MAX(NULLIF(cover_id, '')), ''),
+			        COALESCE(MAX(NULLIF(artist_id, '')), '')
+			 FROM credits`+where+`
+			 GROUP BY artist_key
+			 ORDER BY CASE
+			            WHEN lower(MIN(name)) = lower(?) THEN 0
+			            WHEN instr(lower(MIN(name)), lower(?)) = 1 THEN 1
+			            ELSE 2
+			          END,
+			          COUNT(DISTINCT native_id) DESC, MIN(name) COLLATE NOCASE
+			 LIMIT ?`,
 		args...,
 	)
 	if err != nil {
@@ -439,12 +514,15 @@ func (s *Store) SearchArtists(libraryID, query string, limit int) ([]library.Art
 
 	var out []library.Artist
 	for rows.Next() {
-		var a library.Artist
-		if err := rows.Scan(&a.Name, &a.SongCount, &a.AlbumCount, &a.CoverID, &a.BrowseID); err != nil {
+		var (
+			key string
+			a   library.Artist
+		)
+		if err := rows.Scan(&key, &a.Name, &a.SongCount, &a.AlbumCount, &a.CoverID, &a.BrowseID); err != nil {
 			return nil, err
 		}
 		a.LibraryID = libraryID
-		a.ID = libraryID + "\x00" + a.Name
+		a.ID = libraryID + "\x00" + key
 		out = append(out, a)
 	}
 
@@ -644,6 +722,10 @@ func (s *Store) TrackByRef(ref string) (library.Track, bool, error) {
 	}
 	defer rows.Close()
 	out, _, err := collectTracks(rows, 1)
+	_ = rows.Close()
+	if err == nil {
+		_ = s.fillTrackArtists(out)
+	}
 	if err != nil || len(out) == 0 {
 		return library.Track{}, false, err
 	}
@@ -886,6 +968,10 @@ func (s *Store) PlaylistTracks(playlistID string, limit, offset int) ([]library.
 	}
 	defer rows.Close()
 	out, _, err := collectTracks(rows, limit)
+	_ = rows.Close()
+	if err == nil {
+		_ = s.fillTrackArtists(out)
+	}
 
 	return out, err
 }
@@ -1774,6 +1860,142 @@ func collectTracks(rows *sql.Rows, total int) ([]library.Track, int, error) {
 	}
 
 	return out, total, rows.Err()
+}
+
+func (s *Store) fillTrackArtists(tracks []library.Track) error {
+	if len(tracks) == 0 {
+		return nil
+	}
+	type trackKey struct {
+		libID    string
+		nativeID string
+	}
+	byLib := make(map[string][]string)
+	seen := make(map[trackKey]struct{}, len(tracks))
+	for i := range tracks {
+		if tracks[i].LibraryID == "" || tracks[i].NativeID == "" {
+			continue
+		}
+		k := trackKey{tracks[i].LibraryID, tracks[i].NativeID}
+		if _, ok := seen[k]; ok {
+			continue
+		}
+		seen[k] = struct{}{}
+		byLib[tracks[i].LibraryID] = append(byLib[tracks[i].LibraryID], tracks[i].NativeID)
+	}
+	if len(byLib) == 0 {
+		return nil
+	}
+
+	loaded := make(map[trackKey][]library.ArtistRef, len(seen))
+	const chunkSize = 400
+	for libID, nativeIDs := range byLib {
+		for start := 0; start < len(nativeIDs); start += chunkSize {
+			end := min(start+chunkSize, len(nativeIDs))
+			chunk := nativeIDs[start:end]
+			placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+			args := make([]any, 0, len(chunk)+1)
+			args = append(args, libID)
+			for _, nid := range chunk {
+				args = append(args, nid)
+			}
+			rows, err := s.db.Query(
+				`SELECT native_id, name, artist_id FROM track_artist
+				 WHERE library_id = ? AND native_id IN (`+placeholders+`)
+				 ORDER BY native_id, pos`,
+				args...,
+			)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var nid string
+				var ref library.ArtistRef
+				if err := rows.Scan(&nid, &ref.Name, &ref.ID); err != nil {
+					_ = rows.Close()
+					return err
+				}
+				k := trackKey{libID, nid}
+				loaded[k] = append(loaded[k], ref)
+			}
+			if err := rows.Close(); err != nil {
+				return err
+			}
+		}
+	}
+
+	for i := range tracks {
+		k := trackKey{tracks[i].LibraryID, tracks[i].NativeID}
+		if refs := loaded[k]; len(refs) > 0 {
+			tracks[i].Artists = refs
+		}
+	}
+
+	// Imported YTM tracks inside a local library have no local track_artist
+	// rows; reuse structured credits from another library sharing the native_id.
+	var missingNative []string
+	missingSeen := make(map[string]struct{})
+	for i := range tracks {
+		if len(tracks[i].Artists) > 0 || tracks[i].Kind != library.KindYTM || tracks[i].NativeID == "" {
+			continue
+		}
+		if _, ok := missingSeen[tracks[i].NativeID]; ok {
+			continue
+		}
+		missingSeen[tracks[i].NativeID] = struct{}{}
+		missingNative = append(missingNative, tracks[i].NativeID)
+	}
+	if len(missingNative) == 0 {
+		return nil
+	}
+
+	fallback := make(map[string][]library.ArtistRef, len(missingNative))
+	fallbackLib := make(map[string]string, len(missingNative))
+	for start := 0; start < len(missingNative); start += chunkSize {
+		end := min(start+chunkSize, len(missingNative))
+		chunk := missingNative[start:end]
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+		args := make([]any, 0, len(chunk))
+		for _, nid := range chunk {
+			args = append(args, nid)
+		}
+		rows, err := s.db.Query(
+			`SELECT native_id, library_id, name, artist_id FROM track_artist
+			 WHERE native_id IN (`+placeholders+`)
+			 ORDER BY native_id, library_id, pos`,
+			args...,
+		)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var nid, libID string
+			var ref library.ArtistRef
+			if err := rows.Scan(&nid, &libID, &ref.Name, &ref.ID); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			if chosen, ok := fallbackLib[nid]; !ok {
+				fallbackLib[nid] = libID
+			} else if chosen != libID {
+				continue
+			}
+			fallback[nid] = append(fallback[nid], ref)
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+	}
+
+	for i := range tracks {
+		if len(tracks[i].Artists) > 0 || tracks[i].Kind != library.KindYTM || tracks[i].NativeID == "" {
+			continue
+		}
+		if refs := fallback[tracks[i].NativeID]; len(refs) > 0 {
+			tracks[i].Artists = refs
+		}
+	}
+	return nil
 }
 
 func albumID(libraryID, album, artist string) string {

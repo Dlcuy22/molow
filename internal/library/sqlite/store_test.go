@@ -1626,3 +1626,111 @@ func TestUpsertRemoteTrackRejectsCrossKindLibraries(t *testing.T) {
 		t.Fatalf("expected navidrome track after SyncRemoteTracks: found=%v err=%v", found, err)
 	}
 }
+
+func TestArtistsDeduplicateStructuredCreditsAndMatchAliases(t *testing.T) {
+	s := newTestStore(t)
+	if _, err := s.AddLibrary(library.Library{ID: "ytm_dedup", Kind: library.KindYTM, Name: "YTM"}); err != nil {
+		t.Fatal(err)
+	}
+
+	items := []TrackRow{
+		{
+			NativeID: "v1",
+			Title:    "Solo Eve",
+			Artist:   "Eve",
+			ArtistID: "UCeve",
+			Album:    "A1",
+			Artists:  []library.ArtistRef{{Name: "Eve", ID: "UCeve"}},
+		},
+		{
+			NativeID: "v2",
+			Title:    "Collab Eve Sou",
+			Artist:   "Eve, Sou",
+			ArtistID: "UCeve",
+			Album:    "A2",
+			Artists: []library.ArtistRef{
+				{Name: "Eve", ID: "UCeve"},
+				{Name: "Sou", ID: "UCsou"},
+			},
+		},
+		{
+			NativeID: "v3",
+			Title:    "Aiobahn One",
+			Artist:   "Aiobahn",
+			ArtistID: "UCaio",
+			Album:    "A3",
+			Artists:  []library.ArtistRef{{Name: "Aiobahn", ID: "UCaio"}},
+		},
+		{
+			NativeID: "v4",
+			Title:    "Aiobahn Plus",
+			Artist:   "Aiobahn +81, Nanawoakari",
+			ArtistID: "UCaio",
+			Album:    "A4",
+			Artists: []library.ArtistRef{
+				{Name: "Aiobahn +81", ID: "UCaio"},
+				{Name: "Nanawoakari", ID: "UCnana"},
+			},
+		},
+	}
+	if err := s.UpsertRemoteTracks("ytm_dedup", library.KindYTM, items); err != nil {
+		t.Fatalf("UpsertRemoteTracks: %v", err)
+	}
+
+	artists, total, err := s.Artists("ytm_dedup", 50, 0)
+	if err != nil {
+		t.Fatalf("Artists: %v", err)
+	}
+	if total != 4 || len(artists) != 4 {
+		t.Fatalf("got %d artists (total=%d), want 4: %+v", len(artists), total, artists)
+	}
+	byID := map[string]library.Artist{}
+	for _, a := range artists {
+		byID[a.BrowseID] = a
+	}
+	if byID["UCeve"].SongCount != 2 || byID["UCeve"].Name != "Eve" {
+		t.Fatalf("Eve = %+v, want songCount=2 name=Eve", byID["UCeve"])
+	}
+	if byID["UCsou"].SongCount != 1 {
+		t.Fatalf("Sou = %+v, want songCount=1", byID["UCsou"])
+	}
+	if byID["UCaio"].SongCount != 2 || byID["UCaio"].Name != "Aiobahn" {
+		t.Fatalf("Aiobahn = %+v, want songCount=2 name=Aiobahn", byID["UCaio"])
+	}
+	if byID["UCnana"].SongCount != 1 {
+		t.Fatalf("Nanawoakari = %+v, want songCount=1", byID["UCnana"])
+	}
+
+	// ArtistTracks finds collab tracks by secondary artist name or browse ID.
+	souTracks, err := s.ArtistTracks("ytm_dedup", "Sou")
+	if err != nil || len(souTracks) != 1 || souTracks[0].NativeID != "v2" {
+		t.Fatalf("ArtistTracks(Sou) = (%+v, %v), want [v2]", souTracks, err)
+	}
+	if len(souTracks[0].Artists) != 2 || souTracks[0].Artists[1].ID != "UCsou" {
+		t.Fatalf("expected structured Artists on track, got %+v", souTracks[0].Artists)
+	}
+	aioTracks, err := s.ArtistTracks("ytm_dedup", "UCaio")
+	if err != nil || len(aioTracks) != 2 {
+		t.Fatalf("ArtistTracks(UCaio) = (%+v, %v), want 2 tracks", aioTracks, err)
+	}
+
+	// Imported YTM track inside a local library borrows structured Artists by native_id.
+	if _, err := s.AddLibrary(library.Library{ID: "local_imp", Kind: library.KindLocal, Name: "Local"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertRemoteTrack("local_imp", library.KindYTM, TrackRow{
+		NativeID: "v2",
+		Title:    "Collab Eve Sou",
+		Artist:   "Eve, Sou",
+		ArtistID: "UCeve",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, found, err := s.TrackByRef("ytm:v2")
+	if err != nil || !found {
+		t.Fatalf("TrackByRef(ytm:v2) = (%+v, %v, %v)", got, found, err)
+	}
+	if len(got.Artists) != 2 || got.Artists[0].ID != "UCeve" || got.Artists[1].ID != "UCsou" {
+		t.Fatalf("expected borrowed structured Artists on imported local YTM track, got %+v", got.Artists)
+	}
+}

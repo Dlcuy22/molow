@@ -79,17 +79,24 @@ type Library struct {
 	LogoCovers   []string     `json:"logoCovers,omitempty"`
 }
 
+// ArtistRef is one structured artist credit on a track or playback snapshot.
+type ArtistRef struct {
+	Name string `json:"name"`
+	ID   string `json:"id,omitempty"`
+}
+
 // Track is one playable entry. Ref is what the engine plays. Kind names where
 // the row came from: a local row is played by its file path, a remote one by
 // RemoteRef.
 type Track struct {
-	Ref         string `json:"ref"`
-	LibraryID   string `json:"libraryId"`
-	Kind        Kind   `json:"kind"`
-	NativeID    string `json:"nativeId"`
-	Title       string `json:"title"`
-	Artist      string `json:"artist"`
-	Album       string `json:"album"`
+	Ref         string      `json:"ref"`
+	LibraryID   string      `json:"libraryId"`
+	Kind        Kind        `json:"kind"`
+	NativeID    string      `json:"nativeId"`
+	Title       string      `json:"title"`
+	Artist      string      `json:"artist"`
+	Artists     []ArtistRef `json:"artists,omitempty"`
+	Album       string      `json:"album"`
 	AlbumArtist string `json:"albumArtist,omitempty"`
 	Genre       string `json:"genre,omitempty"`
 	Year        int    `json:"year,omitempty"`
@@ -106,11 +113,12 @@ type Track struct {
 // Album is a grouping of catalogue tracks. It is derived, never stored: the
 // rows are the truth and an album is a query.
 type Album struct {
-	ID         string `json:"id"`
-	LibraryID  string `json:"libraryId"`
-	Name       string `json:"name"`
-	Artist     string `json:"artist"`
-	CoverID    string `json:"coverId,omitempty"`
+	ID         string      `json:"id"`
+	LibraryID  string      `json:"libraryId"`
+	Name       string      `json:"name"`
+	Artist     string      `json:"artist"`
+	Artists    []ArtistRef `json:"artists,omitempty"`
+	CoverID    string      `json:"coverId,omitempty"`
 	ImageURL   string `json:"imageUrl,omitempty"`
 	SongCount  int    `json:"songCount"`
 	DurationMs int64  `json:"durationMs"`

@@ -11,6 +11,7 @@ export {
 export type {
     Album,
     Artist,
+    ArtistRef,
     Library,
     Page,
     Playlist,

@@ -443,6 +443,11 @@ func (s *Store) HomeTaste(libraryID string, now time.Time) (HomeTaste, error) {
 	}
 	out.ForgottenFavorites = forgotten
 
+	_ = s.fillTrackArtists(out.RecentTracks)
+	_ = s.fillTrackArtists(out.MonthMostPlayed)
+	_ = s.fillTrackArtists(out.RankedTracks)
+	_ = s.fillTrackArtists(out.ForgottenFavorites)
+
 	return out, nil
 }
 
@@ -638,6 +643,10 @@ func (s *Store) TracksByGenre(libraryID, genre, excludeArtist string, limit int)
 	}
 	defer rows.Close()
 	all, _, err := collectTracks(rows, 0)
+	_ = rows.Close()
+	if err == nil {
+		_ = s.fillTrackArtists(all)
+	}
 	if err != nil {
 		return nil, err
 	}

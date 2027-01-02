@@ -59,6 +59,10 @@ func Run(assets embed.FS, trayIcon, stockBackdrop []byte) {
 		slog.Warn("log file: could not arm", "error", err)
 	}
 
+	if !guardExistingInstance() {
+		return
+	}
+
 	// Raise scheduling priority before the engine builds its audio thread, so
 	// the thread inherits it. The report names the platform and the scheduling
 	// state; off Windows it is a no-op, and a refusal there is logged and
@@ -148,6 +152,11 @@ func Run(assets embed.FS, trayIcon, stockBackdrop []byte) {
 	// window leaves a stale handle, so the service looks it up by name and
 	// rebuilds it if it is gone.
 	newMainWindow(app, service)
+
+	stopInstanceListener := startInstanceListener(func() {
+		showOrCreateMainWindow(app, service)
+	})
+	defer stopInstanceListener()
 
 	if err := app.Run(); err != nil {
 		slog.Error("application exited", "error", err)

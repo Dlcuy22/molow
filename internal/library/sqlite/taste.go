@@ -12,9 +12,10 @@ import (
 )
 
 const (
-	tastePlayWindowDays      = 90
-	tasteArtistWindowDays    = 30
-	tasteSkipWindowDays      = 14
+	tastePlayWindowDays       = 90
+	tasteArtistWindowDays     = 30
+	tasteMostPlayedWindowDays = 30
+	tasteSkipWindowDays       = 14
 	tasteForgottenWindowDays = 21
 	tasteDecayDays           = 14.0
 	tasteLikeBoost           = 1.5
@@ -117,10 +118,11 @@ func (s *Store) HomeTaste(libraryID string, now time.Time) (HomeTaste, error) {
 	out.LikedTracks = liked
 
 	type trackAgg struct {
-		track      library.Track
-		score      float64
-		monthPlays int
-		lastAt     int64
+		track       library.Track
+		score       float64
+		localByDay  map[string]int
+		remoteByDay map[string]int
+		lastAt      int64
 	}
 	aggs := make(map[string]*trackAgg)
 	ensureAgg := func(tr library.Track) *trackAgg {
@@ -169,7 +171,8 @@ func (s *Store) HomeTaste(libraryID string, now time.Time) (HomeTaste, error) {
 	nowUnix := now.Unix()
 	playCutoff := nowUnix - int64(tastePlayWindowDays*86400)
 	artistCutoff := nowUnix - int64(tasteArtistWindowDays*86400)
-	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location()).Unix()
+	// Rolling 30-day window avoids resetting Most played on the 1st of each month.
+	mostPlayedCutoff := nowUnix - int64(tasteMostPlayedWindowDays*86400)
 
 	rows, err := s.db.Query(
 		`SELECT e.ref,
@@ -186,6 +189,7 @@ func (s *Store) HomeTaste(libraryID string, now time.Time) (HomeTaste, error) {
 		        COALESCE(t.kind, ''),
 		        COALESCE(t.native_id, ''),
 		        e.started_at,
+		        COALESCE(e.origin, 'local'),
 		        EXISTS(SELECT 1 FROM like l WHERE l.ref = e.ref)
 		 FROM play_event e
 		 LEFT JOIN track t ON t.id = e.track_id
@@ -206,11 +210,12 @@ func (s *Store) HomeTaste(libraryID string, now time.Time) (HomeTaste, error) {
 			kind      string
 			nativeID  string
 			startedAt int64
+			origin    string
 		)
 		if err := rows.Scan(
 			&tr.Ref, &tr.Title, &tr.Artist, &tr.Album, &tr.AlbumArtist, &tr.CoverID, &tr.ImageURL,
 			&tr.DurationMs, &tr.Genre, &tr.Year, &artistID, &kind, &nativeID,
-			&startedAt, &tr.Liked,
+			&startedAt, &origin, &tr.Liked,
 		); err != nil {
 			return HomeTaste{}, err
 		}
@@ -275,8 +280,19 @@ func (s *Store) HomeTaste(libraryID string, now time.Time) (HomeTaste, error) {
 		if startedAt > a.lastAt {
 			a.lastAt = startedAt
 		}
-		if startedAt >= monthStart {
-			a.monthPlays++
+		if startedAt > mostPlayedCutoff {
+			day := time.Unix(startedAt, 0).In(now.Location()).Format("2006-01-02")
+			if origin == "local" || origin == "" {
+				if a.localByDay == nil {
+					a.localByDay = make(map[string]int)
+				}
+				a.localByDay[day]++
+			} else {
+				if a.remoteByDay == nil {
+					a.remoteByDay = make(map[string]int)
+				}
+				a.remoteByDay[day]++
+			}
 		}
 
 		if tr.Artist != "" && startedAt >= artistCutoff && !out.AvoidArtists[strings.ToLower(tr.Artist)] {
@@ -362,8 +378,22 @@ func (s *Store) HomeTaste(libraryID string, now time.Time) (HomeTaste, error) {
 		if !out.isAvoided(a.track) {
 			out.RankedTracks = append(out.RankedTracks, a.track)
 		}
-		if a.monthPlays > 0 && !out.isAvoided(a.track) {
-			monthList = append(monthList, monthEntry{track: a.track, plays: a.monthPlays, lastAt: a.lastAt})
+		plays := 0
+		for day, n := range a.localByDay {
+			if rn := a.remoteByDay[day]; rn > n {
+				plays += rn
+			} else {
+				plays += n
+			}
+		}
+		for day, rn := range a.remoteByDay {
+			if _, ok := a.localByDay[day]; !ok {
+				plays += rn
+			}
+		}
+		// Keep skipped artists in Most played so counts stay truthful.
+		if plays > 0 {
+			monthList = append(monthList, monthEntry{track: a.track, plays: plays, lastAt: a.lastAt})
 		}
 	}
 

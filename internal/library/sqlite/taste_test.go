@@ -99,8 +99,13 @@ func TestHomeTasteScoringSkipsAndShelves(t *testing.T) {
 	if !taste.AvoidRefs["/music/t4.flac"] || !taste.AvoidArtists["skipper"] {
 		t.Fatalf("avoid maps = (%v, %v), want t4 and skipper excluded", taste.AvoidRefs, taste.AvoidArtists)
 	}
-	if len(taste.MonthMostPlayed) != 1 || taste.MonthMostPlayed[0].Title != "Fresh Hit" {
-		t.Fatalf("MonthMostPlayed = %+v, want [Fresh Hit] (with Skipper filtered)", taste.MonthMostPlayed)
+	if len(taste.MonthMostPlayed) != 2 || taste.MonthMostPlayed[0].Title != "Fresh Hit" || taste.MonthMostPlayed[1].Title != "Other Song" {
+		t.Fatalf("MonthMostPlayed = %+v, want [Fresh Hit, Other Song] (unfiltered by skip ban)", taste.MonthMostPlayed)
+	}
+	for _, tr := range taste.RankedTracks {
+		if tr.Artist == "Skipper" {
+			t.Fatalf("RankedTracks should still exclude avoided artist Skipper, got %+v", tr)
+		}
 	}
 	if len(taste.ForgottenFavorites) != 1 || taste.ForgottenFavorites[0].Title != "Old Classic" {
 		t.Fatalf("ForgottenFavorites = %+v, want [Old Classic]", taste.ForgottenFavorites)
@@ -233,5 +238,90 @@ func TestHomeTasteMonthMostPlayedCap(t *testing.T) {
 	}
 	if len(taste.MonthMostPlayed) != tasteMostPlayedMax {
 		t.Fatalf("len(MonthMostPlayed) = %d, want %d", len(taste.MonthMostPlayed), tasteMostPlayedMax)
+	}
+}
+
+func TestHomeTasteMostPlayedRollingWindowAndDedup(t *testing.T) {
+	s, err := OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	lib, err := s.AddLibrary(library.Library{ID: "ytm_test", Kind: library.KindYTM, Name: "YTM"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	loc := time.FixedZone("WIB", 7*3600)
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, loc)
+	addTrack := func(nativeID, title, artist string) (int64, string) {
+		ref := "ytm:" + lib.ID + ":" + nativeID
+		id, err := s.UpsertRemoteTrack(lib.ID, library.KindYTM, TrackRow{
+			NativeID:   nativeID,
+			Title:      title,
+			Artist:     artist,
+			DurationMs: 180_000,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id, ref
+	}
+	rec := func(tid int64, ref, title, artist, origin string, at time.Time) {
+		if _, err := s.RecordPlay(PlayEvent{
+			TrackID:   tid,
+			LibraryID: lib.ID,
+			Ref:       ref,
+			Title:     title,
+			Artist:    artist,
+			StartedAt: at.Unix(),
+			PlayedMs:  150_000,
+			Completed: origin == "local",
+			Origin:    origin,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Track A: played 1x locally on Dec 31 and mirrored 1x from YTM on Dec 31 -> 1 play.
+	// Track B: played 2x locally on Dec 30 -> 2 plays (must outrank A despite double-sync!).
+	// Track C: played 1x locally + 3x YTM on Jan 2 -> 3 plays (extra remote listens kept).
+	// Track D: played 31 days ago -> excluded from rolling 30-day window.
+	idA, refA := addTrack("a", "Mirrored Song", "ArtistA")
+	idB, refB := addTrack("b", "Local Twice", "ArtistB")
+	idC, refC := addTrack("c", "Phone Heavy", "ArtistC")
+	idD, refD := addTrack("d", "Expired Song", "ArtistD")
+
+	dec31 := time.Date(2026, 12, 31, 20, 0, 0, 0, loc)
+	dec31Mid := time.Date(2026, 12, 31, 0, 0, 0, 0, loc)
+	rec(idA, refA, "Mirrored Song", "ArtistA", "local", dec31)
+	rec(idA, refA, "Mirrored Song", "ArtistA", "ytm", dec31Mid)
+
+	dec30 := time.Date(2026, 12, 30, 15, 0, 0, 0, loc)
+	rec(idB, refB, "Local Twice", "ArtistB", "local", dec30)
+	rec(idB, refB, "Local Twice", "ArtistB", "local", dec30.Add(10*time.Minute))
+
+	jan2 := time.Date(2027, 1, 2, 10, 0, 0, 0, loc)
+	jan2Mid := time.Date(2027, 1, 2, 0, 0, 0, 0, loc)
+	rec(idC, refC, "Phone Heavy", "ArtistC", "local", jan2)
+	rec(idC, refC, "Phone Heavy", "ArtistC", "ytm", jan2Mid)
+	rec(idC, refC, "Phone Heavy", "ArtistC", "ytm", jan2Mid.Add(time.Second))
+	rec(idC, refC, "Phone Heavy", "ArtistC", "ytm", jan2Mid.Add(2*time.Second))
+
+	rec(idD, refD, "Expired Song", "ArtistD", "local", now.Add(-31*24*time.Hour))
+
+	taste, err := s.HomeTaste(lib.ID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Phone Heavy", "Local Twice", "Mirrored Song"}
+	if len(taste.MonthMostPlayed) != len(want) {
+		t.Fatalf("len(MonthMostPlayed) = %d (%+v), want %v", len(taste.MonthMostPlayed), taste.MonthMostPlayed, want)
+	}
+	for i, w := range want {
+		if taste.MonthMostPlayed[i].Title != w {
+			t.Fatalf("MonthMostPlayed[%d] = %q, want %q", i, taste.MonthMostPlayed[i].Title, w)
+		}
 	}
 }

@@ -23,6 +23,7 @@ without a deprecation cycle.
 
 - Fix flaky Recently played.
 - Fix and standardized spacing in Fullscreen player.
+- Fix stale artist carrying over from previous song when switching tracks.
 
 ## [0.11.0] - 2026-12-30
 

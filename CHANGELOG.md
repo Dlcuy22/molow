@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 While the major version stays at 0, a minor release may break the settings file
 without a deprecation cycle.
 
+## [Unreleased]
+
+### Added
+
+- Seek buffer on progress bar.
+- Audio format & quality in Fullscreen player.
+- Visit multi artist (comma separated) support.
+
+### Changed
+
+- Better loading handling for YouTube Music and Navidrome.
+
+### Fixed
+
+- Fix flaky Recently played.
+- Fix and standardized spacing in Fullscreen player.
+
 ## [0.11.0] - 2026-12-30
 
 ### Added

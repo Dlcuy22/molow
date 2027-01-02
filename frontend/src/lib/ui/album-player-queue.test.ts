@@ -655,6 +655,7 @@ describe("AlbumPlayerQueue", () => {
     expect(body).toContain("flex flex-col gap-0.5");
     expect(body).toContain("h-[52px]");
     expect(body).toContain("scroll-none");
+    expect(body).toContain("[overflow-anchor:none]");
     expect(body).not.toContain("scroll-thin");
     expect(body).toContain('aria-current="true"');
     expect(body.match(/whitespace-nowrap/g)).toHaveLength(1);

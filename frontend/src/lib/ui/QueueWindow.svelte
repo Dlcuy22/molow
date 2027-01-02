@@ -277,7 +277,7 @@
       <div
         id="queue-window-list"
         bind:this={listEl}
-        class="scroll-none h-full overflow-y-auto overscroll-contain pl-2 pr-5 pb-2"
+        class="scroll-none h-full overflow-y-auto overscroll-contain [overflow-anchor:none] pl-2 pr-5 pb-2"
         onscroll={() => drag.onListScroll()}
       >
         {#if drag.displayRows.length === 0}

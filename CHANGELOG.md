@@ -25,6 +25,7 @@ without a deprecation cycle.
 - Fix flaky Recently played.
 - Fix and standardized spacing in Fullscreen player.
 - Fix mismatched artist on YouTube Music.
+- Fix overlay missing next track cover for unviewed queue and Up Next tracks.
 
 ## [0.11.0] - 2026-12-30
 
